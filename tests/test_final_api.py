@@ -532,3 +532,13 @@ def test_api_overrides_an_unusable_api_url(monkeypatch):
         lambda: {"transcription": {"mode": "local", "api_url": ""}},
     )
     assert t.parse_args().api == "http://localhost:8002/transcribe"
+def test_an_unparseable_api_url_is_a_config_error(monkeypatch):
+    # Local Devin review on #92: urlsplit raises on it in the start-up line.
+    monkeypatch.setattr(sys, "argv", ["talktype"])
+    monkeypatch.setattr(
+        t,
+        "load_config_file",
+        lambda: {"transcription": {"final_engine": "api", "api_url": "http://[::1"}},
+    )
+    with pytest.raises(SystemExit):
+        t.parse_args()

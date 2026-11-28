@@ -536,6 +536,10 @@ Examples:
     endpoint = args.api or args.api_url
     if endpoint is not None and not (isinstance(endpoint, str) and endpoint.strip()):
         parser.error(f"transcription.api_url must be text, got {endpoint!r}")
+    try:
+        urllib.parse.urlsplit(endpoint or "")
+    except ValueError as e:  # e.g. "http://[::1": the start-up line would crash
+        parser.error(f"transcription.api_url is not a URL: {e}")
     for key in ("api_key_env", "api_key_command"):
         value = getattr(args, key)
         if value is not None and not (isinstance(value, str) and value.strip()):
