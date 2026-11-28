@@ -461,7 +461,7 @@ sounds:                    # true: all six beeps; false: none
 
 transcription:
   mode: local              # local | api
-  api_url: http://localhost:8002/transcribe   # used with mode: api
+  api_url: http://localhost:8002/transcribe   # used with mode: api or final_engine: api
   api_model: whisper-1     # used with OpenAI-compatible APIs; Groq: whisper-large-v3
   # api_key_env: MISTRAL_API_KEY            # variable holding the API key; see API key
   # api_key_command: gopass show -o api/key # or a command printing it, run on first use
@@ -898,7 +898,9 @@ passphrase prompt. Its first line is the key, kept in memory only and never
 printed; if the API refuses it (401, 403), it is read again next time. A
 service started by systemd doesn't see variables your shell exports, so
 there the command is usually the simpler choice. Without either setting,
-no key is sent, as for a local server.
+no key is sent, as for a local server. The key goes only over https, or over
+plain http to this machine (`localhost`, `127.0.0.1`, `::1`); TalkType
+refuses to send it anywhere else.
 
 Mistral's Voxtral (`voxtral-mini-latest`) and OpenRouter
 (`https://openrouter.ai/api/v1/audio/transcriptions`, e.g.

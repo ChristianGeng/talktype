@@ -532,7 +532,7 @@ Examples:
     undo_key = get_hotkey(args.undo_hotkey)
     if undo_key is not None and undo_key == get_hotkey(args.hotkey):
         parser.error(f"hotkeys.undo must differ from hotkeys.record ({args.undo_hotkey})")
-    for key in ("api_key_env", "api_key_command"):
+    for key in ("api_url", "api_key_env", "api_key_command"):
         value = getattr(args, key)
         if value is not None and not (isinstance(value, str) and value.strip()):
             parser.error(f"transcription.{key} must be text, got {value!r}")
@@ -799,7 +799,7 @@ def show_status(status: str, detail: str = ""):
 
 
 # === Window Management (OS-specific) ===
-def refocus(live):
+def refocus(live, pinning: bool = False):
     """Give the recording's window the focus back before a late write.
 
     Called by the session's first write after the final pass, so a pass
@@ -808,8 +808,10 @@ def refocus(live):
     to the focus (#92). Emacs and kitty write by
     buffer and window id, so their windows are left alone, and so is a
     focus that never moved (terminal-paste activates no window per chunk).
+    With pinning, the kitty route is about to pin the focused kitty window
+    (kitty_window()), so it needs the focus back too.
     """
-    if not target_window or live.route in ("emacs", "kitty", "none"):
+    if not target_window or live.route in ("emacs", "none") + (() if pinning else ("kitty",)):
         return
     if get_active_window() != target_window:
         focus_window(target_window)
@@ -1801,20 +1803,24 @@ class StreamingSession:
             self.write(text)
 
     def write(self, text: str, tail: str | None = None):
-        if text and getattr(self, "late", False):
-            # After the final pass: back to the recording's window, once,
-            # and only if something is written (#92).
-            self.late = False
-            refocus(self)
         """Deliver words by the route chosen on the first write of this recording.
 
         tail replaces the unsettled words Emacs shows after them (None
         leaves them); other routes ignore it. Once re-transcribing has
         stopped, the first write removes the tail along with it.
         """
+        # After the final pass: back to the recording's window, once, and
+        # only if something is written (#92).
+        late = bool(text) and getattr(self, "late", False)
+        if late:
+            self.late = False
+            if self.route is not None:
+                refocus(self)
         if self.route is None:
             started = time.monotonic()
-            self.route = choose_route()
+            self.route = choose_route()  # by target_window, not the focus
+            if late:
+                refocus(self, pinning=True)
             self.clipboard = save_clipboard(self.route)
             note = ""
             if self.route == "emacs":

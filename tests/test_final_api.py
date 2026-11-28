@@ -433,3 +433,42 @@ def test_a_final_pass_that_writes_nothing_leaves_the_focus_alone(api, env, monke
     api.answer = " ".join(session.typed)
     t.transcribe_and_paste(LOUD, session)
     assert order == []
+def test_a_number_as_api_url_is_a_config_error(monkeypatch):
+    # Local Devin review on #92: it crashed the start-up line instead.
+    monkeypatch.setattr(sys, "argv", ["talktype"])
+    monkeypatch.setattr(
+        t,
+        "load_config_file",
+        lambda: {"transcription": {"final_engine": "api", "api_url": 123}},
+    )
+    with pytest.raises(SystemExit):
+        t.parse_args()
+
+
+@pytest.mark.parametrize(
+    "route, focused", [("emacs", False), ("kitty", True), ("type", True)]
+)
+def test_the_rescue_decides_the_focus_by_the_route(
+    run,
+    api,
+    env,
+    monkeypatch,
+    route,
+    focused,  # noqa: F811
+):
+    # Local Devin review on #92: Emacs writes by buffer, so its window needs
+    # no focus; kitty pins the focused window, so it needs it first.
+    order = []
+    monkeypatch.setattr(t, "target_window", b"0x1")
+    monkeypatch.setattr(t, "get_active_window", lambda: b"0x2")
+    monkeypatch.setattr(t, "choose_route", lambda: route)
+    monkeypatch.setattr(t, "emacs_call", lambda *a, **k: True)
+    monkeypatch.setattr(
+        t, "kitty_window", lambda: order.append(("pin",)) or (b"0x1", "unix:@kitty", 7)
+    )
+    watch_output(monkeypatch, order)
+    run(LOUD)
+    focus = [entry for entry in order if entry[0] == "focus"]
+    assert focus == ([("focus", b"0x1")] if focused else [])
+    if route == "kitty":
+        assert order.index(("focus", b"0x1")) < order.index(("pin",))
