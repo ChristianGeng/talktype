@@ -38,6 +38,14 @@ def typed(env):
     return "".join(entry[0] for entry in env.written)
 
 
+def start():
+    """A Nemotron session whose stream exists: ChunkStream resets its count
+    when the session thread creates it, so decode() compares the right one."""
+    session = t.NemotronSession()
+    wait_for(lambda: session._stream is not None)
+    return session
+
+
 def decode(text, seconds=0.5):
     """The Nemotron session decodes one more chunk: `seconds` of audio, `text`."""
     ChunkStream.chunks.append(text)
@@ -61,7 +69,7 @@ def finish(session):
 
 
 def test_nemotron_writes_a_held_number_after_a_pause(on):
-    session = t.NemotronSession()
+    session = start()
     decode(" we need two hundred thirty two")
     assert done(session) == " we need"
     decode("", seconds=t.NUMBER_PAUSE_S)
@@ -72,7 +80,7 @@ def test_nemotron_writes_a_held_number_after_a_pause(on):
 
 
 def test_nemotron_holds_the_number_until_the_pause_is_over(on):
-    session = t.NemotronSession()
+    session = start()
     decode(" we need two hundred")
     decode("", seconds=t.NUMBER_PAUSE_S - 0.1)
     assert done(session) == " we need"
@@ -81,7 +89,7 @@ def test_nemotron_holds_the_number_until_the_pause_is_over(on):
 
 
 def test_nemotron_keeps_a_number_whole_when_speech_goes_on_within_the_pause(on):
-    session = t.NemotronSession()
+    session = start()
     decode(" we need two hundred")
     decode("", seconds=0.9)
     decode(" thirty two")  # words: the pause starts again
@@ -96,7 +104,7 @@ def test_nemotron_keeps_a_number_whole_when_speech_goes_on_within_the_pause(on):
 def test_nemotron_a_slow_decode_with_more_number_words_is_no_pause(on):
     # Devin Review on #94: 1.2 s of audio decoded at once, ending in words,
     # is speech that went on, however long the decode took.
-    session = t.NemotronSession()
+    session = start()
     decode(" it costs two hundred")
     decode(" and five", seconds=1.2)
     assert done(session) == " it costs"
@@ -105,7 +113,7 @@ def test_nemotron_a_slow_decode_with_more_number_words_is_no_pause(on):
 
 
 def test_nemotron_blank_chunks_do_not_start_the_pause_again(on):
-    session = t.NemotronSession()
+    session = start()
     decode(" it costs ninety")
     decode(" ", seconds=0.6)  # silence may decode to a space
     decode("", seconds=0.6)
@@ -114,7 +122,7 @@ def test_nemotron_blank_chunks_do_not_start_the_pause_again(on):
 
 
 def test_nemotron_goes_on_after_a_released_number(on):
-    session = t.NemotronSession()
+    session = start()
     decode(" we need two hundred")
     decode("", seconds=t.NUMBER_PAUSE_S)
     wait_for(lambda: typed(on) == " we need 200")
@@ -126,7 +134,7 @@ def test_nemotron_goes_on_after_a_released_number(on):
 
 
 def test_nemotron_writes_nothing_extra_in_a_pause_without_a_number(on):
-    session = t.NemotronSession()
+    session = start()
     decode(" hello world")
     wait_for(lambda: typed(on) == " hello world")
     writes = len(on.written)
@@ -139,7 +147,7 @@ def test_nemotron_writes_nothing_extra_in_a_pause_without_a_number(on):
 
 def test_nemotron_releases_a_number_through_the_replacements(on, monkeypatch):
     monkeypatch.setattr(t, "replacer", replacements.Replacer({"gpt 4": "GPT-4"}))
-    session = t.NemotronSession()
+    session = start()
     decode(" we use gpt four")
     decode("", seconds=t.NUMBER_PAUSE_S)
     wait_for(lambda: typed(on) == " we use GPT-4")
@@ -160,7 +168,7 @@ def test_nemotron_releases_on_every_route(on, monkeypatch, route):
             (text, route)
         ),
     )
-    session = t.NemotronSession()
+    session = start()
     decode(" call me at nine hundred")
     decode("", seconds=t.NUMBER_PAUSE_S)
     wait_for(lambda: typed(on) == " call me at 900")
@@ -170,7 +178,7 @@ def test_nemotron_releases_on_every_route(on, monkeypatch, route):
 
 def test_numbers_off_holds_nothing(on, monkeypatch):
     monkeypatch.setattr(t, "numbers", numerals.Numerals("en", enabled=False))
-    session = t.NemotronSession()
+    session = start()
     decode(" we need two hundred")
     wait_for(lambda: typed(on) == " we need two hundred")
     finish(session)
