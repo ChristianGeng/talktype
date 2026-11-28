@@ -1,11 +1,10 @@
 """A held number is written after a pause, while recording (#93).
 
-The pause is measured with talktype.pause_clock, which these tests replace
-with a clock they move by hand, so no test depends on real timing.
+The pause is decoded audio without words (streaming.Pause), so these tests
+set how much audio each chunk holds; none depends on real timing.
 """
 
 import os
-import threading
 
 import numpy as np
 import pytest
@@ -27,26 +26,11 @@ import replacements  # noqa: E402
 import talktype as t  # noqa: E402
 
 
-class Clock:
-    def __init__(self):
-        self.now = 100.0
-
-    def __call__(self):
-        return self.now
-
-
-def settle():
-    """Give the session threads time for several loop rounds."""
-    threading.Event().wait(0.3)
-
-
 @pytest.fixture
 def on(env, monkeypatch):  # noqa: F811
     monkeypatch.setattr(t, "numbers", numerals.Numerals("en"))
     monkeypatch.setattr(t, "replacer", replacements.Replacer({}))
-    clock = Clock()
-    monkeypatch.setattr(t, "pause_clock", clock)
-    env.clock = clock
+    ChunkStream.chunks = []
     return env
 
 
@@ -54,13 +38,19 @@ def typed(env):
     return "".join(entry[0] for entry in env.written)
 
 
-def decode(*chunks):
-    """Let the Nemotron session decode the next chunks, one per audio block."""
-    for chunk in chunks:
-        ChunkStream.chunks.append(chunk)
-        fed = ChunkStream.fed
-        add_audio()
-        wait_for(lambda fed=fed: ChunkStream.fed > fed)
+def decode(text, seconds=0.5):
+    """The Nemotron session decodes one more chunk: `seconds` of audio, `text`."""
+    ChunkStream.chunks.append(text)
+    fed = ChunkStream.fed
+    add_audio(seconds)
+    wait_for(lambda: ChunkStream.fed > fed)
+
+
+def done(session):
+    """Wait until the session handled every chunk so far: the decode thread
+    takes the next only after the last; session.text is set on it."""
+    decode("", seconds=0)
+    return session.text
 
 
 def finish(session):
@@ -71,11 +61,10 @@ def finish(session):
 
 
 def test_nemotron_writes_a_held_number_after_a_pause(on):
-    ChunkStream.chunks = []
     session = t.NemotronSession()
     decode(" we need two hundred thirty two")
-    wait_for(lambda: typed(on) == " we need")
-    on.clock.now += t.NUMBER_PAUSE_S
+    assert done(session) == " we need"
+    decode("", seconds=t.NUMBER_PAUSE_S)
     wait_for(lambda: typed(on) == " we need 232")  # while still recording
     finish(session)
     assert typed(on) == " we need 232"  # not repeated at the stop
@@ -83,61 +72,66 @@ def test_nemotron_writes_a_held_number_after_a_pause(on):
 
 
 def test_nemotron_holds_the_number_until_the_pause_is_over(on):
-    ChunkStream.chunks = []
     session = t.NemotronSession()
     decode(" we need two hundred")
-    on.clock.now += t.NUMBER_PAUSE_S - 0.1
-    settle()
-    assert typed(on) == " we need"
+    decode("", seconds=t.NUMBER_PAUSE_S - 0.1)
+    assert done(session) == " we need"
     finish(session)
     assert typed(on) == " we need 200"
 
 
 def test_nemotron_keeps_a_number_whole_when_speech_goes_on_within_the_pause(on):
-    ChunkStream.chunks = []
     session = t.NemotronSession()
     decode(" we need two hundred")
-    on.clock.now += 0.9
-    decode(" thirty two")  # new words: the pause starts again
-    on.clock.now += 0.9  # 1.8 s since the first, 0.9 s since the last words
-    settle()
-    assert typed(on) == " we need"
-    on.clock.now += 0.2
+    decode("", seconds=0.9)
+    decode(" thirty two")  # words: the pause starts again
+    decode("", seconds=0.9)
+    assert done(session) == " we need"
+    decode("", seconds=0.2)
     wait_for(lambda: typed(on) == " we need 232")
     finish(session)
     assert typed(on) == " we need 232"
 
 
-def test_nemotron_empty_chunks_do_not_restart_the_pause(on):
-    ChunkStream.chunks = []
+def test_nemotron_a_slow_decode_with_more_number_words_is_no_pause(on):
+    # Devin Review on #94: 1.2 s of audio decoded at once, ending in words,
+    # is speech that went on, however long the decode took.
+    session = t.NemotronSession()
+    decode(" it costs two hundred")
+    decode(" and five", seconds=1.2)
+    assert done(session) == " it costs"
+    finish(session)
+    assert typed(on) == " it costs 205"
+
+
+def test_nemotron_blank_chunks_do_not_start_the_pause_again(on):
     session = t.NemotronSession()
     decode(" it costs ninety")
-    on.clock.now += 0.6
-    decode("", " ")  # silence decodes to nothing, or only a space
-    on.clock.now += 0.6
+    decode(" ", seconds=0.6)  # silence may decode to a space
+    decode("", seconds=0.6)
     wait_for(lambda: typed(on) == " it costs 90 ")  # with the decoded space
     finish(session)
 
 
 def test_nemotron_goes_on_after_a_released_number(on):
-    ChunkStream.chunks = []
     session = t.NemotronSession()
     decode(" we need two hundred")
-    on.clock.now += t.NUMBER_PAUSE_S
+    decode("", seconds=t.NUMBER_PAUSE_S)
     wait_for(lambda: typed(on) == " we need 200")
-    decode(" samples and three", " runs")
+    decode(" samples and three")
+    decode(" runs")
     finish(session)
-    assert typed(on) == " we need 200 samples and 3 runs"  # after the release: on its own
+    # After the release the rest is converted on its own: "three runs".
+    assert typed(on) == " we need 200 samples and 3 runs"
 
 
 def test_nemotron_writes_nothing_extra_in_a_pause_without_a_number(on):
-    ChunkStream.chunks = []
     session = t.NemotronSession()
     decode(" hello world")
     wait_for(lambda: typed(on) == " hello world")
     writes = len(on.written)
-    on.clock.now += 10 * t.NUMBER_PAUSE_S
-    settle()
+    decode("", seconds=10 * t.NUMBER_PAUSE_S)
+    assert done(session) == " hello world"
     assert len(on.written) == writes
     finish(session)
     assert typed(on) == " hello world"
@@ -145,10 +139,9 @@ def test_nemotron_writes_nothing_extra_in_a_pause_without_a_number(on):
 
 def test_nemotron_releases_a_number_through_the_replacements(on, monkeypatch):
     monkeypatch.setattr(t, "replacer", replacements.Replacer({"gpt 4": "GPT-4"}))
-    ChunkStream.chunks = []
     session = t.NemotronSession()
     decode(" we use gpt four")
-    on.clock.now += t.NUMBER_PAUSE_S
+    decode("", seconds=t.NUMBER_PAUSE_S)
     wait_for(lambda: typed(on) == " we use GPT-4")
     finish(session)
     assert typed(on) == " we use GPT-4"
@@ -167,10 +160,9 @@ def test_nemotron_releases_on_every_route(on, monkeypatch, route):
             (text, route)
         ),
     )
-    ChunkStream.chunks = []
     session = t.NemotronSession()
     decode(" call me at nine hundred")
-    on.clock.now += t.NUMBER_PAUSE_S
+    decode("", seconds=t.NUMBER_PAUSE_S)
     wait_for(lambda: typed(on) == " call me at 900")
     assert {r for _, r in on.written} == {route}
     finish(session)
@@ -178,7 +170,6 @@ def test_nemotron_releases_on_every_route(on, monkeypatch, route):
 
 def test_numbers_off_holds_nothing(on, monkeypatch):
     monkeypatch.setattr(t, "numbers", numerals.Numerals("en", enabled=False))
-    ChunkStream.chunks = []
     session = t.NemotronSession()
     decode(" we need two hundred")
     wait_for(lambda: typed(on) == " we need two hundred")
@@ -191,17 +182,18 @@ def test_numbers_off_holds_nothing(on, monkeypatch):
 # number always has an open word after it: no release, in a pause or not.
 
 
-def streaming(on, monkeypatch, engine, passes):
-    """A re-transcribing session whose passes return `passes`, the last repeating."""
+def streaming(on, monkeypatch, engine, transcript):
+    """A re-transcribing session whose every pass hears `transcript`."""
     on.config.stream_engine = on.config.final_engine = engine
-    passes = list(passes)
+    on.passes = 0
+
+    def partial(audio):
+        on.passes += 1
+        return transcript.split(), None
+
+    monkeypatch.setattr(t, "transcribe_partial", partial)
     monkeypatch.setattr(
-        t,
-        "transcribe_partial",
-        lambda audio: ((passes.pop(0) if len(passes) > 1 else passes[0]).split(), None),
-    )
-    monkeypatch.setattr(
-        t, "transcribe", lambda audio, tail_from=0, language=None: passes[-1]
+        t, "transcribe", lambda audio, tail_from=0, language=None: transcript
     )
     add_audio(seconds=1.5)
     return t.StreamingSession()
@@ -212,11 +204,10 @@ def test_re_transcribing_never_writes_part_of_a_number_in_a_pause(
     on, monkeypatch, engine
 ):
     # "thirty" is settled, "two" still open: writing "two hundred thirty"
-    # would end as "230 2".
-    session = streaming(on, monkeypatch, engine, ["we need two hundred thirty two"])
-    wait_for(lambda: session.typed == ["we", "need", "two", "hundred", "thirty"])
-    on.clock.now += 10 * t.NUMBER_PAUSE_S
-    settle()
+    # would end as "230 2". Many identical passes are a long pause.
+    session = streaming(on, monkeypatch, engine, "we need two hundred thirty two")
+    wait_for(lambda: on.passes >= 30)
+    assert session.typed == ["we", "need", "two", "hundred", "thirty"]
     assert typed(on) == " we need"
     finish(session)
     assert typed(on) == " we need 232"
@@ -233,7 +224,7 @@ def test_re_transcribing_shows_the_whole_number_in_the_emacs_tail(on, monkeypatc
         lambda text, route, kitty_window=None, tail=None: calls.append((text, tail))
         or on.written.append((text, route)),
     )
-    session = streaming(on, monkeypatch, "whisper", ["we need two hundred thirty two"])
+    session = streaming(on, monkeypatch, "whisper", "we need two hundred thirty two")
     wait_for(lambda: (" we need", " 232") in calls)
     finish(session)
     assert typed(on) == " we need 232"

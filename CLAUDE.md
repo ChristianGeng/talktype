@@ -137,7 +137,8 @@ Files in the repository root:
   type (stable prefix, sentence cut, remainder) and which form the
   unsettled tail (`tail`), and where the final pass after streaming starts
   (`final_pass`: from the open sentence for Whisper and Parakeet) and
-  what it adds (`final_remainder`, `shares_words`);
+  what it adds (`final_remainder`, `shares_words`); `Pause`, decoded audio
+  without words, after which Nemotron releases a held number;
   engine-independent. Both stream engines report word start times
   (Whisper's passes ask faster-whisper for `word_timestamps`), so
   `StreamingSession` moves its offset to the open sentence for either.
@@ -148,9 +149,8 @@ Files in the repository root:
   connectors at the end of a piece, and a cut-off word that may still
   become one, so streamed output equals converting the whole text;
   `Chain` feeds it into the replacements stream. `release()` writes what
-  is held after a pause (`NemotronSession`, after `NUMBER_PAUSE_S` without
-  new words, timed by `pause_clock`, which tests replace); the stream goes
-  on. `talktype.py` writes through `written_form()` (whole texts) and
+  is held after a pause (`NemotronSession`, once `streaming.Pause` counts
+  `NUMBER_PAUSE_S` of decoded audio without words); the stream goes on. `talktype.py` writes through `written_form()` (whole texts) and
   `text_stream()` (pieces): numbers first, then replacements.
 - **`replacements.py`** — the config's `replacements:` (heard → written),
   applied to streamed and final text before it is written; `Stream` holds
