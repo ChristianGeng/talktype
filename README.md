@@ -366,9 +366,13 @@ text:
 ```
 
 While streaming, the number words at the end of a chunk wait for the next
-chunk or the stop, since "ninety" may go on with "nine" and "three point"
-with "five"; the words before them appear immediately. A replacement sees
-the digits, so list `gpt 4: GPT-4`, not `gpt four`. The history keeps the
+chunk, since "ninety" may go on with "nine" and "three point" with
+"five"; the words before them appear immediately. With Nemotron, a number
+you end on is written once it has heard a second without words, while you
+still hold or record (a number you go on with after such a pause comes out in
+two parts, "200 and 5"). With Whisper and Parakeet the last word of each
+pass stays open until the stop; in Emacs the grey tail shows it, as
+digits. A replacement sees the digits, so list `gpt 4: GPT-4`, not `gpt four`. The history keeps the
 engine's own words under `raw`.
 
 ### Vocabulary

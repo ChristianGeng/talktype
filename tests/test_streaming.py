@@ -122,3 +122,46 @@ def test_shares_words_ignores_case_and_punctuation():
     assert shares_words(["How"], ["how", "thank", "you."])
     assert not shares_words(["How"], ["Thank", "you."])
     assert not shares_words([], ["Thank", "you."])
+# Pause: decoded audio without words (#93).
+
+
+def test_a_pause_is_a_second_of_audio_without_words():
+    from streaming import Pause
+
+    pause = Pause(1.0)
+    assert not pause.heard(0.56, words=True)
+    assert not pause.heard(0.56, words=False)
+    assert pause.heard(0.56, words=False)  # 1.12 s without words
+    assert pause.heard(0.56, words=False)  # and still
+
+
+def test_words_start_the_pause_again():
+    from streaming import Pause
+
+    pause = Pause(1.0)
+    assert not pause.heard(0.9, words=False)
+    assert not pause.heard(0.1, words=True)
+    assert not pause.heard(0.9, words=False)
+    assert pause.heard(0.1, words=False)
+
+
+def test_the_pause_counts_audio_not_calls():
+    # A slow decode of 1.2 s of audio at once is as much pause as many
+    # small ones; many tiny chunks are not.
+    from streaming import Pause
+
+    assert Pause(1.0).heard(1.2, words=False)
+    pause = Pause(1.0)
+    assert not any(pause.heard(0.01, words=False) for _ in range(99))
+    assert pause.heard(0.01, words=False)
+
+
+def test_a_slow_decode_with_words_is_no_pause():
+    # Devin Review on #94: words in the decoded audio, however late they
+    # arrive, mean speech went on.
+    from streaming import Pause
+
+    pause = Pause(1.0)
+    pause.heard(0.8, words=False)
+    assert not pause.heard(0.56, words=True)
+    assert pause.quiet == 0.0

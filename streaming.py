@@ -21,6 +21,31 @@ def normalize(word: str) -> str:
     return _NOT_WORD.sub("", word.lower())
 
 
+class Pause:
+    """Decoded audio without words: a pause in speech, for held numbers (#93).
+
+    A streaming engine's decoder tells, feed by feed, whether it heard
+    words. A feed that decodes several chunks at once (after a slow
+    decode) counts as speech if any of them has words, so the pause may
+    end up to one feed later than `limit`. Counting the seconds of audio
+    since the last words, not the time on the clock, keeps a slow decode
+    from making a pause or hiding one.
+    """
+
+    def __init__(self, limit: float):
+        self.limit = limit
+        self.quiet = 0.0  # seconds of audio decoded since the last words
+
+    def heard(self, seconds: float, words: bool) -> bool:
+        """`seconds` more audio decoded, `words` if it held any; True while
+        the audio since the last words reaches `limit`."""
+        if words:
+            self.quiet = 0.0
+            return False
+        self.quiet += seconds
+        return self.quiet >= self.limit
+
+
 def stable_prefix(previous: list[str], current: list[str]) -> list[str]:
     """Return the leading words of `current` that `previous` agrees with.
 

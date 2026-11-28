@@ -207,3 +207,147 @@ def test_minus_gives_the_whole_text_however_it_is_split(language, sentence):
     stream = n.stream()
     out = "".join(stream.feed(" " + w, word_end=True) for w in sentence.split())
     assert (out + stream.flush()).strip() == whole
+# release(): a pause in speech writes the held number (#93).
+
+
+def test_release_writes_the_held_number_and_the_stream_goes_on():
+    stream = EN.stream()
+    assert stream.feed("we need two hundred thirty two") == "we need"
+    assert stream.holding
+    assert stream.release() == " 232"
+    assert not stream.holding
+    assert stream.feed(" samples", word_end=True) == " samples"
+    assert stream.flush() == ""
+
+
+def test_release_with_nothing_held_returns_nothing():
+    stream = EN.stream()
+    assert stream.release() == ""
+    assert stream.feed("hello world", word_end=True) == "hello world"
+    assert stream.release() == ""
+
+
+def test_release_writes_a_trailing_connector_with_its_number():
+    stream = EN.stream()
+    assert stream.feed("costs two hundred and") == "costs"
+    assert stream.release() == " 200 and"
+
+
+def test_a_number_continued_after_a_release_comes_out_in_two_parts():
+    # The trade-off of writing after a pause: "two hundred", pause, "and
+    # five" is not 205.
+    stream = EN.stream()
+    assert stream.feed("two hundred") == ""
+    assert stream.release() == "200"
+    out = stream.feed(" and five apples", word_end=True) + stream.flush()
+    assert out == " and 5 apples"
+
+
+@pytest.mark.parametrize(
+    "first, rest, written",
+    [
+        ("it took fo", "rty minutes", " 40 minutes"),  # "fo" of "forty"
+        ("costs two hundred a", "nd five apples", " 205 apples"),  # "a" of "and"
+    ],
+)
+def test_release_keeps_a_word_cut_off_between_pieces(first, rest, written):
+    # Local Devin review on #94: written now, the word would be split.
+    stream = EN.stream()
+    stream.feed(first)
+    assert stream.release() == ""
+    assert stream.holding
+    assert stream.feed(rest, word_end=True) + stream.flush() == written
+
+
+def test_chain_release_keeps_a_cut_off_word_for_the_replacements():
+    # "on" may become "one", and is the start of "onyx".
+    replacer = replacements.Replacer({"onyx": "onnx"})
+    chain = numerals.Chain(EN.stream(), replacer.stream())
+    assert chain.feed("we run on") == "we run"
+    assert chain.release() == ""
+    assert chain.feed("yx models", word_end=True) == " onnx models"
+
+
+
+def test_german_release():
+    stream = numerals.Numerals("de").stream()
+    assert stream.feed("wir brauchen zweihundert") == "wir brauchen"
+    assert stream.release() == " 200"
+
+
+def test_release_on_a_disabled_stream_returns_nothing():
+    stream = numerals.Numerals("en", enabled=False).stream()
+    assert stream.feed("two hundred") == "two hundred"
+    assert stream.release() == ""
+
+
+@pytest.mark.parametrize("sentence", SENTENCES)
+def test_a_release_between_any_two_words_converts_both_parts_on_their_own(sentence):
+    # Output with a release after word k == converting words[:k] and
+    # words[k:] separately; nothing is lost or repeated.
+    words = sentence.split()
+    for k in range(len(words) + 1):
+        stream = EN.stream()
+        out = "".join(stream.feed(" " + w, word_end=True) for w in words[:k])
+        out += stream.release()
+        out += "".join(stream.feed(" " + w, word_end=True) for w in words[k:])
+        out += stream.flush()
+        before = EN.apply(" " + " ".join(words[:k])) if k else ""
+        after = EN.apply(" " + " ".join(words[k:])) if k < len(words) else ""
+        assert out == before + after, k
+
+
+def test_chain_release_keeps_the_replacements():
+    replacer = replacements.Replacer({"gpt 4": "GPT-4"})
+    chain = numerals.Chain(EN.stream(), replacer.stream())
+    assert chain.feed("we use gpt four") == "we use"
+    assert chain.holds_number
+    assert chain.release() == " GPT-4"
+    assert not chain.holds_number
+    assert chain.flush() == ""
+
+
+def test_chain_release_leaves_a_phrase_the_number_may_begin_waiting():
+    replacer = replacements.Replacer({"4 k": "4K"})
+    chain = numerals.Chain(EN.stream(), replacer.stream())
+    assert chain.feed("a four") == "a"
+    assert chain.release() == ""  # "4" may begin "4 k"
+    assert chain.feed(" k screen", word_end=True) == " 4K screen"
+
+
+def test_chain_release_with_nothing_held_returns_nothing():
+    chain = numerals.Chain(EN.stream(), replacements.Replacer({}).stream())
+    assert not chain.holds_number
+    assert chain.release() == ""
+    assert chain.feed("hello", word_end=True) == "hello"
+    assert chain.release() == ""
+@pytest.mark.parametrize(
+    "language, word, whole",
+    [
+        ("en", "ninety", True),
+        ("en", "seven", True),
+        ("en", "first", True),  # an ordinal: text2num alone rejects it
+        ("en", "twenty-first", True),
+        ("en", "hundredth", True),
+        ("en", "and", True),
+        ("en", "fo", False),  # of "forty"
+        ("en", "on", False),  # of "one"
+        ("en", "a", False),  # of "and"
+        ("de", "zwanzig", True),
+        ("de", "neunundneunzig", True),
+        ("de", "dritte", True),
+        ("de", "zwanzigste", True),
+        ("de", "und", True),
+        ("de", "neunund", False),  # of "neunundneunzig"
+        ("de", "te", False),  # only a suffix
+    ],
+)
+def test_whole_number_words_and_cut_off_parts(language, word, whole):
+    assert numerals.Numerals(language).is_whole(word) is whole
+
+
+def test_release_writes_a_spoken_ordinal():
+    # Devin Review on #94: "first" is no cardinal, but a whole word.
+    stream = EN.stream()
+    assert stream.feed("I came twenty first") == "I came"
+    assert stream.release() == " 21st"

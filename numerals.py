@@ -54,6 +54,12 @@ ATOMS = {
     ).split(),
 }
 
+# Entries of ATOMS that are only parts of words ("zwanzig|ste"), never a
+# whole word on their own.
+SUFFIXES = {
+    "de": {"ste", "te", "sten", "ten"},
+}
+
 _TOKEN = re.compile(r"\S+")
 
 
@@ -70,6 +76,7 @@ class Numerals:
         self._connectors = CONNECTORS.get(self.language, set())
         # Longest first, so a word is taken apart into the longest atoms.
         self._atoms = sorted(ATOMS.get(self.language, ()), key=len, reverse=True)
+        self._words = set(self._atoms) - SUFFIXES.get(self.language, set())
 
     def __bool__(self) -> bool:
         return self.language is not None
@@ -87,6 +94,18 @@ class Numerals:
         except ValueError:
             return False
         return True
+
+    def is_whole(self, word: str) -> bool:
+        """Whether `word` is a whole number word or connector, not a part
+        cut off between pieces: "ninety", "first", "dritte", "and"; not
+        "fo" (of "forty") or "on" (of "one")."""
+        word = word.lower()
+        return (
+            word in self._words
+            or word in self._connectors
+            or self.is_number(word)
+            or alpha2digit(word, self.language) != word  # "dritte", "twenty-first"
+        )
 
     def may_continue(self, word: str) -> bool:
         """Whether a later piece could make the cut-off `word` a number word.
@@ -182,6 +201,23 @@ class Stream:
         text, self._pending = self._pending, ""
         return self._numerals.apply(text)
 
+    def release(self) -> str:
+        """A pause in speech: return the held number, converted, and go on.
+
+        The same text flush() would return; later pieces are converted as
+        if a new text began, so a number continued after the pause comes
+        out in two parts ("200" and "5" for "two hundred", "and five").
+        A held end that is not a whole number word or connector, a word
+        cut off between pieces ("fo" of "forty", "on" of "onyx"), stays:
+        written now, it would split the word.
+        """
+        words = self._pending.split()
+        if not words:
+            return self.flush()  # nothing, or only a space
+        if not self._numerals.is_whole(words[-1]):
+            return ""
+        return self.flush()
+
 
 class Chain:
     """A numerals Stream feeding a replacements Stream, one stream for both.
@@ -206,6 +242,20 @@ class Chain:
 
     def preview(self, text: str = "") -> str:
         return self._replacing.preview(self._numbers.preview(text))
+
+    @property
+    def holds_number(self) -> bool:
+        """Whether number words wait for the next piece."""
+        return self._numbers.holding
+
+    def release(self) -> str:
+        """A pause in speech: write the held number (Stream.release()).
+
+        The replacements still see it: a phrase it ends ("gpt 4") is
+        replaced as before, and one it may begin waits for the next words.
+        """
+        rest = self._numbers.release()
+        return self._replacing.feed(rest, word_end=True) if rest else ""
 
     def flush(self) -> str:
         rest = self._numbers.flush()

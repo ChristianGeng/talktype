@@ -1547,6 +1547,15 @@ def choose_route() -> str:
 SLOW_WRITE_S = 0.5
 SLOW_DECODE_S = 0.56  # one Nemotron chunk: slower means falling behind speech
 
+# A number at the end of what was said waits for the next word, which may
+# continue it ("two hundred" ... "thirty two"); after this much decoded
+# audio without words Nemotron writes it while recording, not only after
+# the stop (#93, streaming.Pause). The re-transcribing session needs none:
+# the last word of its passes is never settled before the stop
+# (streaming.stable_prefix), so a held number is never the end of what it
+# heard; Emacs shows it in the tail.
+NUMBER_PAUSE_S = 1.0
+
 
 def log_stream(message: str):
     """One diagnostic line about streaming, for journalctl."""
@@ -1956,6 +1965,7 @@ class NemotronSession:
         self.raw = ""  # everything decoded in this recording
         self.text = ""  # the same with the replacements, as written
         self._replacing = text_stream()
+        self._pause = streaming.Pause(NUMBER_PAUSE_S)  # decoded audio without words
         self._fed = 0  # entries of audio_chunks already fed to the model
         self._stop = threading.Event()
         self._queue: queue.Queue[str | None] = queue.Queue()
@@ -1983,13 +1993,22 @@ class NemotronSession:
         if chunks:
             audio = np.concatenate(chunks).flatten()
             started = time.monotonic()
+            buffered = getattr(self._stream, "buffered", 0)
             text = self._stream.feed(audio)
             took = time.monotonic() - started
             seconds = len(audio) / SAMPLE_RATE
             if took > max(SLOW_DECODE_S, seconds):
                 # Decoding slower than real time: the words fall behind speech.
                 log_stream(f"slow decode: {took:.2f} s for {seconds:.2f} s of audio")
+            # Measured in decoded audio, not wall-clock time: a slow decode
+            # neither makes a pause nor hides one, and audio the model still
+            # buffers (it decodes whole chunks) may hold the next words.
+            decoded = len(audio) + buffered - getattr(self._stream, "buffered", 0)
+            quiet = self._pause.heard(decoded / SAMPLE_RATE, words=bool(text.strip()))
             self._emit(text)
+            if quiet and self._replacing.holds_number:
+                # A pause after a number: it is likely complete (#93).
+                self._put(self._replacing.release())
 
     def _emit(self, text: str):
         if not text:
