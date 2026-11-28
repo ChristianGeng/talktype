@@ -127,3 +127,75 @@ def test_hotkey_name_is_still_exported_by_talktype():
     assert t.hotkey_name(keyboard.KeyCode.from_vk(XF86_TOOLS)) == "XF86Tools"
     assert t.hotkey_label("XF86Tools") == "XF86Tools"
     assert t.hotkey_label("f10") == "F10"
+@pytest.fixture
+def wizard(press, monkeypatch, tmp_path):
+    """Run the wizard against tmp_path/config.yaml, choosing the first
+    option everywhere (local server mode) and pressing F10."""
+    out = press(keyboard.Key.f10)
+    path = tmp_path / "config.yaml"
+    monkeypatch.setattr(sw, "CONFIG_PATH", path)
+    monkeypatch.setattr(sw, "select_option", lambda title, options, cursor_index=0: 0)
+    monkeypatch.setattr(sw.shutil, "which", lambda cmd: "/usr/bin/talktype")
+    monkeypatch.setattr(sw.time, "sleep", lambda s: None)
+
+    def run():
+        sw.run_wizard()
+        return yaml.safe_load(path.read_text()), out.getvalue()
+
+    return path, run
+
+
+OWN = """\
+# my settings
+hotkeys:
+  record: print
+  retry: scroll_lock
+  undo: pause
+transcription:
+  mode: local
+  language: en
+replacements:
+  onyx: onnx
+text:
+  numbers: true
+sounds:
+  enabled: false
+history:
+  limit: 500
+"""
+
+
+def test_a_wizard_run_keeps_the_keys_it_does_not_ask(wizard):
+    # #78: replacements, text, sounds and the other hotkeys survive.
+    path, run = wizard
+    path.write_text(OWN)
+    saved, out = run()
+    assert saved["replacements"] == {"onyx": "onnx"}
+    assert saved["text"] == {"numbers": True}
+    assert saved["sounds"] == {"enabled": False}
+    assert saved["hotkeys"] == {
+        "record": "f10",
+        "retry": "scroll_lock",
+        "undo": "pause",
+    }
+    assert saved["history"] == {"limit": 500}
+    assert saved["transcription"]["mode"] == "api"  # what was chosen
+    assert (path.parent / "config.yaml.bak").read_text() == OWN  # comments too
+    assert "config.yaml.bak" in out
+
+
+def test_a_first_run_writes_defaults_and_no_backup(wizard):
+    path, run = wizard
+    saved, out = run()
+    assert saved["ui"] == {"minimal": False} and saved["history"] == {"limit": 100}
+    assert saved["hotkeys"] == {"record": "f10"}  # retry and recovery unbound
+    assert not (path.parent / "config.yaml.bak").exists()
+    assert ".bak" not in out
+
+
+def test_an_unreadable_config_is_kept_as_backup(wizard):
+    path, run = wizard
+    path.write_text("hotkeys: [unclosed\n")
+    saved, _ = run()
+    assert saved["hotkeys"] == {"record": "f10"}
+    assert (path.parent / "config.yaml.bak").read_text() == "hotkeys: [unclosed\n"

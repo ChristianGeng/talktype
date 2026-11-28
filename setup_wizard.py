@@ -14,6 +14,7 @@ from beaupy.spinners import Spinner, DOTS
 import yaml
 import time
 
+import wizard_config
 from keynames import hotkey_label, hotkey_name
 
 console = Console()
@@ -158,9 +159,8 @@ def run_wizard() -> dict:
     console.print()
     console.rule("[cyan]Step 2 of 4: Hotkeys[/cyan]", style="dim")
     config["hotkeys"]["record"] = capture_hotkey("Press your RECORD hotkey:", "f9")
-    # Re-paste and retry stay unbound; set them in the config file if wanted.
-    config["hotkeys"]["retry"] = None
-    config["hotkeys"]["recovery"] = None
+    # Re-paste, retry and undo keep what the config has (unbound by
+    # default); set them in the config file if wanted.
 
     # Step 3: Model
     console.print()
@@ -199,11 +199,19 @@ def run_wizard() -> dict:
     else:
         config["transcription"]["language"] = langs[lang_choice]
 
-    # Defaults
-    config["ui"]["minimal"] = False
-    config["history"]["limit"] = 100
-
-    # Save
+    # Save: the answers on top of the existing config, which keeps every
+    # key the wizard doesn't ask (#78); ui and history get defaults only
+    # where unset. yaml.dump drops comments, so the old file is kept.
+    del config["ui"], config["history"]
+    backup = None
+    try:
+        existing = load_config()
+    except (OSError, yaml.YAMLError):
+        existing = {}  # unreadable: written fresh, the old file kept below
+    if CONFIG_PATH.exists():
+        backup = CONFIG_PATH.with_name(CONFIG_PATH.name + ".bak")
+        shutil.copyfile(CONFIG_PATH, backup)
+    config = wizard_config.updated(existing, config)
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     with open(CONFIG_PATH, "w") as f:
         yaml.dump(config, f, default_flow_style=False, sort_keys=False)
@@ -238,6 +246,12 @@ def run_wizard() -> dict:
         "",
         f"  [dim]Record:[/dim]   {hotkey_label(config['hotkeys']['record'])}",
     ])
+    if backup:
+        lines.extend([
+            "",
+            "  [dim]Other settings kept; the previous file",
+            f"  (with its comments) is {backup.name}[/dim]",
+        ])
 
     console.print(Panel("\n".join(lines), border_style="green", padding=(1, 2), width=50))
 
