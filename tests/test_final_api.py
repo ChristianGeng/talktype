@@ -341,3 +341,58 @@ def test_the_rescue_goes_back_to_the_window_the_recording_started_in(
     )
     run(LOUD)
     assert order[:2] == [("focus", b"0x1"), ("write", " hello from the API")]
+
+
+@pytest.mark.parametrize(
+    "route, active, focused",
+    [
+        ("type", b"0x2", True),  # keystrokes go to the focus, which moved
+        ("type", b"0x1", False),  # never moved: no activation
+        ("kitty", b"0x2", False),  # written by window id
+    ],
+)
+def test_the_final_pass_goes_back_to_the_window_the_recording_started_in(
+    api, env, monkeypatch, route, active, focused
+):
+    # Local Devin review on #92: the API answers after the focus may have moved.
+    from test_replacements_session import add_audio, wait_for
+
+    env.config.stream_engine = "whisper"
+    monkeypatch.setattr(t, "choose_route", lambda: route)
+    passes = ["hello there", "hello there my", "hello there my"]
+    monkeypatch.setattr(
+        t,
+        "transcribe_partial",
+        lambda audio: ((passes.pop(0) if len(passes) > 1 else passes[0]).split(), None),
+    )
+    monkeypatch.setattr(t, "history", PendingHistory())
+    order = []
+    monkeypatch.setattr(t, "target_window", b"0x1")
+    monkeypatch.setattr(t, "get_active_window", lambda: active)
+    add_audio(seconds=1.5)
+    session = t.StreamingSession()
+    wait_for(lambda: len(session.typed) >= 2)
+    monkeypatch.setattr(t, "focus_window", lambda w: order.append(("focus", w)))
+    type_words = session.type_words
+    monkeypatch.setattr(
+        session,
+        "type_words",
+        lambda words: order.append(("type", list(words))) or type_words(words),
+    )
+    api.answer = "hello there my friend"
+    t.transcribe_and_paste(LOUD, session)
+    typed = ("type", ["my", "friend"])
+    assert order[:2] == ([("focus", b"0x1"), typed] if focused else [typed])
+
+
+def test_the_start_up_line_names_no_model_a_custom_server_never_gets(api, env, capsys):
+    # Local Devin review on #92: only OpenAI-compatible URLs get a model.
+    env.config.api_url = "http://localhost:8002/transcribe"
+    env.config.stream = True
+    env.config.stream_engine = "parakeet"
+    env.config.stream_interval = 1.0
+    t.print_banner()
+    assert (
+        "Final pass and retry: API (http://localhost:8002/transcribe)"
+        in capsys.readouterr().out
+    )

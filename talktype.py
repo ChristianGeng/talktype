@@ -799,6 +799,20 @@ def show_status(status: str, detail: str = ""):
 
 
 # === Window Management (OS-specific) ===
+def refocus(live):
+    """Give the recording's window the focus back before a late write.
+
+    An API request or a long final pass may end after the user moved on;
+    keystrokes and Ctrl+V go to the focus (#92). Emacs and kitty write by
+    buffer and window id, so their windows are left alone, and so is a
+    focus that never moved (terminal-paste activates no window per chunk).
+    """
+    if not target_window or live.route in ("emacs", "kitty", "none"):
+        return
+    if get_active_window() != target_window:
+        focus_window(target_window)
+
+
 def get_active_window():
     """Get the currently focused window identifier."""
     try:
@@ -2048,11 +2062,8 @@ def transcribe_and_paste(audio: np.ndarray, live: StreamingSession | NemotronSes
                 if heard:
                     raw, written = heard, written_form(heard)
                     # Through the session's route (Emacs, kitty, terminal),
-                    # which also records it for the undo key, into the window
-                    # the recording started in: keystrokes go to the focus,
-                    # which may have moved during the request (#92).
-                    if target_window:
-                        focus_window(target_window)
+                    # which also records it for the undo key.
+                    refocus(live)
                     live.write(" " + written)
                     if history:
                         history.add(written, raw=raw)
@@ -2100,6 +2111,8 @@ def transcribe_and_paste(audio: np.ndarray, live: StreamingSession | NemotronSes
         if on_screen or text:
             rest = streaming.final_remainder(typed, text.split())
             if live:
+                if rest:
+                    refocus(live)
                 live.type_words(rest)
                 live.flush()
             elif rest:
@@ -2702,8 +2715,10 @@ def print_banner(engine_warning: str | None = None):
     if active_profile:
         print(f"Profile: {active_profile}")
     if config.final_engine == "api" and not config.api:
-        model = getattr(config, "api_model", None) or "whisper-1"
-        where = f"API {model} ({redacted(api_endpoint())})"
+        url = api_endpoint()
+        # transcribe_api sends a model only to OpenAI-compatible endpoints.
+        model = (getattr(config, "api_model", None) or "whisper-1") + " " if is_openai_api(url) else ""
+        where = f"API {model}({redacted(url)})"
         if config.stream and config.stream_engine == "nemotron":
             # Nemotron's finish stays the final pass; the API doesn't correct it.
             print(f"Retry and recordings Nemotron heard no words in: {where}")
