@@ -934,10 +934,15 @@ Then:
   pastes the answer, instead of `NO SPEECH`. Words Nemotron did write are
   not corrected (yet).
 
-The start-up lines say so: `Final pass: API gpt-4o-transcribe (…)`.
-Without `api_url`, `final_engine: api` falls back to whisper with a
-warning. Only these recordings go to the provider; what streaming typed
-stays local. If the API fails in the final pass, the local Whisper finishes
+The start-up lines say what goes to the API: with Nemotron `Retry and
+recordings Nemotron heard no words in: API gpt-4o-transcribe (…)`, with
+Whisper or Parakeet `Final pass and retry: API …`. Without `api_url`,
+`final_engine: api` falls back to whisper with a warning.
+
+What goes to the provider: with Nemotron, only a retried recording or one
+it heard no words in; with Whisper or Parakeet, every recording, whole,
+for the final pass (its answer only adds the words not yet typed). The
+live typing itself runs locally either way. If the API fails in the final pass, the local Whisper finishes
 instead, so the end of the dictation isn't lost; an empty answer to a loud
 recording keeps it for the retry key. The key goes only over https (or plain
 http to this machine), and the start-up lines show the URL without

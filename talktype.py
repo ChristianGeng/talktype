@@ -998,9 +998,8 @@ def api_endpoint() -> str | None:
 def redacted(url: str | None) -> str:
     """The URL without user, password and query, for messages and logs."""
     parts = urllib.parse.urlsplit(url or "")
-    host = parts.hostname or ""
-    if parts.port:
-        host += f":{parts.port}"
+    # netloc without user and password; the port as written, even if invalid
+    host = parts.netloc.rpartition("@")[2]
     return urllib.parse.urlunsplit((parts.scheme, host, parts.path, "", ""))
 
 
@@ -1044,11 +1043,17 @@ def transcribe_api(wav_buffer: io.BytesIO) -> str:
         auth = api_key.auth()
     except apikey.ApiKeyError as e:
         raise RuntimeError(f"API key: {e}") from None
-    resp = requests.post(url, files=files, data=data, auth=auth, timeout=240)
+    # requests' messages carry the full URL, which may hold credentials in
+    # its query; errors name the URL without them (#92).
+    try:
+        resp = requests.post(url, files=files, data=data, auth=auth, timeout=240)
+    except requests.RequestException as e:
+        raise RuntimeError(f"API request to {redacted(url)} failed: {type(e).__name__}") from None
     if api_key and resp.status_code in (401, 403):
         api_key.forget()  # read it again next time, e.g. after the store is unlocked
         raise RuntimeError(f"API refused the key (HTTP {resp.status_code}) from {api_key.describe()}")
-    resp.raise_for_status()
+    if resp.status_code >= 400:
+        raise RuntimeError(f"API at {redacted(url)} answered HTTP {resp.status_code}")
 
     # Handle both JSON {"text": "..."} and plain text responses
     try:
@@ -2043,7 +2048,11 @@ def transcribe_and_paste(audio: np.ndarray, live: StreamingSession | NemotronSes
                 if heard:
                     raw, written = heard, written_form(heard)
                     # Through the session's route (Emacs, kitty, terminal),
-                    # which also records it for the undo key.
+                    # which also records it for the undo key, into the window
+                    # the recording started in: keystrokes go to the focus,
+                    # which may have moved during the request (#92).
+                    if target_window:
+                        focus_window(target_window)
                     live.write(" " + written)
                     if history:
                         history.add(written, raw=raw)
@@ -2114,7 +2123,11 @@ def transcribe_and_paste(audio: np.ndarray, live: StreamingSession | NemotronSes
             show_status("❌ NO SPEECH", autostop.silence_reason(audio, SAMPLE_RATE))
             # Clear pending audio - no point retrying silence. An empty
             # answer from the API to a loud recording stays for retry (#91).
-            loud = autostop.peak_level(audio, SAMPLE_RATE) > autostop.SPEECH_RMS
+            # Only a recording transcribe() saved (from 0.5 s) is retryable.
+            loud = (
+                len(audio) >= SAMPLE_RATE * autostop.MIN_SPEECH_S
+                and autostop.peak_level(audio, SAMPLE_RATE) > autostop.SPEECH_RMS
+            )
             if history and not (uses_api_after_stop() and loud):
                 history.clear_pending_audio()
     except Exception as e:
@@ -2424,7 +2437,10 @@ def create_retry_handler(retry_key):
                 else:
                     beep_error()
                     show_status("❌ NO SPEECH", "" if api else autostop.silence_reason(audio, SAMPLE_RATE))
-                    if history:
+                    # The API's empty answer may be a passing failure: keep the
+                    # recording for another try (#92). Local Whisper would only
+                    # give the same answer again.
+                    if history and not api:
                         history.clear_pending_audio()
             except Exception as e:
                 beep_error()

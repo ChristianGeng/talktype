@@ -272,3 +272,72 @@ def test_the_api_final_pass_adds_only_the_untyped_words(api, env, monkeypatch, e
     t.transcribe_and_paste(LOUD, session)
     assert len(api.requests) == 1
     assert "".join(text for text, _ in env.written) == " hello there my friend again"
+def test_a_bad_port_in_the_url_does_not_break_the_start_up_line():
+    # Devin Review on #92: urlsplit(...).port raises on "99999x".
+    assert t.redacted("https://user:pw@api.example.com:99999x/v1?key=abc") == (
+        "https://api.example.com:99999x/v1"
+    )
+
+
+def test_api_errors_name_the_url_without_its_query(api, env, monkeypatch):
+    # Devin Review on #92: requests' messages carry the full URL.
+    env.config.api_url = URL + "?key=query-secret"
+
+    class Failing(Response):
+        status_code = 500
+
+    monkeypatch.setattr(t.requests, "post", lambda *a, **kw: Failing(""))
+    with pytest.raises(RuntimeError) as e:
+        t.transcribe_api(t.to_wav(LOUD))
+    assert "HTTP 500" in str(e.value) and "query-secret" not in str(e.value)
+
+    def down(*a, **kw):
+        raise t.requests.ConnectionError(f"cannot reach {URL}?key=query-secret")
+
+    monkeypatch.setattr(t.requests, "post", down)
+    with pytest.raises(RuntimeError) as e:
+        t.transcribe_api(t.to_wav(LOUD))
+    assert "ConnectionError" in str(e.value) and "query-secret" not in str(e.value)
+
+
+def test_an_empty_api_retry_keeps_the_recording(run, api, env, monkeypatch):  # noqa: F811
+    # Devin Review and CodeRabbit on #92: a second try must stay possible.
+    api.answer = ""
+    result = run(LOUD)
+    monkeypatch.setattr(t, "state", t.State.IDLE)
+    monkeypatch.setattr(t, "get_active_window", lambda: None)
+    t.create_retry_handler("scroll_lock")("scroll_lock").join(5)
+    assert len(api.requests) == 2
+    assert result.history.pending is not None
+
+
+def test_a_short_loud_take_leaves_no_older_recording_to_retry(api, env, monkeypatch):
+    # Devin Review on #92: transcribe() doesn't save a take under 0.5 s.
+    history = PendingHistory()
+    history.pending = b"RIFF older dictation"
+    monkeypatch.setattr(t, "history", history)
+    for name in ("show_status", "set_terminal_title", "beep_success", "beep_error"):
+        monkeypatch.setattr(t, name, lambda *a, **k: None)
+    t.transcribe_and_paste(np.full(t.SAMPLE_RATE // 4, 0.05, np.float32))
+    assert history.pending is None
+
+
+def test_the_rescue_goes_back_to_the_window_the_recording_started_in(
+    run,
+    api,
+    env,
+    monkeypatch,  # noqa: F811
+):
+    # Devin Review on #92: keystrokes go wherever the focus moved meanwhile.
+    order = []
+    monkeypatch.setattr(t, "target_window", b"0x1")
+    monkeypatch.setattr(t, "focus_window", lambda w: order.append(("focus", w)))
+    write = t.NemotronSession.write
+    monkeypatch.setattr(
+        t.NemotronSession,
+        "write",
+        lambda self, text, **kw: order.append(("write", text))
+        or write(self, text, **kw),
+    )
+    run(LOUD)
+    assert order[:2] == [("focus", b"0x1"), ("write", " hello from the API")]
