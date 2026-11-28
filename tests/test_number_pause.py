@@ -156,7 +156,7 @@ def test_nemotron_releases_a_number_through_the_replacements(on, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "route", ["kitty", "type", "type-or-paste", "terminal-paste", "emacs"]
+    "route", ["kitty", "type", "type-or-paste", "terminal-paste", "paste", "emacs"]
 )
 def test_nemotron_releases_on_every_route(on, monkeypatch, route):
     monkeypatch.setattr(t, "choose_route", lambda: route)
@@ -183,6 +183,46 @@ def test_numbers_off_holds_nothing(on, monkeypatch):
     wait_for(lambda: typed(on) == " we need two hundred")
     finish(session)
     assert typed(on) == " we need two hundred"
+def test_nemotron_keeps_a_cut_off_word_over_a_pause(on, monkeypatch):
+    # Local Devin review on #94: "on" may become "one" or "onyx"; written
+    # after the pause it would split the word and miss the replacement.
+    monkeypatch.setattr(t, "replacer", replacements.Replacer({"onyx": "onnx"}))
+    session = start()
+    decode(" we run on")
+    decode("", seconds=2 * t.NUMBER_PAUSE_S)
+    assert done(session) == " we run"
+    decode("yx models")
+    finish(session)
+    assert typed(on) == " we run onnx models"
+
+
+class BufferingStream(ChunkStream):
+    """ChunkStream that, like nemotron.Stream, keeps part of the audio
+    undecoded: `after` lists how many samples it buffers after each feed."""
+
+    after: list[int] = []
+    buffered = 0
+
+    def feed(self, audio):
+        text = super().feed(audio)
+        BufferingStream.buffered = BufferingStream.after.pop(0)
+        return text
+
+
+def test_nemotron_counts_only_decoded_audio_as_pause(on, monkeypatch):
+    # Local Devin review on #94: audio still buffered may hold the next
+    # words, so it is no pause yet.
+    monkeypatch.setattr(t.nemotron, "Stream", BufferingStream)
+    BufferingStream.buffered = 0
+    second = t.SAMPLE_RATE
+    BufferingStream.after = [0, int(0.6 * second), int(0.6 * second), 0]
+    session = start()
+    decode(" we need two hundred")  # buffers nothing
+    decode("", seconds=1.0)  # 0.6 s of it stays undecoded: 0.4 s of pause
+    assert done(session) == " we need"  # the barrier decodes nothing new
+    decode("", seconds=0)  # the model decodes the 0.6 s: 1.0 s of pause
+    wait_for(lambda: typed(on) == " we need 200")
+    finish(session)
 
 
 # --- Whisper and Parakeet ---------------------------------------------------

@@ -136,6 +136,11 @@ class Stream:
         # that starts with speech); 0.28 s was enough, one chunk is used.
         self._run(np.zeros(self.chunk, dtype=np.float32))
 
+    @property
+    def buffered(self) -> int:
+        """Samples fed but not decoded yet: less than one chunk."""
+        return len(self._pending)
+
     def feed(self, audio: np.ndarray) -> str:
         """Add audio; returns the text of every chunk completed by it."""
         self._pending = np.concatenate(

@@ -243,10 +243,30 @@ def test_a_number_continued_after_a_release_comes_out_in_two_parts():
     assert out == " and 5 apples"
 
 
-def test_release_writes_a_cut_off_word_as_it_is():
+@pytest.mark.parametrize(
+    "first, rest, written",
+    [
+        ("it took fo", "rty minutes", " 40 minutes"),  # "fo" of "forty"
+        ("costs two hundred a", "nd five apples", " 205 apples"),  # "a" of "and"
+    ],
+)
+def test_release_keeps_a_word_cut_off_between_pieces(first, rest, written):
+    # Local Devin review on #94: written now, the word would be split.
     stream = EN.stream()
-    assert stream.feed("it took fo") == "it took"
-    assert stream.release() == " fo"
+    stream.feed(first)
+    assert stream.release() == ""
+    assert stream.holding
+    assert stream.feed(rest, word_end=True) + stream.flush() == written
+
+
+def test_chain_release_keeps_a_cut_off_word_for_the_replacements():
+    # "on" may become "one", and is the start of "onyx".
+    replacer = replacements.Replacer({"onyx": "onnx"})
+    chain = numerals.Chain(EN.stream(), replacer.stream())
+    assert chain.feed("we run on") == "we run"
+    assert chain.release() == ""
+    assert chain.feed("yx models", word_end=True) == " onnx models"
+
 
 
 def test_german_release():

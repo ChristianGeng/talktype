@@ -188,7 +188,16 @@ class Stream:
         The same text flush() would return; later pieces are converted as
         if a new text began, so a number continued after the pause comes
         out in two parts ("200" and "5" for "two hundred", "and five").
+        A held end that is not a whole number word or connector, a word
+        cut off between pieces ("fo" of "forty", "on" of "onyx"), stays:
+        written now, it would split the word.
         """
+        words = self._pending.split()
+        if not words:
+            return self.flush()  # nothing, or only a space
+        last = words[-1].lower()
+        if not (self._numerals.is_number(last) or last in self._numerals._connectors):
+            return ""
         return self.flush()
 
 

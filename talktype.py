@@ -1993,15 +1993,18 @@ class NemotronSession:
         if chunks:
             audio = np.concatenate(chunks).flatten()
             started = time.monotonic()
+            buffered = getattr(self._stream, "buffered", 0)
             text = self._stream.feed(audio)
             took = time.monotonic() - started
             seconds = len(audio) / SAMPLE_RATE
             if took > max(SLOW_DECODE_S, seconds):
                 # Decoding slower than real time: the words fall behind speech.
                 log_stream(f"slow decode: {took:.2f} s for {seconds:.2f} s of audio")
-            # Measured in audio, not wall-clock time: a slow decode neither
-            # makes a pause nor hides one.
-            quiet = self._pause.heard(seconds, words=bool(text.strip()))
+            # Measured in decoded audio, not wall-clock time: a slow decode
+            # neither makes a pause nor hides one, and audio the model still
+            # buffers (it decodes whole chunks) may hold the next words.
+            decoded = len(audio) + buffered - getattr(self._stream, "buffered", 0)
+            quiet = self._pause.heard(decoded / SAMPLE_RATE, words=bool(text.strip()))
             self._emit(text)
             if quiet and self._replacing.holds_number:
                 # A pause after a number: it is likely complete (#93).

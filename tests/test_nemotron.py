@@ -21,3 +21,18 @@ def test_strip_tags_removes_language_tag_and_its_space():
 
 def test_strip_tags_leaves_other_angle_brackets():
     assert strip_tags("use <b> here") == "use <b> here"
+def test_buffered_is_the_audio_not_decoded_yet():
+    # The rest of a feed shorter than a chunk waits for the next (#93).
+    import numpy as np
+
+    from nemotron import Stream
+
+    stream = Stream.__new__(Stream)  # no model: decoding is stubbed
+    stream.chunk = 4
+    stream._pending = np.zeros(0, dtype=np.float32)
+    stream._run = lambda chunk: "x"
+    assert stream.buffered == 0
+    assert stream.feed(np.zeros(6)) == "x"
+    assert stream.buffered == 2
+    assert stream.feed(np.zeros(2)) == "x"
+    assert stream.buffered == 0
