@@ -2,7 +2,9 @@
 """First-run setup wizard for TalkType."""
 
 from pathlib import Path
+import os
 import shutil
+import urllib.parse
 import subprocess
 import sys
 from pynput import keyboard
@@ -14,7 +16,8 @@ from beaupy.spinners import Spinner, DOTS
 import yaml
 import time
 
-from keynames import hotkey_label, hotkey_name
+import wizard_config
+from keynames import hotkey_label, hotkey_name, same_key
 
 console = Console()
 CONFIG_PATH = Path.home() / ".config" / "talktype" / "config.yaml"
@@ -138,12 +141,10 @@ def run_wizard() -> dict:
             config["transcription"]["api_url"] = "https://api.groq.com/openai/v1/audio/transcriptions"
             config["transcription"]["api_model"] = "whisper-large-v3"
             config["transcription"]["api_key_env"] = "GROQ_API_KEY"
-            console.print(KEY_HINT.format(var="GROQ_API_KEY"))
         elif provider == 1:
             config["transcription"]["api_url"] = "https://api.openai.com/v1/audio/transcriptions"
             config["transcription"]["api_model"] = "whisper-1"
             config["transcription"]["api_key_env"] = "OPENAI_API_KEY"
-            console.print(KEY_HINT.format(var="OPENAI_API_KEY"))
         else:
             console.print()
             url = Prompt.ask("  [bold]API URL[/bold]")
@@ -158,9 +159,8 @@ def run_wizard() -> dict:
     console.print()
     console.rule("[cyan]Step 2 of 4: Hotkeys[/cyan]", style="dim")
     config["hotkeys"]["record"] = capture_hotkey("Press your RECORD hotkey:", "f9")
-    # Re-paste and retry stay unbound; set them in the config file if wanted.
-    config["hotkeys"]["retry"] = None
-    config["hotkeys"]["recovery"] = None
+    # Re-paste, retry and undo keep what the config has (unbound by
+    # default); set them in the config file if wanted.
 
     # Step 3: Model
     console.print()
@@ -199,14 +199,41 @@ def run_wizard() -> dict:
     else:
         config["transcription"]["language"] = langs[lang_choice]
 
-    # Defaults
-    config["ui"]["minimal"] = False
-    config["history"]["limit"] = 100
-
-    # Save
+    # Save: the answers on top of the existing config, which keeps every
+    # key the wizard doesn't ask (#78); ui and history get defaults only
+    # where unset. yaml.dump drops comments, so the old file is kept.
+    del config["ui"], config["history"]
+    backup = None
+    fresh = False  # the old file could not be read: written from the answers
+    try:
+        existing = load_config()
+    except (OSError, UnicodeError, yaml.YAMLError):
+        existing, fresh = {}, True  # the old file is kept below
+    fresh = fresh or not isinstance(existing, dict)  # e.g. a file of plain text
+    if CONFIG_PATH.exists():
+        backup = CONFIG_PATH.with_name(CONFIG_PATH.name + ".bak")
+        try:
+            write_private(backup, CONFIG_PATH.read_bytes())
+        except OSError as e:
+            # Without a copy the old file would be gone, all of it if it
+            # could not be read: write nothing.
+            console.print(
+                f"\n  [red]✗[/red] Could not keep a copy of {CONFIG_PATH} as {backup.name}"
+                f" ({e.strerror or e}); nothing written. Fix that and run"
+                " [bold]talktype --setup[/bold] again.\n"
+            )
+            sys.exit(1)
+    unbound = wizard_config.clashes(existing, config["hotkeys"]["record"], same_key)
+    dropped = wizard_config.dropped(existing)
+    asked_var = config["transcription"].get("api_key_env")
+    config = wizard_config.updated(existing, config, same_key)
+    if asked_var and config["transcription"].get("api_key_env") == asked_var:
+        # Only when the key comes from the variable named: a kept key
+        # source of the same provider stays as it was.
+        console.print(KEY_HINT.format(var=asked_var))
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with open(CONFIG_PATH, "w") as f:
-        yaml.dump(config, f, default_flow_style=False, sort_keys=False)
+    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+        yaml.dump(config, f, default_flow_style=False, sort_keys=False, allow_unicode=True)
 
     # Summary
     console.print()
@@ -220,8 +247,8 @@ def run_wizard() -> dict:
         "",
         f"  Mode:      {mode_map.get(config['transcription']['mode'], 'API')}",
     ]
-    if config["transcription"].get("api_url"):
-        url = config["transcription"]["api_url"]
+    url = str(config["transcription"].get("api_url") or "")
+    if config["transcription"]["mode"] == "api" and url:
         # Shorten URL for display
         if "localhost" in url:
             lines.append(f"  Server:    localhost:8002")
@@ -230,7 +257,11 @@ def run_wizard() -> dict:
         elif "openai" in url:
             lines.append(f"  Provider:  OpenAI")
         else:
-            lines.append(f"  API:       {url[:40]}...")
+            lines.append(f"  API:       {wizard_config.shown(url)[:40]}")
+    elif config["transcription"].get("final_engine") == "api" and url:
+        # Kept from the config: the API still gets retry and the final pass.
+        host = urllib.parse.urlsplit(wizard_config.shown(url)).netloc
+        lines.append(f"  Final pass: API ({host[:30]})")
 
     lines.extend([
         f"  Model:     {config['transcription']['model']}",
@@ -238,6 +269,22 @@ def run_wizard() -> dict:
         "",
         f"  [dim]Record:[/dim]   {hotkey_label(config['hotkeys']['record'])}",
     ])
+    for name in unbound:
+        lines.append(f"  [yellow]{name.capitalize()} key unbound: it was the record key[/yellow]")
+    if dropped:
+        lines.append(f"  [yellow]Not kept (not a mapping): {', '.join(dropped)}[/yellow]")
+    if backup and fresh:
+        lines.extend([
+            "",
+            "  [yellow]The previous file could not be read; this",
+            f"  config is new, the old one is {backup.name}[/yellow]",
+        ])
+    elif backup:
+        lines.extend([
+            "",
+            "  [dim]Other settings kept; the previous file",
+            f"  (with its comments) is {backup.name}[/dim]",
+        ])
 
     console.print(Panel("\n".join(lines), border_style="green", padding=(1, 2), width=50))
 
@@ -365,6 +412,28 @@ WantedBy=graphical-session.target
         console.print(f"  [dim]{service_file}[/dim]")
 
 
+def write_private(path: Path, data: bytes):
+    """Write `data` to `path` readable by its owner only: the config may hold
+    credentials (an API URL with a key in it). Written to a temporary file
+    first and renamed, so a failure leaves an older `path` as it was."""
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.fchmod(fd, 0o600)  # also when the file existed with wider rights
+            # os.write may take only part: go on until all is written, so
+            # the config is replaced only after a complete backup.
+            view = memoryview(data)
+            while view:
+                view = view[os.write(fd, view):]
+        finally:
+            os.close(fd)
+        os.replace(tmp, path)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def check_first_run() -> bool:
     """Return True if this is first run (no config file)."""
     return not CONFIG_PATH.exists()
@@ -374,7 +443,7 @@ def load_config() -> dict:
     """Load config from YAML file."""
     if not CONFIG_PATH.exists():
         return {}
-    with open(CONFIG_PATH) as f:
+    with open(CONFIG_PATH, encoding="utf-8") as f:
         return yaml.safe_load(f) or {}
 
 

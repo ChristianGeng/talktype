@@ -131,8 +131,15 @@ The wizard lets you:
 - Optionally install a systemd user service (runs on login)
 
 Config is saved to `~/.config/talktype/config.yaml`. Re-run it with
-`talktype --setup`. `talktype --help` and starts without a terminal (e.g.
-under systemd) skip the wizard.
+`talktype --setup`: it changes only what it asks and keeps the rest of a
+readable file (replacements, vocabulary, the other hotkeys, streaming); a kept
+hotkey that is the new record key is unbound, and the summary says so. Choosing
+another API provider drops the old one's model and key settings, so its key
+is never sent to the new one. Comments are not carried over, and a file
+that isn't valid YAML or UTF-8 is replaced; the previous file is kept as
+`config.yaml.bak` (if it can't be, the wizard writes nothing).
+`talktype --help` and starts without a terminal (e.g. under systemd) skip
+the wizard.
 
 ### Basic Usage
 

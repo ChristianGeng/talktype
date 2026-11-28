@@ -92,7 +92,8 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
 - New behaviour comes with tests (pytest, and ERT for `talktype.el`).
   Keep logic that can be tested without audio or X11 in its own module, as
   `apikey.py`, `engines.py`, `profiles.py`, `streaming.py`, `numerals.py`,
-  `replacements.py`, `hotkey.py`, `autostop.py` and `undo.py` do.
+  `replacements.py`, `hotkey.py`, `autostop.py`, `undo.py` and
+  `wizard_config.py` do.
 - `requirements.txt` is the older all-in-one list: the core dependencies
   from `[project] dependencies` (platform markers included) plus the
   `local` and `server` extras, unconditionally. When a dependency changes
@@ -197,6 +198,9 @@ Files in the repository root:
   remembering the text for `talktype-undo-last`.
 - **`setup_wizard.py`** — first-run wizard (mode, hotkey by key press,
   model, language, optional systemd user service); writes the config.
+  `wizard_config.py` (`updated`, `clashes`, `shown`) is its config logic
+  without a terminal; what a re-run keeps is in the README's
+  [First Run](README.md#first-run--setup-wizard).
 - **`whisper_server.py`** — FastAPI server (extra `server`) that keeps a
   Whisper model loaded: `/health`, `/stats`, `/transcribe`, `/docs`.
 - **`install.sh`** — Linux installer: system packages per distro

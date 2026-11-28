@@ -244,7 +244,9 @@ def load_config_file() -> dict:
     config = {}
     if CONFIG_PATH.exists():
         try:
-            with open(CONFIG_PATH) as f:
+            # UTF-8 whatever the locale: the wizard writes it so (#95), and
+            # profiles are read so.
+            with open(CONFIG_PATH, encoding="utf-8") as f:
                 config = yaml.safe_load(f) or {}
         except Exception:
             pass
