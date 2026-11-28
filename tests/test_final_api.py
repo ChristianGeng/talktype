@@ -444,13 +444,23 @@ def test_a_number_as_api_url_is_a_config_error(monkeypatch):
     with pytest.raises(SystemExit):
         t.parse_args()
 
+REAL_CHOOSE_ROUTE = t.choose_route  # before any fixture replaces it
+
+
 @pytest.mark.parametrize(
-    "emacs_frame, route, focused",
+    "output, window, route, focused",
     [
-        (True, "emacs", False),  # a GUI frame: known by its window, written by buffer
-        (False, "emacs", True),  # emacs -nw in kitty: kitty's focused pane tells
-        (False, "kitty", True),  # kitty_window() pins the focused pane
-        (False, "type", True),  # keystrokes go to the focus
+        (
+            "auto",
+            b"kitty-emacs",
+            "emacs",
+            True,
+        ),  # emacs -nw: told by kitty's focused pane
+        ("auto", b"kitty-shell", "kitty", True),  # pinned to the focused pane
+        ("auto", b"emacs", "emacs", False),  # a GUI frame: known by its window
+        ("type", b"emacs", "type", True),  # keystrokes go to the focus
+        ("emacs", b"browser", "emacs", False),  # explicit Emacs: by server
+        ("auto", b"browser", "type-or-paste", True),
     ],
 )
 def test_the_rescue_decides_the_focus_by_the_window(
@@ -458,27 +468,58 @@ def test_the_rescue_decides_the_focus_by_the_window(
     api,
     env,
     monkeypatch,
-    emacs_frame,
+    output,
+    window,
     route,
     focused,  # noqa: F811
 ):
-    # Devin Review on #92: the route is chosen by the focused kitty pane, so
-    # the focus comes back before it is chosen; a GUI Emacs frame needs none.
+    # Devin Review on #92: the real choose_route(); kitty only answers for
+    # the pane that has the focus, so a late refocus misroutes it.
+    env.config.stream_output = output
+    env.config.emacs_socket = None
+    focus = {"active": b"chat"}  # the user moved on during the request
     order = []
-    monkeypatch.setattr(t, "target_window", b"0x1")
-    monkeypatch.setattr(t, "get_active_window", lambda: b"0x2")
-    monkeypatch.setattr(t, "window_is_emacs", lambda w: emacs_frame)
-    monkeypatch.setattr(t, "choose_route", lambda: order.append(("route",)) or route)
+
+    def focus_window(w):
+        order.append(("focus", w))
+        focus["active"] = w
+
+    def kitty_focused_window(socket=None, timeout=2):
+        if not focus["active"].startswith(b"kitty"):
+            return {}
+        program = "emacsclient" if focus["active"] == b"kitty-emacs" else "bash"
+        return {
+            "id": 7,
+            "foreground_processes": [{"pid": 42, "cmdline": [program, "-nw"]}],
+        }
+
+    monkeypatch.setattr(t, "target_window", window)
+    monkeypatch.setattr(t, "get_active_window", lambda: focus["active"])
+    monkeypatch.setattr(t, "focus_window", focus_window)
+    monkeypatch.setattr(t, "choose_route", REAL_CHOOSE_ROUTE)
+    monkeypatch.setattr(t, "window_is_emacs", lambda w: w == b"emacs")
+    monkeypatch.setattr(t, "window_is_kitty", lambda w: w.startswith(b"kitty"))
+    monkeypatch.setattr(t, "window_classes", lambda w: ("navigator", "firefox"))
+    monkeypatch.setattr(t, "window_pid", lambda w: 42)
+    monkeypatch.setattr(t, "emacs_server_pid", lambda: 42)
+    monkeypatch.setattr(t, "kitty_reachable", lambda: True)
+    monkeypatch.setattr(t, "kitty_socket", lambda: "unix:@kitty")
+    monkeypatch.setattr(t, "kitty_focused_window", kitty_focused_window)
     monkeypatch.setattr(t, "emacs_call", lambda *a, **k: True)
     monkeypatch.setattr(
-        t, "kitty_window", lambda: order.append(("pin",)) or (b"0x1", "unix:@kitty", 7)
+        t,
+        "stream_write",
+        lambda text, route, kitty_window=None, tail=None: order.append(
+            ("write", route, text)
+        ),
     )
-    watch_output(monkeypatch, order)
     run(LOUD)
-    focus = [entry for entry in order if entry[0] == "focus"]
-    assert focus == ([("focus", b"0x1")] if focused else [])
-    if focused:
-        assert order.index(("focus", b"0x1")) < order.index(("route",))
+    assert [e for e in order if e[0] == "write"][0][1] == route
+    assert [e for e in order if e[0] == "focus"] == (
+        [("focus", window)] if focused else []
+    )
+
+
 def test_api_overrides_an_unusable_api_url(monkeypatch):
     # Devin Review on #92: the endpoint in use is checked, not the one --api
     # replaces.

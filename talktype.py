@@ -812,9 +812,9 @@ def refocus(live, pinning: bool = False):
     to the focus (#92). Emacs and kitty write by
     buffer and window id, so their windows are left alone, and so is a
     focus that never moved (terminal-paste activates no window per chunk).
-    With pinning, the route is not chosen yet: kitty's Emacs check and
-    kitty_window() read the focused pane, so a kitty window needs the
-    focus back too.
+    With pinning, the route was just chosen or is about to be: kitty's
+    Emacs check and kitty_window() read the focused pane, so a kitty
+    window needs the focus back too.
     """
     if not target_window or live.route in ("emacs", "none") + (() if pinning else ("kitty",)):
         return
@@ -1817,18 +1817,24 @@ class StreamingSession:
         # After the final pass: back to the recording's window, once, and
         # only if something is written (#92).
         late = bool(text) and getattr(self, "late", False)
+        after_route = False
         if late:
             self.late = False
             if self.route is not None:
                 refocus(self)
-            elif not window_is_emacs(target_window):
-                # Before choosing: in kitty, the Emacs check and the pin
-                # read kitty's focused pane. A GUI Emacs frame is known by
-                # its window and gets the emacs route without the focus.
+            elif config.stream_output == "auto" and window_is_kitty(target_window):
+                # Before choosing: auto tells Emacs from a shell in kitty by
+                # kitty's focused pane.
                 refocus(self, pinning=True)
+            else:
+                # The route doesn't depend on the focus; Emacs and "none"
+                # need none, the others get it before writing or pinning.
+                after_route = True
         if self.route is None:
             started = time.monotonic()
             self.route = choose_route()
+            if after_route:
+                refocus(self, pinning=True)
             self.clipboard = save_clipboard(self.route)
             note = ""
             if self.route == "emacs":
