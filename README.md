@@ -468,7 +468,7 @@ transcription:
 
   streaming: false         # true: type while you speak (local model only)
   stream_engine: whisper   # whisper | parakeet | nemotron
-  # final_engine: whisper  # engine after you stop; default: the streaming engine
+  # final_engine: whisper  # engine after you stop (or api); default: the streaming engine
   stream_interval: 1.0     # seconds between passes (whisper, parakeet)
   stream_tail: true        # Emacs: show unsettled words dimmed (whisper, parakeet)
   parakeet_model: nemo-parakeet-tdt-0.6b-v3
@@ -537,10 +537,11 @@ When the extra of the configured `stream_engine` or `final_engine` is not
 installed, TalkType does not exit: it warns in the start-up lines (and the
 journal, as a service), plays the error beep once and runs on an engine
 that is installed. Streaming falls back to nemotron, else parakeet, else
-whisper; nemotron only stands in when `final_engine` is unset or nemotron,
-since it runs no final pass of another engine. For the same reason
-`final_engine` does not apply while nemotron streams, and a missing one is
-not warned about then. An unset `final_engine` follows the engine that
+whisper; nemotron only stands in when `final_engine` is unset, nemotron or
+api, since it runs no final pass of another engine. For the same reason
+`final_engine` does not apply while nemotron streams (except `api`, see
+[Local streaming, the API after you stop](#local-streaming-the-api-after-you-stop)),
+and a missing one is not warned about then. An unset `final_engine` follows the engine that
 streams, a set one falls back to whisper. The warning names the command
 that installs what the config needs, keeping the extras already installed,
 for example
@@ -901,6 +902,39 @@ Mistral's Voxtral (`voxtral-mini-latest`) and OpenRouter
 `openai/whisper-large-v3`) take the same request as OpenAI.
 
 Note that in API mode every recording goes to that provider.
+
+### Local streaming, the API after you stop
+
+The API mode turns streaming off: the text appears after you stop. To keep
+typing while you speak and still use the API where TalkType waits anyway,
+stay local and make the API the final engine:
+
+```yaml
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: nemotron
+  final_engine: api
+  api_url: https://api.openai.com/v1/audio/transcriptions
+  api_model: gpt-4o-transcribe
+  api_key_command: gopass show -o work/openai_api_key
+```
+
+Then:
+
+- the retry key sends the kept recording to the API instead of local
+  Whisper;
+- with Whisper or Parakeet streaming, the pass after you stop goes to the
+  API, and what it heard beyond the typed words is added;
+- with Nemotron, its own finish stays the final pass; when it heard no
+  words in a recording that was loud enough, TalkType asks the API and
+  pastes the answer, instead of `NO SPEECH`. Words Nemotron did write are
+  not corrected (yet).
+
+The start-up lines say so: `Final pass: API gpt-4o-transcribe (…)`.
+Without `api_url`, `final_engine: api` falls back to whisper with a
+warning. Only these recordings go to the provider; what streaming typed
+stays local.
 
 ### Model Sizes
 

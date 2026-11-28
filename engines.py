@@ -23,6 +23,8 @@ EXTRA_MODULE = {
 }
 ENGINE_EXTRA = {"whisper": "local", "parakeet": "parakeet", "nemotron": "nemotron"}
 ENGINES = tuple(ENGINE_EXTRA)
+# The final pass, retry and Nemotron's rescue can also go to the API (#91).
+FINAL_ENGINES = ENGINES + ("api",)
 STREAM_FALLBACK = ("nemotron", "parakeet", "whisper")
 
 
@@ -71,42 +73,56 @@ def choose(
     final_engine: str | None,
     installed: Callable[[str], bool] = installed,
     failed: Mapping[str, str] | None = None,
+    api_url: str | None = None,
 ) -> Choice:
     """The engines to run with and what to tell the user about them.
 
     final_engine None is the default: the engine that streams, else whisper.
     The streaming engine matters only with stream on. `failed` maps engines
     whose extra imports but that failed to load to the reason; they fall
-    back like a missing extra.
+    back like a missing extra. final_engine `api` needs `api_url` and no
+    extra; without one it falls back to whisper.
     """
     failed = failed or {}
     present = {extra for extra in EXTRA_MODULE if installed(extra)}
 
     def usable(engine):
+        if engine == "api":
+            return bool(api_url)
         return ENGINE_EXTRA[engine] in present and engine not in failed
 
     def why(engine):
+        if engine == "api":
+            return "needs transcription.api_url"
         if engine in failed:
             return f"failed to load ({failed[engine]})"
         return f"needs the '{ENGINE_EXTRA[engine]}' extra, which is not installed"
 
-    # NemotronSession.finish() is the final pass: final_engine does not apply.
+    notes = []
+    if final_engine == "api" and not usable("api"):
+        notes.append(f"final_engine api {why('api')}; final_engine whisper instead.")
+        final_engine = "whisper"
+
+    # NemotronSession.finish() is the final pass: final_engine does not apply,
+    # except api, which retries and rescues what Nemotron heard nothing in.
     nemotron_streams = stream and stream_engine == "nemotron" and usable("nemotron")
     wanted = ([stream_engine] if stream else []) + ([] if nemotron_streams else [final_engine or "whisper"])
-    command = install_command(extras(wanted, installed))
+    command = install_command(extras([e for e in wanted if e != "api"], installed))
     if "local" not in present:
         return Choice(stream_engine, final_engine or stream_engine, None, whisper_missing(command))
     if nemotron_streams:
-        return Choice(stream_engine, final_engine or stream_engine, None, None)
+        warning = "\n".join(notes) if notes else None
+        return Choice(stream_engine, final_engine or stream_engine, warning, None)
 
-    notes = []
     if final_engine is not None and not usable(final_engine):
         notes.append(f"final_engine {final_engine} {why(final_engine)}; final_engine whisper instead.")
         final_engine = "whisper"
     if stream and not usable(stream_engine):
         # NemotronSession has no final pass of another engine, so it only
         # stands in when the final engine is unset or nemotron itself.
-        fallback = [e for e in STREAM_FALLBACK if final_engine in (None, "nemotron") or e != "nemotron"]
+        fallback = [
+            e for e in STREAM_FALLBACK if final_engine in (None, "nemotron", "api") or e != "nemotron"
+        ]
         used = next(e for e in fallback if usable(e))
         skipped = [e for e in fallback[: fallback.index(used)] if e in failed and e != stream_engine]
         also = "".join(f", {e} failed to load ({failed[e]})" for e in skipped)
@@ -114,7 +130,8 @@ def choose(
         stream_engine = used
     if final_engine is None:
         final_engine = stream_engine if stream else "whisper"
-    warning = "\n".join([*notes, f"Install with: {command}"]) if notes else None
+    install = [f"Install with: {command}"] if any("extra" in n or "load" in n for n in notes) else []
+    warning = "\n".join([*notes, *install]) if notes else None
     return Choice(stream_engine, final_engine, warning, None)
 
 

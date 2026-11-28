@@ -444,10 +444,11 @@ Examples:
     )
     parser.add_argument(
         "--final-engine",
-        choices=engines.ENGINES,
+        choices=engines.FINAL_ENGINES,
         default=trans.get("final_engine"),
         help="Engine for the transcription after you stop (default: the streaming engine "
-             "when streaming, else whisper; mixing engines can repeat a word)"
+             "when streaming, else whisper; mixing engines can repeat a word). api: retry, "
+             "the final pass and what Nemotron heard nothing in go to transcription.api_url"
     )
     parser.add_argument(
         "--parakeet-model",
@@ -518,10 +519,12 @@ Examples:
     # YAML values bypass argparse's choices; `stream_engine:` left empty is the default.
     if args.stream_engine is None:
         args.stream_engine = "whisper"
-    for key in ("stream_engine", "final_engine"):
+    for key, allowed in (("stream_engine", engines.ENGINES), ("final_engine", engines.FINAL_ENGINES)):
         value = getattr(args, key)
-        if value is not None and value not in engines.ENGINES:
-            parser.error(f"transcription.{key} must be one of {', '.join(engines.ENGINES)}, got {value!r}")
+        if value is not None and value not in allowed:
+            parser.error(f"transcription.{key} must be one of {', '.join(allowed)}, got {value!r}")
+    # The API's address also without mode: api, for final_engine: api (#91).
+    args.api_url = trans.get("api_url")
     # Recovery and retry may stay unbound; recording needs a key.
     if not args.setup and get_hotkey(args.hotkey) is None:
         parser.error("hotkeys.record must name a key, such as f10")
@@ -986,11 +989,23 @@ def is_openai_api(url: str) -> bool:
     return any(p in url.lower() for p in openai_patterns)
 
 
+def api_endpoint() -> str | None:
+    """Where API requests go: the API mode's URL, else transcription.api_url."""
+    return config.api or getattr(config, "api_url", None)
+
+
+def uses_api_after_stop() -> bool:
+    """Whether the transcription after stop and retry go to the API: in the
+    API mode, or with final_engine api while a local engine streams (#91)."""
+    return bool(config.api) or config.final_engine == "api"
+
+
 def transcribe_api(wav_buffer: io.BytesIO) -> str:
     """Transcribe using API (supports OpenAI-compatible and custom APIs)."""
     wav_buffer.seek(0)
+    url = api_endpoint()
 
-    if is_openai_api(config.api):
+    if is_openai_api(url):
         # OpenAI-compatible API format
         files = {"file": ("audio.wav", wav_buffer, "audio/wav")}
         data = {
@@ -1007,7 +1022,7 @@ def transcribe_api(wav_buffer: io.BytesIO) -> str:
         auth = api_key.auth()
     except apikey.ApiKeyError as e:
         raise RuntimeError(f"API key: {e}") from None
-    resp = requests.post(config.api, files=files, data=data, auth=auth, timeout=240)
+    resp = requests.post(url, files=files, data=data, auth=auth, timeout=240)
     if api_key and resp.status_code in (401, 403):
         api_key.forget()  # read it again next time, e.g. after the store is unlocked
         raise RuntimeError(f"API refused the key (HTTP {resp.status_code}) from {api_key.describe()}")
@@ -1059,7 +1074,7 @@ def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = Non
     if tail_from and not has_speech(tail):
         return ""
 
-    if config.api:
+    if uses_api_after_stop():
         text = transcribe_api(wav_buffer)
     elif config.final_engine == "parakeet":
         text = parakeet.transcribe(stream_model, tail)
@@ -1975,17 +1990,32 @@ def transcribe_and_paste(audio: np.ndarray, live: StreamingSession | NemotronSes
             # transcribe() does for the other engines, if it is long and loud
             # enough to hold words. An earlier one goes first: retry must
             # never paste a dictation from before.
-            kept = (
-                bool(history)
-                and len(audio) >= SAMPLE_RATE * autostop.MIN_SPEECH_S
+            loud = (
+                len(audio) >= SAMPLE_RATE * autostop.MIN_SPEECH_S
                 and autostop.peak_level(audio, SAMPLE_RATE) > autostop.SPEECH_RMS
             )
+            kept = bool(history) and loud
             if history:
                 history.clear_pending_audio()
             if kept:
                 history.save_pending_audio(to_wav(audio))
             # Everything decoded is final; only the last chunk is missing.
             text = live.finish()
+            if not text and loud and config.final_engine == "api" and not live.wrote_any:
+                # Sound, but Nemotron heard no words: the API gets a go (#91).
+                log_stream("nemotron heard no words; asking the API")
+                heard = transcribe_api(to_wav(audio))
+                if heard and not is_hallucination(heard):
+                    raw, written = heard, written_form(heard)
+                    pasted = " " + written
+                    last_dictation.begin()
+                    paste_text(pasted)
+                    last_dictation.wrote("paste", pasted)
+                    if history:
+                        history.add(written, raw=raw)
+                        history.clear_pending_audio()
+                    report_done(None, written)
+                    return
             if text:
                 if history:
                     history.add(text, raw=live.raw.strip())
@@ -2327,7 +2357,7 @@ def create_retry_handler(retry_key):
 
         try:
             wav_buffer = io.BytesIO(pending)
-            if config.api:
+            if uses_api_after_stop():
                 text = transcribe_api(wav_buffer)
             else:
                 # Load audio from WAV for local transcription
@@ -2352,7 +2382,7 @@ def create_retry_handler(retry_key):
                 show_status("✅ RETRIED", text[:50])
             else:
                 beep_error()
-                show_status("❌ NO SPEECH", "" if config.api else autostop.silence_reason(audio, SAMPLE_RATE))
+                show_status("❌ NO SPEECH", "" if uses_api_after_stop() else autostop.silence_reason(audio, SAMPLE_RATE))
                 if history:
                     history.clear_pending_audio()
         except Exception as e:
@@ -2583,7 +2613,9 @@ def resolve_engines(failed: dict[str, str] | None = None) -> str | None:
     if not hasattr(config, "configured_engines"):
         config.configured_engines = (config.stream_engine, config.final_engine)
     stream_engine, final_engine = config.configured_engines
-    choice = engines.choose(config.stream, stream_engine, final_engine, failed=failed)
+    choice = engines.choose(
+        config.stream, stream_engine, final_engine, failed=failed, api_url=api_endpoint()
+    )
     if choice.error:
         sys.exit(choice.error)
     config.stream_engine, config.final_engine = choice.stream_engine, choice.final_engine
@@ -2597,6 +2629,9 @@ def print_banner(engine_warning: str | None = None):
     print(f"System: {SYSTEM}")
     if active_profile:
         print(f"Profile: {active_profile}")
+    if config.final_engine == "api" and not config.api:
+        model = getattr(config, "api_model", None) or "whisper-1"
+        print(f"Final pass: API {model} ({api_endpoint()}), for retry and what streaming missed")
     if config.stream and config.stream_engine == "nemotron":
         print("Streaming: types while you speak (nemotron, each chunk decoded once)")
     elif config.stream:

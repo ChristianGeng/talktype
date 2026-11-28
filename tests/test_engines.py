@@ -194,3 +194,46 @@ def test_whisper_hotwords_leave_room_for_history_and_text():
     assert engines.WHISPER_HOTWORD_TOKENS == 60
     prompt = 1 + engines.WHISPER_HOTWORD_TOKENS + engines.WHISPER_HISTORY_TOKENS + 4
     assert prompt + engines.WHISPER_TEXT_TOKENS <= engines.WHISPER_MAX_TOKENS
+URL = "https://api.openai.com/v1/audio/transcriptions"
+
+
+def test_final_engine_api_with_a_url(monkeypatch):
+    # #91: the final pass, retry and Nemotron's rescue go to the API.
+    choice = engines.choose(
+        True, "parakeet", "api", installed=lambda e: True, api_url=URL
+    )
+    assert (choice.stream_engine, choice.final_engine, choice.warning) == (
+        "parakeet",
+        "api",
+        None,
+    )
+
+
+def test_final_engine_api_goes_with_nemotron_streaming():
+    choice = engines.choose(
+        True, "nemotron", "api", installed=lambda e: True, api_url=URL
+    )
+    assert (choice.stream_engine, choice.final_engine, choice.warning) == (
+        "nemotron",
+        "api",
+        None,
+    )
+
+
+@pytest.mark.parametrize("stream_engine", ["nemotron", "parakeet"])
+def test_final_engine_api_without_a_url_falls_back_to_whisper(stream_engine):
+    choice = engines.choose(True, stream_engine, "api", installed=lambda e: True)
+    assert choice.final_engine == "whisper"
+    assert (
+        choice.warning
+        == "final_engine api needs transcription.api_url; final_engine whisper instead."
+    )
+
+
+def test_a_missing_stream_engine_may_fall_back_to_nemotron_with_api():
+    # Nemotron has no final pass of another engine, but api retries and rescues.
+    choice = engines.choose(
+        True, "parakeet", "api", installed=lambda e: e != "parakeet", api_url=URL
+    )
+    assert (choice.stream_engine, choice.final_engine) == ("nemotron", "api")
+    assert "api" not in choice.warning.split("Install with:")[1]
