@@ -197,16 +197,15 @@ def test_nemotron_keeps_a_cut_off_word_over_a_pause(on, monkeypatch):
 
 
 class BufferingStream(ChunkStream):
-    """ChunkStream that, like nemotron.Stream, keeps part of the audio
-    undecoded: `after` lists how many samples it buffers after each feed."""
+    """ChunkStream that buffers like nemotron.Stream: it decodes whole
+    chunks of 560 ms and keeps the rest, less than a chunk, for later."""
 
-    after: list[int] = []
+    chunk = int(0.56 * t.SAMPLE_RATE)
     buffered = 0
 
     def feed(self, audio):
-        text = super().feed(audio)
-        BufferingStream.buffered = BufferingStream.after.pop(0)
-        return text
+        BufferingStream.buffered = (BufferingStream.buffered + len(audio)) % self.chunk
+        return super().feed(audio)
 
 
 def test_nemotron_counts_only_decoded_audio_as_pause(on, monkeypatch):
@@ -214,15 +213,24 @@ def test_nemotron_counts_only_decoded_audio_as_pause(on, monkeypatch):
     # words, so it is no pause yet.
     monkeypatch.setattr(t.nemotron, "Stream", BufferingStream)
     BufferingStream.buffered = 0
-    second = t.SAMPLE_RATE
-    BufferingStream.after = [0, int(0.6 * second), int(0.6 * second), 0]
     session = start()
-    decode(" we need two hundred")  # buffers nothing
-    decode("", seconds=1.0)  # 0.6 s of it stays undecoded: 0.4 s of pause
-    assert done(session) == " we need"  # the barrier decodes nothing new
-    decode("", seconds=0)  # the model decodes the 0.6 s: 1.0 s of pause
+    decode(" we need two hundred", seconds=0.56)  # one whole chunk
+    decode("", seconds=1.0)  # one chunk decoded, 0.44 s kept: 0.56 s of pause
+    assert done(session) == " we need"
+    decode("", seconds=0.2)  # 0.64 s buffered: one more chunk, 1.12 s of pause
     wait_for(lambda: typed(on) == " we need 200")
     finish(session)
+
+
+def test_nemotron_writes_a_spoken_ordinal_after_a_pause(on):
+    # Devin Review on #94: "first" is no cardinal, but a whole word.
+    session = start()
+    decode(" I came twenty first")
+    decode("", seconds=t.NUMBER_PAUSE_S)
+    wait_for(lambda: typed(on) == " I came 21st")
+    finish(session)
+    assert typed(on) == " I came 21st"
+
 
 
 # --- Whisper and Parakeet ---------------------------------------------------

@@ -321,3 +321,33 @@ def test_chain_release_with_nothing_held_returns_nothing():
     assert chain.release() == ""
     assert chain.feed("hello", word_end=True) == "hello"
     assert chain.release() == ""
+@pytest.mark.parametrize(
+    "language, word, whole",
+    [
+        ("en", "ninety", True),
+        ("en", "seven", True),
+        ("en", "first", True),  # an ordinal: text2num alone rejects it
+        ("en", "twenty-first", True),
+        ("en", "hundredth", True),
+        ("en", "and", True),
+        ("en", "fo", False),  # of "forty"
+        ("en", "on", False),  # of "one"
+        ("en", "a", False),  # of "and"
+        ("de", "zwanzig", True),
+        ("de", "neunundneunzig", True),
+        ("de", "dritte", True),
+        ("de", "zwanzigste", True),
+        ("de", "und", True),
+        ("de", "neunund", False),  # of "neunundneunzig"
+        ("de", "te", False),  # only a suffix
+    ],
+)
+def test_whole_number_words_and_cut_off_parts(language, word, whole):
+    assert numerals.Numerals(language).is_whole(word) is whole
+
+
+def test_release_writes_a_spoken_ordinal():
+    # Devin Review on #94: "first" is no cardinal, but a whole word.
+    stream = EN.stream()
+    assert stream.feed("I came twenty first") == "I came"
+    assert stream.release() == " 21st"

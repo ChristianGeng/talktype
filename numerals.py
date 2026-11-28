@@ -54,6 +54,12 @@ ATOMS = {
     ).split(),
 }
 
+# Entries of ATOMS that are only parts of words ("zwanzig|ste"), never a
+# whole word on their own.
+SUFFIXES = {
+    "de": {"ste", "te", "sten", "ten"},
+}
+
 _TOKEN = re.compile(r"\S+")
 
 
@@ -70,6 +76,7 @@ class Numerals:
         self._connectors = CONNECTORS.get(self.language, set())
         # Longest first, so a word is taken apart into the longest atoms.
         self._atoms = sorted(ATOMS.get(self.language, ()), key=len, reverse=True)
+        self._words = set(self._atoms) - SUFFIXES.get(self.language, set())
 
     def __bool__(self) -> bool:
         return self.language is not None
@@ -87,6 +94,18 @@ class Numerals:
         except ValueError:
             return False
         return True
+
+    def is_whole(self, word: str) -> bool:
+        """Whether `word` is a whole number word or connector, not a part
+        cut off between pieces: "ninety", "first", "dritte", "and"; not
+        "fo" (of "forty") or "on" (of "one")."""
+        word = word.lower()
+        return (
+            word in self._words
+            or word in self._connectors
+            or self.is_number(word)
+            or alpha2digit(word, self.language) != word  # "dritte", "twenty-first"
+        )
 
     def may_continue(self, word: str) -> bool:
         """Whether a later piece could make the cut-off `word` a number word.
@@ -195,8 +214,7 @@ class Stream:
         words = self._pending.split()
         if not words:
             return self.flush()  # nothing, or only a space
-        last = words[-1].lower()
-        if not (self._numerals.is_number(last) or last in self._numerals._connectors):
+        if not self._numerals.is_whole(words[-1]):
             return ""
         return self.flush()
 
