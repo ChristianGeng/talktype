@@ -445,6 +445,7 @@ def test_a_number_as_api_url_is_a_config_error(monkeypatch):
         t.parse_args()
 
 REAL_CHOOSE_ROUTE = t.choose_route  # before any fixture replaces it
+REAL_KITTY_WINDOW = t.kitty_window
 
 
 @pytest.mark.parametrize(
@@ -461,6 +462,7 @@ REAL_CHOOSE_ROUTE = t.choose_route  # before any fixture replaces it
         ("type", b"emacs", "type", True),  # keystrokes go to the focus
         ("emacs", b"browser", "emacs", False),  # explicit Emacs: by server
         ("auto", b"browser", "type-or-paste", True),
+        ("kitty", b"kitty-shell", "kitty", True),  # explicit kitty: pins the focused pane
     ],
 )
 def test_the_rescue_decides_the_focus_by_the_window(
@@ -497,6 +499,7 @@ def test_the_rescue_decides_the_focus_by_the_window(
     monkeypatch.setattr(t, "get_active_window", lambda: focus["active"])
     monkeypatch.setattr(t, "focus_window", focus_window)
     monkeypatch.setattr(t, "choose_route", REAL_CHOOSE_ROUTE)
+    monkeypatch.setattr(t, "kitty_window", REAL_KITTY_WINDOW)
     monkeypatch.setattr(t, "window_is_emacs", lambda w: w == b"emacs")
     monkeypatch.setattr(t, "window_is_kitty", lambda w: w.startswith(b"kitty"))
     monkeypatch.setattr(t, "window_classes", lambda w: ("navigator", "firefox"))
@@ -510,11 +513,13 @@ def test_the_rescue_decides_the_focus_by_the_window(
         t,
         "stream_write",
         lambda text, route, kitty_window=None, tail=None: order.append(
-            ("write", route, text)
+            ("write", route, text, kitty_window)
         ),
     )
     run(LOUD)
     assert [e for e in order if e[0] == "write"][0][1] == route
+    if route == "kitty":  # pinned to the recording's pane, which needed the focus
+        assert [e for e in order if e[0] == "write"][0][3] == (window, "unix:@kitty", 7)
     assert [e for e in order if e[0] == "focus"] == (
         [("focus", window)] if focused else []
     )
@@ -542,3 +547,12 @@ def test_an_unparseable_api_url_is_a_config_error(monkeypatch):
     )
     with pytest.raises(SystemExit):
         t.parse_args()
+def test_an_unused_api_url_does_not_block_local_start_up(monkeypatch):
+    # Devin Review on #92: local mode never uses it.
+    monkeypatch.setattr(sys, "argv", ["talktype"])
+    monkeypatch.setattr(
+        t,
+        "load_config_file",
+        lambda: {"transcription": {"mode": "local", "api_url": "http://[::1"}},
+    )
+    assert t.parse_args().api_url == "http://[::1"
