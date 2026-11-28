@@ -138,3 +138,44 @@ def test_neither_argument_is_changed():
     before = copy.deepcopy(given)
     updated(existing, given)
     assert existing == EXISTING and given == before
+def test_a_kept_hotkey_equal_to_the_record_key_is_unbound():
+    # Devin Review on #95: an undo key equal to the record key stops
+    # TalkType from starting; a retry key would take its presses.
+    from wizard_config import clashes
+
+    existing = {
+        "hotkeys": {"record": "f9", "undo": "F10", "retry": "f10", "recovery": "f11"}
+    }
+    assert clashes(existing, "f10") == ["undo", "retry"]
+    config = updated(existing, answers())
+    assert config["hotkeys"] == {
+        "record": "f10",
+        "undo": None,
+        "retry": None,
+        "recovery": "f11",
+    }
+    assert clashes({"hotkeys": None}, "f10") == clashes({}, "f10") == []
+
+
+def test_shown_urls_hide_credentials():
+    from wizard_config import shown
+
+    assert shown("https://user:secret@api.example.com:8443/v1/x?key=abc") == (
+        "https://api.example.com:8443/v1/x"
+    )
+    assert shown("http://[::1") == "(not a URL)"
+def test_empty_default_sections_get_the_defaults():
+    # Local Devin review on #95: "ui:" kept as null crashed TalkType's start.
+    config = updated({"ui": None, "history": "500"}, answers())
+    assert config["ui"] == {"minimal": False} and config["history"] == {"limit": 100}
+
+
+def test_the_result_shares_nothing_with_defaults_or_answers():
+    import wizard_config
+
+    given = answers()
+    config = updated({}, given)
+    config["ui"]["minimal"] = True
+    config["hotkeys"]["record"] = "x"
+    assert wizard_config.DEFAULTS["ui"] == {"minimal": False}
+    assert given["hotkeys"]["record"] == "f10"

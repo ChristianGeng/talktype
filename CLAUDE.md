@@ -198,10 +198,9 @@ Files in the repository root:
   remembering the text for `talktype-undo-last`.
 - **`setup_wizard.py`** — first-run wizard (mode, hotkey by key press,
   model, language, optional systemd user service); writes the config.
-  `wizard_config.py` (`updated`) puts its answers on top of the existing
-  config, so the keys it doesn't ask stay; a new API URL drops the old
-  provider's model and key settings. The old file is kept as
-  `config.yaml.bak`.
+  `wizard_config.py` (`updated`, `clashes`, `shown`) is its config logic
+  without a terminal; what a re-run keeps is in the README's
+  [First Run](README.md#first-run--setup-wizard).
 - **`whisper_server.py`** — FastAPI server (extra `server`) that keeps a
   Whisper model loaded: `/health`, `/stats`, `/transcribe`, `/docs`.
 - **`install.sh`** — Linux installer: system packages per distro

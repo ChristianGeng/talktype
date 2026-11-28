@@ -199,3 +199,80 @@ def test_an_unreadable_config_is_kept_as_backup(wizard):
     saved, _ = run()
     assert saved["hotkeys"] == {"record": "f10"}
     assert (path.parent / "config.yaml.bak").read_text() == "hotkeys: [unclosed\n"
+def test_the_record_key_unbinds_a_kept_undo_key_and_says_so(wizard):
+    # Devin Review on #95: otherwise TalkType refuses to start.
+    path, run = wizard
+    path.write_text("hotkeys:\n  record: print\n  undo: f10\n")
+    saved, out = run()
+    assert saved["hotkeys"]["record"] == "f10" and saved["hotkeys"]["undo"] is None
+    assert "Undo key unbound" in out
+
+
+def test_a_config_with_invalid_bytes_is_kept_as_backup(wizard):
+    # Devin Review on #95: UnicodeDecodeError ended the wizard.
+    path, run = wizard
+    path.write_bytes(b"hotkeys:\n  record: \xff\xfe\n")
+    saved, _ = run()
+    assert saved["hotkeys"] == {"record": "f10"}
+    assert (
+        path.parent / "config.yaml.bak"
+    ).read_bytes() == b"hotkeys:\n  record: \xff\xfe\n"
+
+
+def test_the_backup_is_readable_by_its_owner_only(wizard):
+    # Devin Review on #95: the config may hold credentials.
+    path, run = wizard
+    path.write_text(OWN)
+    path.chmod(0o644)
+    backup = path.parent / "config.yaml.bak"
+    backup.write_text("older")
+    backup.chmod(0o666)
+    run()
+    assert backup.stat().st_mode & 0o777 == 0o600
+    assert backup.read_text() == OWN
+
+
+def test_local_mode_shows_a_kept_api_final_pass_without_credentials(
+    wizard, monkeypatch
+):
+    # Devin Review on #95: a kept API URL was shown unredacted, also in
+    # local mode, where it only does retry and the final pass.
+    path, run = wizard
+    monkeypatch.setattr(
+        sw,
+        "select_option",
+        lambda title, options, cursor_index=0: 2 if "How do you want" in title else 0,
+    )
+    path.write_text(
+        "transcription:\n  final_engine: api\n"
+        "  api_url: https://user:secret@asr.example.com/v1/audio/transcriptions?key=abc\n"
+    )
+    saved, out = run()
+    assert saved["transcription"]["mode"] == "local"
+    assert "Final pass: API (asr.example.com)" in out
+    assert "secret" not in out and "key=abc" not in out
+def test_the_profile_stays_out_of_the_written_config(wizard):
+    # Local Devin review on #95: the profile is merged at start only; baked
+    # into config.yaml it would outlive switching it off.
+    path, run = wizard
+    path.write_text(OWN)
+    (path.parent / "profile.yaml").write_text(
+        "transcription:\n  final_engine: api\n  api_key_command: gopass show -o work/openai\n"
+    )
+    saved, _ = run()
+    assert "final_engine" not in saved["transcription"]
+    assert "api_key_command" not in saved["transcription"]
+
+
+def test_a_symlinked_config_stays_a_link(wizard):
+    # Local Devin review on #95: dotfiles managed with stow link config.yaml
+    # into a repository; the wizard writes through the link.
+    path, run = wizard
+    target = path.parent / "dotfiles-config.yaml"
+    target.write_text(OWN)
+    path.symlink_to(target)
+    saved, _ = run()
+    assert path.is_symlink()
+    assert yaml.safe_load(target.read_text()) == saved
+    assert saved["replacements"] == {"onyx": "onnx"}
+    assert (path.parent / "config.yaml.bak").read_text() == OWN

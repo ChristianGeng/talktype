@@ -2,7 +2,9 @@
 """First-run setup wizard for TalkType."""
 
 from pathlib import Path
+import os
 import shutil
+import urllib.parse
 import subprocess
 import sys
 from pynput import keyboard
@@ -206,11 +208,12 @@ def run_wizard() -> dict:
     backup = None
     try:
         existing = load_config()
-    except (OSError, yaml.YAMLError):
+    except (OSError, UnicodeError, yaml.YAMLError):
         existing = {}  # unreadable: written fresh, the old file kept below
     if CONFIG_PATH.exists():
         backup = CONFIG_PATH.with_name(CONFIG_PATH.name + ".bak")
-        shutil.copyfile(CONFIG_PATH, backup)
+        write_private(backup, CONFIG_PATH.read_bytes())
+    unbound = wizard_config.clashes(existing, config["hotkeys"]["record"])
     config = wizard_config.updated(existing, config)
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     with open(CONFIG_PATH, "w") as f:
@@ -228,8 +231,8 @@ def run_wizard() -> dict:
         "",
         f"  Mode:      {mode_map.get(config['transcription']['mode'], 'API')}",
     ]
-    if config["transcription"].get("api_url"):
-        url = config["transcription"]["api_url"]
+    url = str(config["transcription"].get("api_url") or "")
+    if config["transcription"]["mode"] == "api" and url:
         # Shorten URL for display
         if "localhost" in url:
             lines.append(f"  Server:    localhost:8002")
@@ -238,7 +241,11 @@ def run_wizard() -> dict:
         elif "openai" in url:
             lines.append(f"  Provider:  OpenAI")
         else:
-            lines.append(f"  API:       {url[:40]}...")
+            lines.append(f"  API:       {wizard_config.shown(url)[:40]}")
+    elif config["transcription"].get("final_engine") == "api" and url:
+        # Kept from the config: the API still gets retry and the final pass.
+        host = urllib.parse.urlsplit(wizard_config.shown(url)).netloc
+        lines.append(f"  Final pass: API ({host[:30]})")
 
     lines.extend([
         f"  Model:     {config['transcription']['model']}",
@@ -246,6 +253,8 @@ def run_wizard() -> dict:
         "",
         f"  [dim]Record:[/dim]   {hotkey_label(config['hotkeys']['record'])}",
     ])
+    for name in unbound:
+        lines.append(f"  [yellow]{name.capitalize()} key unbound: it was the record key[/yellow]")
     if backup:
         lines.extend([
             "",
@@ -377,6 +386,17 @@ WantedBy=graphical-session.target
     except FileNotFoundError:
         console.print("\n  [yellow]\u26a0[/yellow] systemctl not found. Service file saved to:")
         console.print(f"  [dim]{service_file}[/dim]")
+
+
+def write_private(path: Path, data: bytes):
+    """Write `data` to `path` readable by its owner only: the config may hold
+    credentials (an API URL with a key in it)."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.fchmod(fd, 0o600)  # also when the file existed with wider rights
+        os.write(fd, data)
+    finally:
+        os.close(fd)
 
 
 def check_first_run() -> bool:
