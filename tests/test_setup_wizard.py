@@ -276,3 +276,10 @@ def test_a_symlinked_config_stays_a_link(wizard):
     assert yaml.safe_load(target.read_text()) == saved
     assert saved["replacements"] == {"onyx": "onnx"}
     assert (path.parent / "config.yaml.bak").read_text() == OWN
+def test_the_backup_is_complete_when_writes_come_in_parts(monkeypatch, tmp_path):
+    # Devin Review on #95: os.write may take only part of the data.
+    real = os.write
+    monkeypatch.setattr(sw.os, "write", lambda fd, data: real(fd, bytes(data[:3])))
+    path = tmp_path / "config.yaml.bak"
+    sw.write_private(path, OWN.encode())
+    assert path.read_text() == OWN

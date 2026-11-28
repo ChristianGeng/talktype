@@ -135,7 +135,7 @@ Config is saved to `~/.config/talktype/config.yaml`. Re-run it with
 readable file (replacements, vocabulary, the other hotkeys, streaming). Choosing
 another API provider drops the old one's model and key settings, so its key
 is never sent to the new one. Comments are not carried over, and a file
-that can't be read is replaced; the previous file is kept as
+that isn't valid YAML or UTF-8 is replaced; the previous file is kept as
 `config.yaml.bak`. `talktype --help` and starts without a
 terminal (e.g. under systemd) skip the wizard.
 

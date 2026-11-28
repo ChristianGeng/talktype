@@ -394,7 +394,11 @@ def write_private(path: Path, data: bytes):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         os.fchmod(fd, 0o600)  # also when the file existed with wider rights
-        os.write(fd, data)
+        # os.write may take only part: go on until all is written, so the
+        # config is replaced only after a complete backup.
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
     finally:
         os.close(fd)
 
