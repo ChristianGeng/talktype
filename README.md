@@ -417,6 +417,17 @@ step works. A term heard as separate words ("live kit") is not matched;
 add a replacement for that (`live kit: LiveKit`). Switch the hotwords off
 with `hotwords: false` under `text:` (or `--no-hotwords`).
 
+An API (`mode: api`, or `final_engine: api`) can get the vocabulary too,
+with `api_vocabulary: true` under `text:` (or `--api-vocabulary`); it is
+off by default, since the terms then leave this machine with every
+recording. OpenAI and OpenRouter get it as the `prompt` ("Glossary: ONNX,
+LiveKit."), the first terms up to 600 characters (whisper-1 reads only
+the end of a longer prompt); Mistral gets it as `context_bias`, the first
+100 terms; a custom server such as `whisper_server.py` gets nothing. The
+start-up lines say how many terms go. Whether it helps on your voice:
+`bench/asr_compare.py evaluate … --engines api,api-vocab` compares both
+on the recordings of the engine comparison (it uploads them).
+
 ### Options
 
 ```bash
@@ -506,6 +517,7 @@ text:
   vocabulary: []           # terms in their spelling, e.g. [ONNX, LiveKit]; see Vocabulary
   vocabulary_files: []     # files with one term per line, e.g. [~/project/terms.txt]
   hotwords: true           # Whisper: listen for the vocabulary terms; see Vocabulary
+  api_vocabulary: false    # send the vocabulary to the API as its prompt; see Vocabulary
 
 replacements: {}           # heard -> written, e.g. onyx: onnx; see Replacements
 ```
@@ -960,7 +972,8 @@ live typing itself runs locally either way. If the API fails in the final pass, 
 instead, so the end of the dictation isn't lost; an empty answer to a loud
 recording keeps it for the retry key. The key goes only over https (or plain
 http to this machine), and the start-up lines show the URL without
-credentials.
+credentials. With `text.api_vocabulary`, the vocabulary goes along with
+each recording ([Vocabulary](#vocabulary)).
 
 ### Model Sizes
 

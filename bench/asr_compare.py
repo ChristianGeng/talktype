@@ -11,6 +11,14 @@ recording through Nemotron as TalkType streams it, Parakeet over the whole
 recording and faster-whisper base and small, and prints word error rate,
 vocabulary terms right and real-time factor, with and without the config's
 replacements. Recordings stay where you put them, outside the repository.
+
+The engines `api` and `api-vocab` (#86 step 3) send every recording to the
+API in the config's transcription.api_url (with the profile on top, as
+TalkType reads it), the second with the vocabulary as its prompt or
+context_bias. They upload your recordings and cost money; ask for them
+explicitly:
+
+    uv run bench/asr_compare.py evaluate ~/talktype-bench --engines api,api-vocab
 """
 
 import argparse
@@ -27,11 +35,14 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import apiprompt  # noqa: E402
+import profiles  # noqa: E402
 import replacements  # noqa: E402
 
 SAMPLE_RATE = 16000
 SENTENCES = Path(__file__).with_name("sentences.yaml")
 CONFIG = Path.home() / ".config" / "talktype" / "config.yaml"
+PROFILE = CONFIG.with_name("profile.yaml")
 
 # Words, keeping inner hyphens and apostrophes: "onnx-asr", "let's".
 _WORD = re.compile(r"\w+(?:['’-]\w+)*")
@@ -60,6 +71,73 @@ def term_found(term: str, hyp: list[str]) -> bool:
 
 def load_sentences(path: Path = SENTENCES) -> list[dict]:
     return yaml.safe_load(path.read_text(encoding="utf-8"))["sentences"]
+
+
+def load_config(path: Path = CONFIG, profile: Path | None = PROFILE) -> dict:
+    """config.yaml with the profile on top, as TalkType reads them."""
+    try:
+        config = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except OSError:
+        config = {}
+    chosen = profiles.read(profile) if profile else None
+    return profiles.merge(config, chosen.data) if chosen else config
+
+
+def api_request(config: dict, lang: str, vocab: bool) -> tuple[str, dict]:
+    """The URL and form fields TalkType's API mode sends, for one recording."""
+    trans = config.get("transcription") or {}
+    url = trans.get("api_url")
+    if not isinstance(url, str) or "/audio/transcriptions" not in url:
+        raise SystemExit(
+            "the api engines need transcription.api_url, an OpenAI-compatible "
+            f".../audio/transcriptions URL; got {url!r}"
+        )
+    data = {"model": trans.get("api_model") or "whisper-1", "language": lang}
+    if vocab:
+        text = config.get("text") or {}
+        terms, _ = replacements.read_vocabulary(
+            text.get("vocabulary"), text.get("vocabulary_files")
+        )
+        data.update(apiprompt.fields(url, terms)[0])
+    return url, data
+
+
+def api_engine(config: dict, vocab: bool):
+    """function(audio, lang) -> text through the configured API."""
+    import io
+    import urllib.parse
+
+    import requests
+    from scipy.io import wavfile
+
+    import apikey
+
+    trans = config.get("transcription") or {}
+    key = apikey.ApiKey(trans.get("api_key_env"), trans.get("api_key_command"))
+    url = api_request(config, "en", vocab)[0]
+    parts = urllib.parse.urlsplit(url)
+    if key and parts.scheme != "https" and parts.hostname not in ("localhost", "127.0.0.1", "::1"):
+        raise SystemExit("refusing to send the API key over plain http; use https")
+
+    def transcribe(audio, lang):
+        if not audio.any():
+            return ""  # the warm-up: no upload, no cost
+        wav = io.BytesIO()
+        wavfile.write(wav, SAMPLE_RATE, (audio * 32767).astype(np.int16))
+        wav.seek(0)
+        url, data = api_request(config, lang, vocab)
+        resp = requests.post(
+            url,
+            files={"file": ("audio.wav", wav, "audio/wav")},
+            data=data,
+            auth=key.auth(),
+            timeout=240,
+        )
+        if resp.status_code >= 400:
+            raise SystemExit(f"API answered HTTP {resp.status_code}")
+        return resp.json().get("text", "").strip()
+
+    return transcribe
 
 
 def load_replacer(path: Path = CONFIG) -> replacements.Replacer:
@@ -168,10 +246,13 @@ def engines(names: list[str]):
                 return " ".join(seg.text.strip() for seg in segments).strip()
 
             found[f"whisper-{size}"] = whisper
+    for name, vocab in (("api", False), ("api-vocab", True)):
+        if name in names:
+            found[name] = api_engine(load_config(), vocab)
     return found
 
 
-ENGINES = ("nemotron", "parakeet", "whisper-base", "whisper-small")
+ENGINES = ("nemotron", "parakeet", "whisper-base", "whisper-small", "api", "api-vocab")
 
 
 def engine_names(value: str) -> list[str]:

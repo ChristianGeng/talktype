@@ -84,3 +84,48 @@ def test_score_totals_wer_terms_and_real_time_factor():
     ]
     assert ac.score(rows, "") == {"wer": 0.1, "terms": "0/1", "rtf": 0.2}
     assert ac.score(rows, "_replaced") == {"wer": 0.0, "terms": "1/1", "rtf": 0.2}
+API = {
+    "transcription": {
+        "api_url": "https://api.openai.com/v1/audio/transcriptions",
+        "api_model": "gpt-4o-transcribe",
+    },
+    "text": {"vocabulary": ["ONNX", "LiveKit"]},
+}
+
+
+def test_the_api_engines_send_what_talktype_sends():
+    # #86 step 3: the same request with and without the vocabulary.
+    url, data = ac.api_request(API, "de", vocab=False)
+    assert url == API["transcription"]["api_url"]
+    assert data == {"model": "gpt-4o-transcribe", "language": "de"}
+    _, data = ac.api_request(API, "en", vocab=True)
+    assert data["prompt"] == "Glossary: ONNX, LiveKit."
+
+
+def test_the_api_engines_need_an_openai_compatible_url():
+    import pytest
+
+    with pytest.raises(SystemExit, match="api_url"):
+        ac.api_request(
+            {"transcription": {"api_url": "http://localhost:8002/transcribe"}},
+            "en",
+            False,
+        )
+
+
+def test_the_bench_reads_the_profile_on_top_of_the_config(tmp_path):
+    config = tmp_path / "config.yaml"
+    config.write_text("transcription:\n  mode: local\n  api_model: whisper-1\n")
+    profile = tmp_path / "work.yaml"
+    profile.write_text("transcription:\n  api_model: gpt-4o-transcribe\n")
+    merged = ac.load_config(config, profile)
+    assert merged["transcription"] == {
+        "mode": "local",
+        "api_model": "gpt-4o-transcribe",
+    }
+    missing = ac.load_config(config, tmp_path / "missing.yaml")
+    assert missing["transcription"]["api_model"] == "whisper-1"
+
+
+def test_the_api_engines_are_known_names():
+    assert ac.engine_names("api,api-vocab") == ["api", "api-vocab"]
