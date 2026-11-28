@@ -45,7 +45,30 @@ def test_a_term_longer_than_the_budget_sends_nothing():
 
 
 def test_only_mistral_hosts_count_as_mistral():
-    assert not apiprompt.is_mistral(
-        "https://mistral.ai.example.com/v1/audio/transcriptions"
-    )
+    for host in (
+        "mistral.ai.example.com",
+        "api.mistral.ai.example.com",
+        "evilmistral.ai",
+    ):
+        assert not apiprompt.is_mistral(f"https://{host}/v1/audio/transcriptions")
     assert apiprompt.is_mistral("https://api.mistral.ai/v1/audio/transcriptions")
+
+
+def test_the_form_is_what_talktype_sent_before_plus_the_hint():
+    assert apiprompt.form(OPENAI, None, "de", []) == {
+        "model": "whisper-1",
+        "language": "de",
+        "response_format": "json",
+    }
+    assert apiprompt.form(OPENAI, "gpt-4o-transcribe", "en", ["ONNX"]) == {
+        "model": "gpt-4o-transcribe",
+        "language": "en",
+        "response_format": "json",
+        "prompt": "Glossary: ONNX.",
+    }
+
+
+def test_openai_compatible_urls():
+    for url in (OPENAI, MISTRAL, OPENROUTER):
+        assert apiprompt.is_openai(url)
+    assert not apiprompt.is_openai("http://localhost:8002/transcribe")

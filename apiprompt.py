@@ -5,7 +5,11 @@ OpenRouter's take a `prompt`: text whose spellings the model follows.
 Mistral's Voxtral takes `context_bias` instead, one form field per term,
 and refuses (HTTP 400) a list that doesn't fit beside the audio. Custom
 servers (whisper_server.py) get nothing. No X11 or network here: this only
-decides which form fields carry the terms.
+decides which form fields an OpenAI-compatible request carries, for
+talktype.py and bench/asr_compare.py alike.
+
+Unverified against the live APIs: Mistral's `context_bias` (named so in its
+docs) and whether OpenRouter passes `prompt` on in a multipart request.
 """
 
 import urllib.parse
@@ -15,6 +19,25 @@ import urllib.parse
 PROMPT_CHARS = 600
 # Mistral: "up to 100 words or phrases".
 CONTEXT_BIAS_TERMS = 100
+
+
+# What makes talktype.py send the OpenAI form (model, language, json).
+OPENAI_PATTERNS = ("/v1/audio/transcriptions", "/v1/audio/", "openai", "groq", "deepgram")
+
+
+def is_openai(url: str) -> bool:
+    """Whether the URL looks like an OpenAI-compatible transcription API."""
+    return any(p in url.lower() for p in OPENAI_PATTERNS)
+
+
+def form(url: str, model: str | None, language: str, terms: list[str]) -> dict:
+    """The form fields beside the audio for an OpenAI-compatible endpoint.
+
+    `terms` empty (text.api_vocabulary off) sends no hint.
+    """
+    data = {"model": model or "whisper-1", "language": language, "response_format": "json"}
+    data.update(fields(url, terms)[0])
+    return data
 
 
 def prompt_text(terms: list[str]) -> str:

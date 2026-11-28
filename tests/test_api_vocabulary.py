@@ -63,6 +63,37 @@ def test_the_start_up_lines_say_how_many_terms_go_to_the_api(api, env, capsys): 
     assert "API vocabulary: 2 terms as prompt" in capsys.readouterr().out
 
 
+def test_the_start_up_lines_say_when_nothing_goes(api, env, capsys):  # noqa: F811
+    env.config.stream = False
+    env.config.api_vocabulary = True
+    env.config.vocabulary = []
+    t.print_banner()
+    assert (
+        "API vocabulary: none sent, text.vocabulary is empty" in capsys.readouterr().out
+    )
+    env.config.vocabulary = ["ONNX"]
+    env.config.api_url = "http://localhost:8002/transcribe"
+    t.print_banner()
+    assert "custom server takes no hint" in capsys.readouterr().out
+
+
+def test_no_start_up_line_while_off(api, env, capsys):  # noqa: F811
+    env.config.stream = False
+    env.config.vocabulary = ["ONNX"]
+    t.print_banner()
+    assert "API vocabulary" not in capsys.readouterr().out
+
+
+def test_the_start_up_line_counts_terms_that_dont_fit():
+    terms = [f"Term{i:03d}" for i in range(200)]
+    line = t.api_vocabulary_line(
+        "https://api.openai.com/v1/audio/transcriptions", terms
+    )
+    fit = int(line.split()[2])
+    assert 0 < fit < 200
+    assert line.endswith(f"the other {200 - fit} don't fit")
+
+
 def test_api_vocabulary_must_be_true_or_false(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["talktype"])
     monkeypatch.setattr(

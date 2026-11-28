@@ -424,9 +424,20 @@ recording. OpenAI and OpenRouter get it as the `prompt` ("Glossary: ONNX,
 LiveKit."), the first terms up to 600 characters (whisper-1 reads only
 the end of a longer prompt); Mistral gets it as `context_bias`, the first
 100 terms; a custom server such as `whisper_server.py` gets nothing. The
-start-up lines say how many terms go. Whether it helps on your voice:
-`bench/asr_compare.py evaluate … --engines api,api-vocab` compares both
-on the recordings of the engine comparison (it uploads them).
+start-up lines say how many terms go. Two of these are unverified
+against the live APIs: Mistral's field is named `context_bias` in its
+docs, and OpenRouter lists `prompt`, but whether it passes the field on
+in a multipart request is unclear. Whether it helps on your voice:
+
+```bash
+uv run bench/asr_compare.py evaluate ~/talktype-bench --engines api,api-vocab
+```
+
+compares both on the recordings of the engine comparison. The bench reads
+`transcription.api_url`, `api_model` and the API key from `config.yaml`
+with the profile on top (`TALKTYPE_PROFILE` as for TalkType). It uploads
+every recording, twice, and runs only when you name `api` or `api-vocab`
+in `--engines`.
 
 ### Options
 

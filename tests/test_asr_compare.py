@@ -3,6 +3,9 @@
 import importlib.util
 from pathlib import Path
 
+import numpy as np
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location(
     "asr_compare", ROOT / "bench" / "asr_compare.py"
@@ -84,6 +87,8 @@ def test_score_totals_wer_terms_and_real_time_factor():
     ]
     assert ac.score(rows, "") == {"wer": 0.1, "terms": "0/1", "rtf": 0.2}
     assert ac.score(rows, "_replaced") == {"wer": 0.0, "terms": "1/1", "rtf": 0.2}
+
+
 API = {
     "transcription": {
         "api_url": "https://api.openai.com/v1/audio/transcriptions",
@@ -94,17 +99,19 @@ API = {
 
 
 def test_the_api_engines_send_what_talktype_sends():
-    # #86 step 3: the same request with and without the vocabulary.
+    # #96: the same request with and without the vocabulary.
     url, data = ac.api_request(API, "de", vocab=False)
     assert url == API["transcription"]["api_url"]
-    assert data == {"model": "gpt-4o-transcribe", "language": "de"}
+    assert data == {
+        "model": "gpt-4o-transcribe",
+        "language": "de",
+        "response_format": "json",
+    }
     _, data = ac.api_request(API, "en", vocab=True)
     assert data["prompt"] == "Glossary: ONNX, LiveKit."
 
 
 def test_the_api_engines_need_an_openai_compatible_url():
-    import pytest
-
     with pytest.raises(SystemExit, match="api_url"):
         ac.api_request(
             {"transcription": {"api_url": "http://localhost:8002/transcribe"}},
@@ -125,7 +132,46 @@ def test_the_bench_reads_the_profile_on_top_of_the_config(tmp_path):
     }
     missing = ac.load_config(config, tmp_path / "missing.yaml")
     assert missing["transcription"]["api_model"] == "whisper-1"
+    assert ac.load_config(config, None)["transcription"]["api_model"] == "whisper-1"
 
 
-def test_the_api_engines_are_known_names():
+def test_the_bench_picks_the_profile_as_talktype_does(monkeypatch, tmp_path):
+    monkeypatch.delenv("TALKTYPE_PROFILE", raising=False)
+    assert ac.profile_path() == ac.PROFILE
+    monkeypatch.setenv("TALKTYPE_PROFILE", "none")
+    assert ac.profile_path() is None
+    monkeypatch.setenv("TALKTYPE_PROFILE", str(tmp_path / "mistral.yaml"))
+    assert ac.profile_path() == tmp_path / "mistral.yaml"
+
+
+def test_the_api_engines_are_known_names_but_not_run_by_default():
     assert ac.engine_names("api,api-vocab") == ["api", "api-vocab"]
+    assert not {"api", "api-vocab"} & set(ac.engine_names(ac.DEFAULT_ENGINES))
+
+
+def test_the_api_engine_uploads_nothing_for_silence_and_hides_the_url(monkeypatch):
+    import requests
+
+    posts = []
+
+    class Answer:
+        status_code = 500
+
+    def post(url, **kwargs):
+        posts.append(kwargs["data"])
+        return Answer()
+
+    monkeypatch.setattr(requests, "post", post)
+    config = {
+        "transcription": {
+            "api_url": "https://user:pw@api.openai.com/v1/audio/transcriptions?k=s"
+        }
+    }
+    transcribe = ac.api_engine(config, vocab=False)
+    assert transcribe(np.zeros(16000, dtype=np.float32), "en") == ""
+    assert posts == []
+    with pytest.raises(SystemExit) as stop:
+        transcribe(np.full(16000, 0.1, dtype=np.float32), "en")
+    assert "HTTP 500" in str(stop.value)
+    assert "pw" not in str(stop.value) and "k=s" not in str(stop.value)
+    assert len(posts) == 1

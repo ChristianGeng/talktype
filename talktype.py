@@ -1030,8 +1030,7 @@ def has_speech(audio: np.ndarray, threshold: float = 0.01, segment_ms: int = 50)
 
 def is_openai_api(url: str) -> bool:
     """Check if URL looks like an OpenAI-compatible API."""
-    openai_patterns = ["/v1/audio/transcriptions", "/v1/audio/", "openai", "groq", "deepgram"]
-    return any(p in url.lower() for p in openai_patterns)
+    return apiprompt.is_openai(url)
 
 
 def api_endpoint() -> str | None:
@@ -1069,12 +1068,7 @@ def transcribe_api(wav_buffer: io.BytesIO) -> str:
     if is_openai_api(url):
         # OpenAI-compatible API format
         files = {"file": ("audio.wav", wav_buffer, "audio/wav")}
-        data = {
-            "model": config.api_model or "whisper-1",
-            "language": config.language,
-            "response_format": "json"
-        }
-        data.update(api_vocabulary(url)[0])
+        data = apiprompt.form(url, config.api_model, config.language, api_vocabulary_terms())
     else:
         # Custom API format (e.g., local faster-whisper server)
         files = {"file": ("audio.wav", wav_buffer, "audio/wav")}
@@ -1108,11 +1102,24 @@ def transcribe_api(wav_buffer: io.BytesIO) -> str:
         return resp.text.strip()
 
 
-def api_vocabulary(url: str) -> tuple[dict, int]:
-    """The vocabulary's form fields for this endpoint (text.api_vocabulary), and how many terms."""
+def api_vocabulary_terms() -> list[str]:
+    """The terms that go with each API request: none unless text.api_vocabulary."""
     if not getattr(config, "api_vocabulary", False):
-        return {}, 0
-    return apiprompt.fields(url, getattr(config, "vocabulary", []))
+        return []
+    return list(getattr(config, "vocabulary", []))
+
+
+def api_vocabulary_line(url: str, terms: list[str]) -> str:
+    """The start-up line for text.api_vocabulary: what goes, or why nothing."""
+    if not is_openai_api(url):
+        return "API vocabulary: none sent, the custom server takes no hint"
+    sent, fit = apiprompt.fields(url, terms)
+    if not sent:
+        return "API vocabulary: none sent, " + (
+            "text.vocabulary is empty" if not terms else "the first term is too long"
+        )
+    rest = f"; the other {len(terms) - fit} don't fit" if fit < len(terms) else ""
+    return f"API vocabulary: {fit} terms as {next(iter(sent))}{rest}"
 
 
 def to_wav(audio: np.ndarray) -> io.BytesIO:
@@ -2800,12 +2807,8 @@ def print_banner(engine_warning: str | None = None):
             print(f"Retry and recordings Nemotron heard no words in: {where}")
         else:
             print(f"Final pass and retry: {where}")
-    if uses_api_after_stop() and is_openai_api(api_endpoint()):
-        sent, fit = api_vocabulary(api_endpoint())
-        if sent:
-            terms = len(getattr(config, "vocabulary", []))
-            rest = f"; the other {terms - fit} don't fit" if fit < terms else ""
-            print(f"API vocabulary: {fit} terms as {next(iter(sent))}{rest}")
+    if uses_api_after_stop() and getattr(config, "api_vocabulary", False):
+        print(api_vocabulary_line(api_endpoint(), api_vocabulary_terms()))
     if config.stream and config.stream_engine == "nemotron":
         print("Streaming: types while you speak (nemotron, each chunk decoded once)")
     elif config.stream:

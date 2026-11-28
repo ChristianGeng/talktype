@@ -24,9 +24,11 @@ explicitly:
 import argparse
 import csv
 import json
+import os
 import re
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 
 import numpy as np
@@ -73,13 +75,27 @@ def load_sentences(path: Path = SENTENCES) -> list[dict]:
     return yaml.safe_load(path.read_text(encoding="utf-8"))["sentences"]
 
 
-def load_config(path: Path = CONFIG, profile: Path | None = PROFILE) -> dict:
+def profile_path() -> Path | None:
+    """The profile TalkType would read: $TALKTYPE_PROFILE ('none' for none),
+    else profile.yaml next to the config."""
+    chosen = os.environ.get("TALKTYPE_PROFILE")
+    if chosen is None:
+        return PROFILE
+    if chosen.strip().lower() in ("", "none"):
+        return None
+    return Path(chosen).expanduser()
+
+
+def load_config(path: Path = CONFIG, profile: Path | None = None) -> dict:
     """config.yaml with the profile on top, as TalkType reads them."""
     try:
         config = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except OSError:
         config = {}
-    chosen = profiles.read(profile) if profile else None
+    try:
+        chosen = profiles.read(profile) if profile else None
+    except profiles.ProfileError as e:
+        raise SystemExit(str(e)) from None
     return profiles.merge(config, chosen.data) if chosen else config
 
 
@@ -87,25 +103,33 @@ def api_request(config: dict, lang: str, vocab: bool) -> tuple[str, dict]:
     """The URL and form fields TalkType's API mode sends, for one recording."""
     trans = config.get("transcription") or {}
     url = trans.get("api_url")
-    if not isinstance(url, str) or "/audio/transcriptions" not in url:
+    if not isinstance(url, str) or not apiprompt.is_openai(url):
         raise SystemExit(
             "the api engines need transcription.api_url, an OpenAI-compatible "
-            f".../audio/transcriptions URL; got {url!r}"
+            f"URL such as .../v1/audio/transcriptions; got {url!r}"
         )
-    data = {"model": trans.get("api_model") or "whisper-1", "language": lang}
+    terms: list[str] = []
     if vocab:
         text = config.get("text") or {}
-        terms, _ = replacements.read_vocabulary(
-            text.get("vocabulary"), text.get("vocabulary_files")
-        )
-        data.update(apiprompt.fields(url, terms)[0])
-    return url, data
+        try:
+            terms, _ = replacements.read_vocabulary(
+                text.get("vocabulary"), text.get("vocabulary_files")
+            )
+        except ValueError as e:
+            raise SystemExit(str(e)) from None
+    return url, apiprompt.form(url, trans.get("api_model"), lang, terms)
+
+
+def redacted(url: str) -> str:
+    """The URL without user, password and query, for messages."""
+    parts = urllib.parse.urlsplit(url)
+    host = parts.netloc.rpartition("@")[2]
+    return urllib.parse.urlunsplit((parts.scheme, host, parts.path, "", ""))
 
 
 def api_engine(config: dict, vocab: bool):
     """function(audio, lang) -> text through the configured API."""
     import io
-    import urllib.parse
 
     import requests
     from scipy.io import wavfile
@@ -126,15 +150,23 @@ def api_engine(config: dict, vocab: bool):
         wavfile.write(wav, SAMPLE_RATE, (audio * 32767).astype(np.int16))
         wav.seek(0)
         url, data = api_request(config, lang, vocab)
-        resp = requests.post(
-            url,
-            files={"file": ("audio.wav", wav, "audio/wav")},
-            data=data,
-            auth=key.auth(),
-            timeout=240,
-        )
+        try:
+            auth = key.auth()
+        except apikey.ApiKeyError as e:
+            raise SystemExit(f"API key: {e}") from None
+        # requests' messages carry the full URL; name it without credentials.
+        try:
+            resp = requests.post(
+                url,
+                files={"file": ("audio.wav", wav, "audio/wav")},
+                data=data,
+                auth=auth,
+                timeout=240,
+            )
+        except requests.RequestException as e:
+            raise SystemExit(f"API request to {redacted(url)} failed: {type(e).__name__}") from None
         if resp.status_code >= 400:
-            raise SystemExit(f"API answered HTTP {resp.status_code}")
+            raise SystemExit(f"API at {redacted(url)} answered HTTP {resp.status_code}")
         return resp.json().get("text", "").strip()
 
     return transcribe
@@ -248,11 +280,13 @@ def engines(names: list[str]):
             found[f"whisper-{size}"] = whisper
     for name, vocab in (("api", False), ("api-vocab", True)):
         if name in names:
-            found[name] = api_engine(load_config(), vocab)
+            found[name] = api_engine(load_config(CONFIG, profile_path()), vocab)
     return found
 
 
 ENGINES = ("nemotron", "parakeet", "whisper-base", "whisper-small", "api", "api-vocab")
+# The api engines upload the recordings: only when named in --engines.
+DEFAULT_ENGINES = "nemotron,parakeet,whisper-base,whisper-small"
 
 
 def engine_names(value: str) -> list[str]:
@@ -356,7 +390,7 @@ def main():
     rec.add_argument("directory", type=Path)
     ev = sub.add_parser("evaluate", help="score every engine on the recordings")
     ev.add_argument("directory", type=Path)
-    ev.add_argument("--engines", default="nemotron,parakeet,whisper-base,whisper-small")
+    ev.add_argument("--engines", default=DEFAULT_ENGINES)
     args = parser.parse_args()
     if args.command == "record":
         record(args.directory.expanduser())
