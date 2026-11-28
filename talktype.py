@@ -2111,8 +2111,7 @@ def transcribe_and_paste(audio: np.ndarray, live: StreamingSession | NemotronSes
         if on_screen or text:
             rest = streaming.final_remainder(typed, text.split())
             if live:
-                if rest:
-                    refocus(live)
+                refocus(live)  # also for words flush() still holds
                 live.type_words(rest)
                 live.flush()
             elif rest:
@@ -2717,7 +2716,7 @@ def print_banner(engine_warning: str | None = None):
     if config.final_engine == "api" and not config.api:
         url = api_endpoint()
         # transcribe_api sends a model only to OpenAI-compatible endpoints.
-        model = (getattr(config, "api_model", None) or "whisper-1") + " " if is_openai_api(url) else ""
+        model = f"{getattr(config, 'api_model', None) or 'whisper-1'} " if is_openai_api(url) else ""
         where = f"API {model}({redacted(url)})"
         if config.stream and config.stream_engine == "nemotron":
             # Nemotron's finish stays the final pass; the API doesn't correct it.

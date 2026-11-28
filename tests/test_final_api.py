@@ -396,3 +396,44 @@ def test_the_start_up_line_names_no_model_a_custom_server_never_gets(api, env, c
         "Final pass and retry: API (http://localhost:8002/transcribe)"
         in capsys.readouterr().out
     )
+def test_held_back_words_also_go_back_to_the_recording_window(api, env, monkeypatch):
+    # Devin Review on #92: flush() writes held-back words even when the API
+    # adds none.
+    from test_replacements_session import add_audio, wait_for
+
+    env.config.stream_engine = "whisper"
+    monkeypatch.setattr(t, "choose_route", lambda: "type")
+    passes = ["hello there", "hello there my", "hello there my"]
+    monkeypatch.setattr(
+        t,
+        "transcribe_partial",
+        lambda audio: ((passes.pop(0) if len(passes) > 1 else passes[0]).split(), None),
+    )
+    monkeypatch.setattr(t, "history", PendingHistory())
+    order = []
+    monkeypatch.setattr(t, "target_window", b"0x1")
+    monkeypatch.setattr(t, "get_active_window", lambda: b"0x2")
+    add_audio(seconds=1.5)
+    session = t.StreamingSession()
+    wait_for(lambda: len(session.typed) >= 2)
+    monkeypatch.setattr(t, "focus_window", lambda w: order.append(("focus", w)))
+    monkeypatch.setattr(session._replacing, "flush", lambda: " held")
+    write = session.write
+    monkeypatch.setattr(
+        session,
+        "write",
+        lambda text, **kw: order.append(("write", text)) or write(text, **kw),
+    )
+    api.answer = " ".join(session.typed)  # nothing new
+    t.transcribe_and_paste(LOUD, session)
+    assert order[:2] == [("focus", b"0x1"), ("write", " held")]
+
+
+def test_a_numeric_api_model_does_not_break_the_start_up_line(api, env, capsys):
+    # Devin Review on #92: YAML reads "api_model: 2" as a number.
+    env.config.api_model = 2
+    env.config.stream = True
+    env.config.stream_engine = "parakeet"
+    env.config.stream_interval = 1.0
+    t.print_banner()
+    assert f"Final pass and retry: API 2 ({URL})" in capsys.readouterr().out
