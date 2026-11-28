@@ -137,8 +137,9 @@ hotkey that is the new record key is unbound, and the summary says so. Choosing
 another API provider drops the old one's model and key settings, so its key
 is never sent to the new one. Comments are not carried over, and a file
 that isn't valid YAML or UTF-8 is replaced; the previous file is kept as
-`config.yaml.bak`. `talktype --help` and starts without a
-terminal (e.g. under systemd) skip the wizard.
+`config.yaml.bak` (if it can't be, the wizard writes nothing).
+`talktype --help` and starts without a terminal (e.g. under systemd) skip
+the wizard.
 
 ### Basic Usage
 

@@ -215,10 +215,16 @@ def run_wizard() -> dict:
         try:
             write_private(backup, CONFIG_PATH.read_bytes())
         except OSError as e:
-            # As before #78: the config is written without a copy of the old.
-            console.print(f"  [yellow]⚠[/yellow]  No backup of the old config: {e.strerror or e}")
-            backup = None
+            # Without a copy the old file would be gone, all of it if it
+            # could not be read: write nothing.
+            console.print(
+                f"\n  [red]✗[/red] Could not keep a copy of {CONFIG_PATH} as {backup.name}"
+                f" ({e.strerror or e}); nothing written. Fix that and run"
+                " [bold]talktype --setup[/bold] again.\n"
+            )
+            sys.exit(1)
     unbound = wizard_config.clashes(existing, config["hotkeys"]["record"], same_key)
+    dropped = wizard_config.dropped(existing)
     asked_var = config["transcription"].get("api_key_env")
     config = wizard_config.updated(existing, config, same_key)
     if asked_var and config["transcription"].get("api_key_env") == asked_var:
@@ -265,6 +271,8 @@ def run_wizard() -> dict:
     ])
     for name in unbound:
         lines.append(f"  [yellow]{name.capitalize()} key unbound: it was the record key[/yellow]")
+    if dropped:
+        lines.append(f"  [yellow]Not kept (not a mapping): {', '.join(dropped)}[/yellow]")
     if backup and fresh:
         lines.extend([
             "",

@@ -243,3 +243,11 @@ def test_clashes_use_the_given_comparison():
     assert (
         updated(existing, answers(), same)["hotkeys"]["undo"] == "XF86_Tools"
     )  # f10 clashes with nothing
+def test_dropped_names_the_sections_that_are_not_mappings():
+    from wizard_config import dropped
+
+    assert dropped({"recording": 60, "ui": None, "text": {}, "sounds": 1}) == [
+        "ui",
+        "recording",
+    ]
+    assert dropped("text") == dropped({}) == []

@@ -403,12 +403,27 @@ def test_a_plain_text_config_is_reported_as_written_fresh(wizard):
     assert "could not be read" in out and "Other settings kept" not in out
 
 
-def test_without_a_backup_the_wizard_warns_and_writes(wizard):
-    # Local Devin review on #95: an OSError there ended the wizard.
-    path, run = wizard
-    path.write_text(OWN)
+@pytest.mark.parametrize(
+    "old", [OWN, "hotkeys: [unclosed\nreplacements:\n  onyx: onnx\n"]
+)
+def test_without_a_backup_nothing_is_written(wizard, press, old):
+    # Devin Review on #95: overwriting then would lose the old file, all of
+    # it when it could not be read.
+    path, _ = wizard
+    out = press(keyboard.Key.f10)
+    path.write_text(old)
     (path.parent / "config.yaml.bak").mkdir()
+    with pytest.raises(SystemExit) as e:
+        sw.run_wizard()
+    assert e.value.code == 1
+    assert path.read_text() == old
+    assert "nothing written" in out.getvalue()
+
+
+def test_the_summary_names_dropped_sections(wizard):
+    path, run = wizard
+    path.write_text("recording: 60\nreplacements:\n  onyx: onnx\n")
     saved, out = run()
-    assert "No backup of the old config" in out
+    assert "Not kept (not a mapping): recording" in out
     assert saved["replacements"] == {"onyx": "onnx"}
-    assert ".bak" not in out.split("No backup")[1]
+

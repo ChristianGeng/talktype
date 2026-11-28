@@ -42,6 +42,13 @@ def clashes(existing, record: str, same=same_name) -> list[str]:
     ]
 
 
+def dropped(existing) -> list[str]:
+    """The config sections updated() drops: present, but not a mapping."""
+    if not isinstance(existing, dict):
+        return []
+    return [s for s in SECTIONS if s in existing and not isinstance(existing[s], dict)]
+
+
 def updated(existing, answers: dict, same=same_name) -> dict:
     """`existing` (the parsed config.yaml, possibly empty or not a mapping)
     with `answers` on top, deep for mappings; an answer of None (language:
@@ -62,11 +69,10 @@ def updated(existing, answers: dict, same=same_name) -> dict:
     record = (answers.get("hotkeys") or {}).get("record")
     for name in clashes(base, record, same):
         base["hotkeys"][name] = None
-    for section in SECTIONS:
-        if section in base and not isinstance(base[section], dict):
-            # "ui:" with nothing under it, or "recording: 60": TalkType
-            # needs a mapping there; the old value stays in the backup.
-            base.pop(section)
+    for section in dropped(base):
+        # "ui:" with nothing under it, or "recording: 60": TalkType needs a
+        # mapping there; the old value stays in the backup.
+        base.pop(section)
     # A copy throughout: nothing returned is shared with DEFAULTS or answers.
     return copy.deepcopy(merge(merge(DEFAULTS, base), answers))
 
