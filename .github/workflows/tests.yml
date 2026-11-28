@@ -7,8 +7,11 @@ on:
 
 jobs:
   pytest:
-    # ubuntu-latest (26.04) breaks PortAudio without a sound server: #84.
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -21,6 +24,16 @@ jobs:
       # something they need is missing.
       - name: System packages
         run: sudo apt-get update && sudo apt-get install -y libportaudio2 xvfb emacs-nox sakura xdotool xclip x11-utils shellcheck
+      - name: Sound server (debug)
+        run: |
+          set -x
+          dpkg -l libportaudio2 | tail -1
+          echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"; id
+          uv run --python 3.13 python -c "import sounddevice; print(sounddevice.query_hostapis())" || true
+          sudo apt-get install -y --no-install-recommends pulseaudio
+          pulseaudio --start --exit-idle-time=-1 || true
+          pactl info || true
+          uv run --python 3.13 python -c "import sounddevice; print(sounddevice.query_hostapis())"
       - name: ERT (talktype.el)
         run: emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
       - name: pytest
