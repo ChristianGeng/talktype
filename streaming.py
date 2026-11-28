@@ -24,10 +24,12 @@ def normalize(word: str) -> str:
 class Pause:
     """Decoded audio without words: a pause in speech, for held numbers (#93).
 
-    A streaming engine's decoder tells, chunk by chunk, whether it heard
-    words. Counting the seconds of audio since the last words, not the
-    time on the clock, keeps a slow decode from making a pause or hiding
-    one.
+    A streaming engine's decoder tells, feed by feed, whether it heard
+    words. A feed that decodes several chunks at once (after a slow
+    decode) counts as speech if any of them has words, so the pause may
+    end up to one feed later than `limit`. Counting the seconds of audio
+    since the last words, not the time on the clock, keeps a slow decode
+    from making a pause or hiding one.
     """
 
     def __init__(self, limit: float):

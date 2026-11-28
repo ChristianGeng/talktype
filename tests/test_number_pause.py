@@ -56,7 +56,9 @@ def decode(text, seconds=0.5):
 
 def done(session):
     """Wait until the session handled every chunk so far: the decode thread
-    takes the next only after the last; session.text is set on it."""
+    takes the next only after the last; session.text is set on it.
+    It is a real feed, of no audio: once a pause is complete, it may
+    release, so tests use it only while the pause is still short."""
     decode("", seconds=0)
     return session.text
 
