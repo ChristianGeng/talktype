@@ -11,8 +11,7 @@ from pynput import keyboard
 from rich.console import Console
 from rich.panel import Panel
 from rich.prompt import Prompt
-from beaupy import select, Config
-from beaupy.spinners import Spinner, DOTS
+from beaupy import select
 import yaml
 import time
 
@@ -28,9 +27,6 @@ KEY_HINT = (
     "\n  [yellow]\u26a0[/yellow]  Set the [bold]{var}[/bold] env variable, or put "
     "api_key_command (e.g. gopass show -o \u2026) in the config for the service"
 )
-
-# Configure beaupy styling
-Config.raise_on_interrupt = True
 
 
 def capture_hotkey(prompt: str, default: str) -> str:
@@ -77,7 +73,14 @@ def capture_hotkey(prompt: str, default: str) -> str:
 
 
 def select_option(title: str, options: list[str], cursor_index: int = 0) -> int:
-    """Arrow-navigable selection menu using beaupy."""
+    """Arrow-navigable selection menu using beaupy.
+
+    Ctrl+C and Esc both raise KeyboardInterrupt. Without a config, beaupy 3
+    returns None for both, and beaupy 4 returns None for Esc and raises
+    KeyboardInterrupt for Ctrl+C. Setting ``Config.raise_on_interrupt`` on
+    the class raises AttributeError in beaupy 4, and ``config=`` doesn't
+    exist in beaupy 3, so the wizard passes neither.
+    """
     console.print(f"\n  [bold]{title}[/bold]\n")
 
     result = select(

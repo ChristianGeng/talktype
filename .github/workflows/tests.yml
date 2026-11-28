@@ -27,3 +27,6 @@ jobs:
         env:
           TALKTYPE_REQUIRE_E2E: "1"
         run: xvfb-run -a uv run --python 3.13 pytest -q
+      # pyproject.toml allows beaupy 3 and 4; the step above gets the newest.
+      - name: pytest (wizard with beaupy 3)
+        run: xvfb-run -a uv run --python 3.13 --with 'beaupy<4' pytest -q tests/test_wizard_select.py tests/test_setup_wizard.py tests/test_systemd_service.py
