@@ -940,8 +940,9 @@ Whisper or Parakeet `Final pass and retry: API …`. Without `api_url`,
 `final_engine: api` falls back to whisper with a warning.
 
 What goes to the provider: with Nemotron, only a retried recording or one
-it heard no words in; with Whisper or Parakeet, every recording, whole,
-for the final pass (its answer only adds the words not yet typed). The
+it heard no words in; with Whisper or Parakeet, every recording with
+speech (from 0.5 s, loud enough), whole, for the final pass (its answer
+only adds the words not yet typed). The
 live typing itself runs locally either way. If the API fails in the final pass, the local Whisper finishes
 instead, so the end of the dictation isn't lost; an empty answer to a loud
 recording keeps it for the retry key. The key goes only over https (or plain
