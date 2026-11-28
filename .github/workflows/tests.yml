@@ -7,11 +7,7 @@ on:
 
 jobs:
   pytest:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-26.04]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -24,16 +20,15 @@ jobs:
       # something they need is missing.
       - name: System packages
         run: sudo apt-get update && sudo apt-get install -y libportaudio2 xvfb emacs-nox sakura xdotool xclip x11-utils shellcheck
-      - name: Sound server (debug)
+      # PortAudio 19.7 (Ubuntu 26.04) fails Pa_Initialize, and so the
+      # import of sounddevice, when no PulseAudio server answers (#84).
+      # A desktop runs one already; the runner gets its own here.
+      # pactl info fails the step if the server did not come up.
+      - name: Sound server
         run: |
-          set -x
-          dpkg -l libportaudio2 | tail -1
-          echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"; id
-          uv run --python 3.13 python -c "import sounddevice; print(sounddevice.query_hostapis())" || true
           sudo apt-get install -y --no-install-recommends pulseaudio
-          pulseaudio --start --exit-idle-time=-1 || true
-          pactl info || true
-          uv run --python 3.13 python -c "import sounddevice; print(sounddevice.query_hostapis())"
+          pulseaudio --start --exit-idle-time=-1
+          pactl info
       - name: ERT (talktype.el)
         run: emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
       - name: pytest
