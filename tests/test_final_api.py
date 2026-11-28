@@ -444,24 +444,31 @@ def test_a_number_as_api_url_is_a_config_error(monkeypatch):
     with pytest.raises(SystemExit):
         t.parse_args()
 
-
 @pytest.mark.parametrize(
-    "route, focused", [("emacs", False), ("kitty", True), ("type", True)]
+    "emacs_frame, route, focused",
+    [
+        (True, "emacs", False),  # a GUI frame: known by its window, written by buffer
+        (False, "emacs", True),  # emacs -nw in kitty: kitty's focused pane tells
+        (False, "kitty", True),  # kitty_window() pins the focused pane
+        (False, "type", True),  # keystrokes go to the focus
+    ],
 )
-def test_the_rescue_decides_the_focus_by_the_route(
+def test_the_rescue_decides_the_focus_by_the_window(
     run,
     api,
     env,
     monkeypatch,
+    emacs_frame,
     route,
     focused,  # noqa: F811
 ):
-    # Local Devin review on #92: Emacs writes by buffer, so its window needs
-    # no focus; kitty pins the focused window, so it needs it first.
+    # Devin Review on #92: the route is chosen by the focused kitty pane, so
+    # the focus comes back before it is chosen; a GUI Emacs frame needs none.
     order = []
     monkeypatch.setattr(t, "target_window", b"0x1")
     monkeypatch.setattr(t, "get_active_window", lambda: b"0x2")
-    monkeypatch.setattr(t, "choose_route", lambda: route)
+    monkeypatch.setattr(t, "window_is_emacs", lambda w: emacs_frame)
+    monkeypatch.setattr(t, "choose_route", lambda: order.append(("route",)) or route)
     monkeypatch.setattr(t, "emacs_call", lambda *a, **k: True)
     monkeypatch.setattr(
         t, "kitty_window", lambda: order.append(("pin",)) or (b"0x1", "unix:@kitty", 7)
@@ -470,5 +477,17 @@ def test_the_rescue_decides_the_focus_by_the_route(
     run(LOUD)
     focus = [entry for entry in order if entry[0] == "focus"]
     assert focus == ([("focus", b"0x1")] if focused else [])
-    if route == "kitty":
-        assert order.index(("focus", b"0x1")) < order.index(("pin",))
+    if focused:
+        assert order.index(("focus", b"0x1")) < order.index(("route",))
+def test_api_overrides_an_unusable_api_url(monkeypatch):
+    # Devin Review on #92: the endpoint in use is checked, not the one --api
+    # replaces.
+    monkeypatch.setattr(
+        sys, "argv", ["talktype", "--api", "http://localhost:8002/transcribe"]
+    )
+    monkeypatch.setattr(
+        t,
+        "load_config_file",
+        lambda: {"transcription": {"mode": "local", "api_url": ""}},
+    )
+    assert t.parse_args().api == "http://localhost:8002/transcribe"

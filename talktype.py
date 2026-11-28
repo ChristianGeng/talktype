@@ -532,7 +532,11 @@ Examples:
     undo_key = get_hotkey(args.undo_hotkey)
     if undo_key is not None and undo_key == get_hotkey(args.hotkey):
         parser.error(f"hotkeys.undo must differ from hotkeys.record ({args.undo_hotkey})")
-    for key in ("api_url", "api_key_env", "api_key_command"):
+    # The endpoint in use: --api overrides transcription.api_url.
+    endpoint = args.api or args.api_url
+    if endpoint is not None and not (isinstance(endpoint, str) and endpoint.strip()):
+        parser.error(f"transcription.api_url must be text, got {endpoint!r}")
+    for key in ("api_key_env", "api_key_command"):
         value = getattr(args, key)
         if value is not None and not (isinstance(value, str) and value.strip()):
             parser.error(f"transcription.{key} must be text, got {value!r}")
@@ -808,8 +812,9 @@ def refocus(live, pinning: bool = False):
     to the focus (#92). Emacs and kitty write by
     buffer and window id, so their windows are left alone, and so is a
     focus that never moved (terminal-paste activates no window per chunk).
-    With pinning, the kitty route is about to pin the focused kitty window
-    (kitty_window()), so it needs the focus back too.
+    With pinning, the route is not chosen yet: kitty's Emacs check and
+    kitty_window() read the focused pane, so a kitty window needs the
+    focus back too.
     """
     if not target_window or live.route in ("emacs", "none") + (() if pinning else ("kitty",)):
         return
@@ -1816,11 +1821,14 @@ class StreamingSession:
             self.late = False
             if self.route is not None:
                 refocus(self)
+            elif not window_is_emacs(target_window):
+                # Before choosing: in kitty, the Emacs check and the pin
+                # read kitty's focused pane. A GUI Emacs frame is known by
+                # its window and gets the emacs route without the focus.
+                refocus(self, pinning=True)
         if self.route is None:
             started = time.monotonic()
-            self.route = choose_route()  # by target_window, not the focus
-            if late:
-                refocus(self, pinning=True)
+            self.route = choose_route()
             self.clipboard = save_clipboard(self.route)
             note = ""
             if self.route == "emacs":
