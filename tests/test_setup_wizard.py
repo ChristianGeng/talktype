@@ -427,3 +427,24 @@ def test_the_summary_names_dropped_sections(wizard):
     assert "Not kept (not a mapping): recording" in out
     assert saved["replacements"] == {"onyx": "onnx"}
 
+def test_a_failed_backup_leaves_the_older_backup(wizard, press, monkeypatch):
+    # Devin Review on #95: the old backup was truncated before the write
+    # failed.
+    import errno
+
+    path, _ = wizard
+    out = press(keyboard.Key.f10)
+    path.write_text(OWN)
+    older = path.parent / "config.yaml.bak"
+    older.write_text("older backup")
+
+    def full(fd, data):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(sw.os, "write", full)
+    with pytest.raises(SystemExit):
+        sw.run_wizard()
+    assert older.read_text() == "older backup"
+    assert path.read_text() == OWN
+    assert not (path.parent / "config.yaml.bak.tmp").exists()
+    assert "No space left on device" in out.getvalue()

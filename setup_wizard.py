@@ -414,17 +414,24 @@ WantedBy=graphical-session.target
 
 def write_private(path: Path, data: bytes):
     """Write `data` to `path` readable by its owner only: the config may hold
-    credentials (an API URL with a key in it)."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    credentials (an API URL with a key in it). Written to a temporary file
+    first and renamed, so a failure leaves an older `path` as it was."""
+    tmp = path.with_name(path.name + ".tmp")
     try:
-        os.fchmod(fd, 0o600)  # also when the file existed with wider rights
-        # os.write may take only part: go on until all is written, so the
-        # config is replaced only after a complete backup.
-        view = memoryview(data)
-        while view:
-            view = view[os.write(fd, view):]
-    finally:
-        os.close(fd)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.fchmod(fd, 0o600)  # also when the file existed with wider rights
+            # os.write may take only part: go on until all is written, so
+            # the config is replaced only after a complete backup.
+            view = memoryview(data)
+            while view:
+                view = view[os.write(fd, view):]
+        finally:
+            os.close(fd)
+        os.replace(tmp, path)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def check_first_run() -> bool:
