@@ -283,3 +283,19 @@ def test_the_backup_is_complete_when_writes_come_in_parts(monkeypatch, tmp_path)
     path = tmp_path / "config.yaml.bak"
     sw.write_private(path, OWN.encode())
     assert path.read_text() == OWN
+def test_an_unreadable_config_is_reported_as_written_fresh(wizard):
+    # CodeRabbit on #95: "Other settings kept" was wrong there.
+    path, run = wizard
+    path.write_text("hotkeys: [unclosed\n")
+    _, out = run()
+    assert "could not be read" in out
+    assert "Other settings kept" not in out
+
+
+def test_the_config_is_read_and_written_as_utf8(wizard):
+    # Devin Review on #95: the locale's encoding decided before.
+    path, run = wizard
+    path.write_bytes("replacements:\n  grüsse: Grüße\n".encode("utf-8"))
+    saved, _ = run()
+    assert saved["replacements"] == {"grüsse": "Grüße"}
+    assert "Grüße".encode("utf-8") in path.read_bytes()  # not escaped

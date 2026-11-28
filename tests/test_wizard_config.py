@@ -179,3 +179,44 @@ def test_the_result_shares_nothing_with_defaults_or_answers():
     config["hotkeys"]["record"] = "x"
     assert wizard_config.DEFAULTS["ui"] == {"minimal": False}
     assert given["hotkeys"]["record"] == "f10"
+OPENAI = {  # what the wizard answers for "OpenAI"
+    "mode": "api",
+    "api_url": "https://api.openai.com/v1/audio/transcriptions",
+    "api_model": "whisper-1",
+    "api_key_env": "OPENAI_API_KEY",
+}
+
+
+def test_the_same_provider_keeps_its_own_key_variable():
+    # CodeRabbit on #95: choosing OpenAI again replaced WORK_OPENAI_KEY.
+    existing = {
+        "transcription": {
+            "api_url": OPENAI["api_url"],
+            "api_key_env": "WORK_OPENAI_KEY",
+        }
+    }
+    trans = updated(existing, answers(**OPENAI))["transcription"]
+    assert trans["api_key_env"] == "WORK_OPENAI_KEY"
+    existing = {
+        "transcription": {
+            "api_url": OPENAI["api_url"],
+            "api_key_command": "gopass show -o k",
+        }
+    }
+    trans = updated(existing, answers(**OPENAI))["transcription"]
+    assert trans["api_key_command"] == "gopass show -o k" and "api_key_env" not in trans
+
+
+def test_the_same_provider_without_a_key_gets_the_wizards_variable():
+    existing = {"transcription": {"api_url": OPENAI["api_url"]}}
+    assert (
+        updated(existing, answers(**OPENAI))["transcription"]["api_key_env"]
+        == "OPENAI_API_KEY"
+    )
+
+
+def test_answers_without_transcription_are_fine():
+    existing = {"transcription": {"api_key_env": "K"}}
+    assert updated(existing, {"hotkeys": {"record": "f10"}})["transcription"] == {
+        "api_key_env": "K"
+    }

@@ -42,11 +42,17 @@ def updated(existing, answers: dict) -> dict:
     auto-detect) replaces the old value. A kept hotkey that is the new
     record key is unbound (clashes()). Neither argument is changed."""
     base = copy.deepcopy(existing) if isinstance(existing, dict) else {}
+    answers = copy.deepcopy(answers)
     old = base.get("transcription")
     url = (answers.get("transcription") or {}).get("api_url")
     if url is not None and isinstance(old, dict) and old.get("api_url") != url:
         for key in PROVIDER_KEYS:
             old.pop(key, None)
+    elif isinstance(old, dict) and (old.get("api_key_env") or old.get("api_key_command")):
+        # The same provider: its key comes from where it came from; the
+        # wizard's default variable (OPENAI_API_KEY) is no question it asked.
+        if isinstance(answers.get("transcription"), dict):
+            answers["transcription"].pop("api_key_env", None)
     record = (answers.get("hotkeys") or {}).get("record")
     for name in clashes(base, record):
         base["hotkeys"][name] = None

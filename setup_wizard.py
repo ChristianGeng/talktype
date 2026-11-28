@@ -206,18 +206,19 @@ def run_wizard() -> dict:
     # where unset. yaml.dump drops comments, so the old file is kept.
     del config["ui"], config["history"]
     backup = None
+    fresh = False  # the old file could not be read: written from the answers
     try:
         existing = load_config()
     except (OSError, UnicodeError, yaml.YAMLError):
-        existing = {}  # unreadable: written fresh, the old file kept below
+        existing, fresh = {}, True  # the old file is kept below
     if CONFIG_PATH.exists():
         backup = CONFIG_PATH.with_name(CONFIG_PATH.name + ".bak")
         write_private(backup, CONFIG_PATH.read_bytes())
     unbound = wizard_config.clashes(existing, config["hotkeys"]["record"])
     config = wizard_config.updated(existing, config)
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with open(CONFIG_PATH, "w") as f:
-        yaml.dump(config, f, default_flow_style=False, sort_keys=False)
+    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+        yaml.dump(config, f, default_flow_style=False, sort_keys=False, allow_unicode=True)
 
     # Summary
     console.print()
@@ -255,7 +256,13 @@ def run_wizard() -> dict:
     ])
     for name in unbound:
         lines.append(f"  [yellow]{name.capitalize()} key unbound: it was the record key[/yellow]")
-    if backup:
+    if backup and fresh:
+        lines.extend([
+            "",
+            "  [yellow]The previous file could not be read; this",
+            f"  config is new, the old one is {backup.name}[/yellow]",
+        ])
+    elif backup:
         lines.extend([
             "",
             "  [dim]Other settings kept; the previous file",
@@ -412,7 +419,7 @@ def load_config() -> dict:
     """Load config from YAML file."""
     if not CONFIG_PATH.exists():
         return {}
-    with open(CONFIG_PATH) as f:
+    with open(CONFIG_PATH, encoding="utf-8") as f:
         return yaml.safe_load(f) or {}
 
 
