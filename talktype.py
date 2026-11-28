@@ -1547,6 +1547,15 @@ def choose_route() -> str:
 SLOW_WRITE_S = 0.5
 SLOW_DECODE_S = 0.56  # one Nemotron chunk: slower means falling behind speech
 
+# A number at the end of what was said waits for the next word, which may
+# continue it ("two hundred" ... "thirty two"); after this long without new
+# words Nemotron writes it while recording, not only after the stop (#93).
+# The re-transcribing session needs none: the last word of its passes is
+# never settled before the stop (streaming.stable_prefix), so a held
+# number is never the end of what it heard; Emacs shows it in the tail.
+NUMBER_PAUSE_S = 1.0
+pause_clock = time.monotonic  # what NUMBER_PAUSE_S is measured with; tests set it
+
 
 def log_stream(message: str):
     """One diagnostic line about streaming, for journalctl."""
@@ -1956,6 +1965,7 @@ class NemotronSession:
         self.raw = ""  # everything decoded in this recording
         self.text = ""  # the same with the replacements, as written
         self._replacing = text_stream()
+        self._last_words = pause_clock()  # when the model last decoded words
         self._fed = 0  # entries of audio_chunks already fed to the model
         self._stop = threading.Event()
         self._queue: queue.Queue[str | None] = queue.Queue()
@@ -1976,6 +1986,16 @@ class NemotronSession:
         self._stream = nemotron.Stream(nemotron_engine, config.language)
         while not self._stop.wait(0.05):
             self._feed_new()
+            self._release_after_pause()
+
+    def _release_after_pause(self):
+        """Write a held number once the model decoded no words for
+        NUMBER_PAUSE_S: a pause, so the number is likely complete (#93)."""
+        if (
+            self._replacing.holds_number
+            and pause_clock() - self._last_words >= NUMBER_PAUSE_S
+        ):
+            self._put(self._replacing.release())
 
     def _feed_new(self):
         chunks = audio_chunks[self._fed:]
@@ -1997,6 +2017,8 @@ class NemotronSession:
         if not self.raw:
             text = " " + text.lstrip()  # space to separate from previous
         self.raw += text
+        if text.strip():
+            self._last_words = pause_clock()
         # A chunk can end inside a word or phrase; its end waits for the next.
         self._put(self._replacing.feed(text))
 

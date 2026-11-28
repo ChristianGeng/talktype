@@ -182,6 +182,15 @@ class Stream:
         text, self._pending = self._pending, ""
         return self._numerals.apply(text)
 
+    def release(self) -> str:
+        """A pause in speech: return the held number, converted, and go on.
+
+        The same text flush() would return; later pieces are converted as
+        if a new text began, so a number continued after the pause comes
+        out in two parts ("200" and "5" for "two hundred", "and five").
+        """
+        return self.flush()
+
 
 class Chain:
     """A numerals Stream feeding a replacements Stream, one stream for both.
@@ -206,6 +215,20 @@ class Chain:
 
     def preview(self, text: str = "") -> str:
         return self._replacing.preview(self._numbers.preview(text))
+
+    @property
+    def holds_number(self) -> bool:
+        """Whether number words wait for the next piece."""
+        return self._numbers.holding
+
+    def release(self) -> str:
+        """A pause in speech: write the held number (Stream.release()).
+
+        The replacements still see it: a phrase it ends ("gpt 4") is
+        replaced as before, and one it may begin waits for the next words.
+        """
+        rest = self._numbers.release()
+        return self._replacing.feed(rest, word_end=True) if rest else ""
 
     def flush(self) -> str:
         rest = self._numbers.flush()

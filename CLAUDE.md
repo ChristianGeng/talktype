@@ -147,9 +147,11 @@ Files in the repository root:
   `Stream` holds back the number words and
   connectors at the end of a piece, and a cut-off word that may still
   become one, so streamed output equals converting the whole text;
-  `Chain` feeds it into the replacements stream. `talktype.py` writes
-  through `written_form()` (whole texts) and `text_stream()` (pieces):
-  numbers first, then replacements.
+  `Chain` feeds it into the replacements stream. `release()` writes what
+  is held after a pause (`NemotronSession`, after `NUMBER_PAUSE_S` without
+  new words, timed by `pause_clock`, which tests replace); the stream goes
+  on. `talktype.py` writes through `written_form()` (whole texts) and
+  `text_stream()` (pieces): numbers first, then replacements.
 - **`replacements.py`** — the config's `replacements:` (heard → written),
   applied to streamed and final text before it is written; `Stream` holds
   back only words that may still match, and `Stream.preview` shows a tail
