@@ -299,3 +299,62 @@ def test_the_config_is_read_and_written_as_utf8(wizard):
     saved, _ = run()
     assert saved["replacements"] == {"grüsse": "Grüße"}
     assert "Grüße".encode("utf-8") in path.read_bytes()  # not escaped
+def test_talktype_reads_the_wizards_utf8_under_any_locale(tmp_path):
+    # Devin Review on #95: with an ASCII locale the start-up loader failed
+    # to decode the file and silently dropped the whole config.
+    import subprocess
+    from pathlib import Path
+
+    path = tmp_path / "config.yaml"
+    path.write_bytes(
+        "replacements:\n  grüsse: Grüße\nhotkeys:\n  record: f10\n".encode("utf-8")
+    )
+    code = (
+        "import pathlib, talktype as t; "
+        f"t.CONFIG_PATH = pathlib.Path({str(path)!r}); "
+        "print(ascii(t.load_config_file()))"
+    )
+    env = dict(
+        os.environ,
+        LC_ALL="C",
+        LANG="C",
+        PYTHONUTF8="0",
+        PYTHONCOERCECLOCALE="0",
+        TALKTYPE_PROFILE="none",
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        env=env,
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).resolve().parent.parent,
+    )
+    assert "'record': 'f10'" in done.stdout, done.stderr
+    assert "Gr\\xfc\\xdfe" in done.stdout
+
+
+def test_the_key_hint_names_only_a_variable_in_use(wizard, monkeypatch):
+    # Devin Review on #95: a kept key source made the hint wrong.
+    path, run = wizard
+    choices = iter([1, 1])  # Cloud API, then OpenAI; 0 for the rest
+    monkeypatch.setattr(
+        sw, "select_option", lambda title, options, cursor_index=0: next(choices, 0)
+    )
+    path.write_text(
+        "transcription:\n  api_url: https://api.openai.com/v1/audio/transcriptions\n"
+        "  api_key_env: WORK_OPENAI_KEY\n"
+    )
+    saved, out = run()
+    assert saved["transcription"]["api_key_env"] == "WORK_OPENAI_KEY"
+    assert "OPENAI_API_KEY" not in out
+
+
+def test_the_key_hint_shows_for_a_new_provider(wizard, monkeypatch):
+    path, run = wizard
+    choices = iter([1, 1])
+    monkeypatch.setattr(
+        sw, "select_option", lambda title, options, cursor_index=0: next(choices, 0)
+    )
+    saved, out = run()
+    assert saved["transcription"]["api_key_env"] == "OPENAI_API_KEY"
+    assert "OPENAI_API_KEY" in out

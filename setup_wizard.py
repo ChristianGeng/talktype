@@ -141,12 +141,10 @@ def run_wizard() -> dict:
             config["transcription"]["api_url"] = "https://api.groq.com/openai/v1/audio/transcriptions"
             config["transcription"]["api_model"] = "whisper-large-v3"
             config["transcription"]["api_key_env"] = "GROQ_API_KEY"
-            console.print(KEY_HINT.format(var="GROQ_API_KEY"))
         elif provider == 1:
             config["transcription"]["api_url"] = "https://api.openai.com/v1/audio/transcriptions"
             config["transcription"]["api_model"] = "whisper-1"
             config["transcription"]["api_key_env"] = "OPENAI_API_KEY"
-            console.print(KEY_HINT.format(var="OPENAI_API_KEY"))
         else:
             console.print()
             url = Prompt.ask("  [bold]API URL[/bold]")
@@ -215,7 +213,12 @@ def run_wizard() -> dict:
         backup = CONFIG_PATH.with_name(CONFIG_PATH.name + ".bak")
         write_private(backup, CONFIG_PATH.read_bytes())
     unbound = wizard_config.clashes(existing, config["hotkeys"]["record"])
+    asked_var = config["transcription"].get("api_key_env")
     config = wizard_config.updated(existing, config)
+    if asked_var and config["transcription"].get("api_key_env") == asked_var:
+        # Only when the key comes from the variable named: a kept key
+        # source of the same provider stays as it was.
+        console.print(KEY_HINT.format(var=asked_var))
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     with open(CONFIG_PATH, "w", encoding="utf-8") as f:
         yaml.dump(config, f, default_flow_style=False, sort_keys=False, allow_unicode=True)
