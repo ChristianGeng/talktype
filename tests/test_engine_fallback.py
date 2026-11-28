@@ -182,7 +182,8 @@ def test_an_unknown_engine_in_the_config_is_a_config_error(monkeypatch, capsys, 
     with pytest.raises(SystemExit):
         parse(monkeypatch, {key: value})
     err = capsys.readouterr().err
-    assert f"transcription.{key} must be one of whisper, parakeet, nemotron, got {value!r}" in err
+    allowed = "whisper, parakeet, nemotron" + (", api" if key == "final_engine" else "")
+    assert f"transcription.{key} must be one of {allowed}, got {value!r}" in err
 
 
 def test_null_engines_in_the_config_are_the_defaults(monkeypatch):

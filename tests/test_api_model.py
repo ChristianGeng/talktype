@@ -39,6 +39,8 @@ def test_api_model_is_unset_without_config(monkeypatch):
 
 
 class FakeResponse:
+    status_code = 200
+
     def raise_for_status(self):
         pass
 

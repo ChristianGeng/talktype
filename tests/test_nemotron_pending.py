@@ -112,7 +112,7 @@ def test_retry_transcribes_the_kept_recording_with_whisper(run, monkeypatch):
     monkeypatch.setattr(t, "state", t.State.IDLE)
     monkeypatch.setattr(t, "get_active_window", lambda: None)
     monkeypatch.setattr(t, "paste_text", lambda text, **kw: pasted.append(text))
-    t.create_retry_handler("scroll_lock")("scroll_lock")
+    t.create_retry_handler("scroll_lock")("scroll_lock").join(5)
     assert heard == [len(LOUD)]
     assert pasted == [" hello again"]
     assert result.history.pending is None

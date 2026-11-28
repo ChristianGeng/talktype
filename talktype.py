@@ -30,6 +30,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 from datetime import datetime
 from pathlib import Path
 
@@ -444,10 +445,11 @@ Examples:
     )
     parser.add_argument(
         "--final-engine",
-        choices=engines.ENGINES,
+        choices=engines.FINAL_ENGINES,
         default=trans.get("final_engine"),
         help="Engine for the transcription after you stop (default: the streaming engine "
-             "when streaming, else whisper; mixing engines can repeat a word)"
+             "when streaming, else whisper; mixing engines can repeat a word). api: retry, "
+             "the final pass and what Nemotron heard nothing in go to transcription.api_url"
     )
     parser.add_argument(
         "--parakeet-model",
@@ -518,16 +520,30 @@ Examples:
     # YAML values bypass argparse's choices; `stream_engine:` left empty is the default.
     if args.stream_engine is None:
         args.stream_engine = "whisper"
-    for key in ("stream_engine", "final_engine"):
+    for key, allowed in (("stream_engine", engines.ENGINES), ("final_engine", engines.FINAL_ENGINES)):
         value = getattr(args, key)
-        if value is not None and value not in engines.ENGINES:
-            parser.error(f"transcription.{key} must be one of {', '.join(engines.ENGINES)}, got {value!r}")
+        if value is not None and value not in allowed:
+            parser.error(f"transcription.{key} must be one of {', '.join(allowed)}, got {value!r}")
+    # The API's address also without mode: api, for final_engine: api (#91).
+    args.api_url = trans.get("api_url")
     # Recovery and retry may stay unbound; recording needs a key.
     if not args.setup and get_hotkey(args.hotkey) is None:
         parser.error("hotkeys.record must name a key, such as f10")
     undo_key = get_hotkey(args.undo_hotkey)
     if undo_key is not None and undo_key == get_hotkey(args.hotkey):
         parser.error(f"hotkeys.undo must differ from hotkeys.record ({args.undo_hotkey})")
+    # Empty means unset: final_engine api then falls back to Whisper.
+    if isinstance(args.api_url, str) and not args.api_url.strip():
+        args.api_url = None
+    # The endpoint in use: --api overrides transcription.api_url.
+    endpoint = args.api or args.api_url
+    if endpoint is not None and not (isinstance(endpoint, str) and endpoint.strip()):
+        parser.error(f"transcription.api_url must be text, got {endpoint!r}")
+    if endpoint and (args.api or args.final_engine == "api"):
+        try:
+            urllib.parse.urlsplit(endpoint)
+        except ValueError as e:  # e.g. "http://[::1": the start-up line would crash
+            parser.error(f"transcription.api_url is not a URL: {e}")
     for key in ("api_key_env", "api_key_command"):
         value = getattr(args, key)
         if value is not None and not (isinstance(value, str) and value.strip()):
@@ -795,6 +811,25 @@ def show_status(status: str, detail: str = ""):
 
 
 # === Window Management (OS-specific) ===
+def refocus(live, pinning: bool = False):
+    """Give the recording's window the focus back before a late write.
+
+    Called by the session's first write after the final pass, so a pass
+    that writes nothing leaves the focus alone. An API request or a long
+    final pass may end after the user moved on; keystrokes and Ctrl+V go
+    to the focus (#92). Emacs and kitty write by
+    buffer and window id, so their windows are left alone, and so is a
+    focus that never moved (terminal-paste activates no window per chunk).
+    With pinning, the route was just chosen or is about to be: kitty's
+    Emacs check and kitty_window() read the focused pane, so a kitty
+    window needs the focus back too.
+    """
+    if not target_window or live.route in ("emacs", "none") + (() if pinning else ("kitty",)):
+        return
+    if get_active_window() != target_window:
+        focus_window(target_window)
+
+
 def get_active_window():
     """Get the currently focused window identifier."""
     try:
@@ -986,11 +1021,39 @@ def is_openai_api(url: str) -> bool:
     return any(p in url.lower() for p in openai_patterns)
 
 
+def api_endpoint() -> str | None:
+    """Where API requests go: the API mode's URL, else transcription.api_url."""
+    return config.api or getattr(config, "api_url", None)
+
+
+def redacted(url: str | None) -> str:
+    """The URL without user, password and query, for messages and logs."""
+    parts = urllib.parse.urlsplit(url or "")
+    # netloc without user and password; the port as written, even if invalid
+    host = parts.netloc.rpartition("@")[2]
+    return urllib.parse.urlunsplit((parts.scheme, host, parts.path, "", ""))
+
+
+def safe_for_key(url: str | None) -> bool:
+    """Whether an API key may go to `url`: https, or http on this machine."""
+    parts = urllib.parse.urlsplit(url or "")
+    if parts.scheme == "https":
+        return True
+    return parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1", "::1")
+
+
+def uses_api_after_stop() -> bool:
+    """Whether the transcription after stop and retry go to the API: in the
+    API mode, or with final_engine api while a local engine streams (#91)."""
+    return bool(config.api) or config.final_engine == "api"
+
+
 def transcribe_api(wav_buffer: io.BytesIO) -> str:
     """Transcribe using API (supports OpenAI-compatible and custom APIs)."""
     wav_buffer.seek(0)
+    url = api_endpoint()
 
-    if is_openai_api(config.api):
+    if is_openai_api(url):
         # OpenAI-compatible API format
         files = {"file": ("audio.wav", wav_buffer, "audio/wav")}
         data = {
@@ -1003,15 +1066,25 @@ def transcribe_api(wav_buffer: io.BytesIO) -> str:
         files = {"file": ("audio.wav", wav_buffer, "audio/wav")}
         data = {"language": config.language}
 
+    if api_key and not safe_for_key(url):
+        raise RuntimeError(
+            f"refusing to send the API key over plain http to {redacted(url)}; use https"
+        )
     try:
         auth = api_key.auth()
     except apikey.ApiKeyError as e:
         raise RuntimeError(f"API key: {e}") from None
-    resp = requests.post(config.api, files=files, data=data, auth=auth, timeout=240)
+    # requests' messages carry the full URL, which may hold credentials in
+    # its query; errors name the URL without them (#92).
+    try:
+        resp = requests.post(url, files=files, data=data, auth=auth, timeout=240)
+    except requests.RequestException as e:
+        raise RuntimeError(f"API request to {redacted(url)} failed: {type(e).__name__}") from None
     if api_key and resp.status_code in (401, 403):
         api_key.forget()  # read it again next time, e.g. after the store is unlocked
         raise RuntimeError(f"API refused the key (HTTP {resp.status_code}) from {api_key.describe()}")
-    resp.raise_for_status()
+    if resp.status_code >= 400:
+        raise RuntimeError(f"API at {redacted(url)} answered HTTP {resp.status_code}")
 
     # Handle both JSON {"text": "..."} and plain text responses
     try:
@@ -1059,11 +1132,22 @@ def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = Non
     if tail_from and not has_speech(tail):
         return ""
 
-    if config.api:
-        text = transcribe_api(wav_buffer)
-    elif config.final_engine == "parakeet":
+    engine = "api" if uses_api_after_stop() else config.final_engine
+    if engine == "api":
+        try:
+            text = transcribe_api(wav_buffer)
+        except Exception as e:
+            # final_engine api beside a local engine: the local Whisper
+            # finishes instead, so an outage doesn't lose the end (#91).
+            if config.api or whisper_model is None:
+                raise
+            log_stream(f"API failed ({e}); final pass with local Whisper instead")
+            engine = "whisper"
+    if engine == "api":
+        pass
+    elif engine == "parakeet":
         text = parakeet.transcribe(stream_model, tail)
-    elif config.final_engine == "nemotron":
+    elif engine == "nemotron":
         text = nemotron.transcribe(nemotron_engine, audio, config.language)
     else:
         # Use local model
@@ -1645,6 +1729,7 @@ class StreamingSession:
         self._stop = threading.Event()
         self.clipboard = None  # saved once the route is known
         self.route = None  # chosen on the first write, not in the hotkey callback
+        self.late = False  # written after the final pass: refocus() first
         self.emacs_open = False  # talktype-begin succeeded, talktype-end pending
         self.error_beeped = False  # write() played the error beep already
         self.wrote_any = False  # some text reached the window
@@ -1737,9 +1822,27 @@ class StreamingSession:
         leaves them); other routes ignore it. Once re-transcribing has
         stopped, the first write removes the tail along with it.
         """
+        # After the final pass: back to the recording's window, once, and
+        # only if something is written (#92).
+        late = bool(text) and getattr(self, "late", False)
+        after_route = False
+        if late:
+            self.late = False
+            if self.route is not None:
+                refocus(self)
+            elif config.stream_output == "auto" and window_is_kitty(target_window):
+                # Before choosing: auto tells Emacs from a shell in kitty by
+                # kitty's focused pane.
+                refocus(self, pinning=True)
+            else:
+                # The route doesn't depend on the focus; Emacs and "none"
+                # need none, the others get it before writing or pinning.
+                after_route = True
         if self.route is None:
             started = time.monotonic()
             self.route = choose_route()
+            if after_route:
+                refocus(self, pinning=True)
             self.clipboard = save_clipboard(self.route)
             note = ""
             if self.route == "emacs":
@@ -1858,6 +1961,7 @@ class NemotronSession:
         self._queue: queue.Queue[str | None] = queue.Queue()
         self.clipboard = None  # saved once the route is known
         self.route = None  # chosen on the first write, not in the hotkey callback
+        self.late = False  # written after the final pass: refocus() first
         self.emacs_open = False  # talktype-begin succeeded, talktype-end pending
         self.error_beeped = False  # write() played the error beep already
         self.wrote_any = False  # some text reached the window
@@ -1975,17 +2079,35 @@ def transcribe_and_paste(audio: np.ndarray, live: StreamingSession | NemotronSes
             # transcribe() does for the other engines, if it is long and loud
             # enough to hold words. An earlier one goes first: retry must
             # never paste a dictation from before.
-            kept = (
-                bool(history)
-                and len(audio) >= SAMPLE_RATE * autostop.MIN_SPEECH_S
+            loud = (
+                len(audio) >= SAMPLE_RATE * autostop.MIN_SPEECH_S
                 and autostop.peak_level(audio, SAMPLE_RATE) > autostop.SPEECH_RMS
             )
+            kept = bool(history) and loud
             if history:
                 history.clear_pending_audio()
             if kept:
                 history.save_pending_audio(to_wav(audio))
             # Everything decoded is final; only the last chunk is missing.
             text = live.finish()
+            if not text and loud and config.final_engine == "api" and not live.wrote_any:
+                # Sound, but Nemotron heard no words: the API gets a go (#91).
+                log_stream("nemotron heard no words; asking the API")
+                heard = transcribe_api(to_wav(audio))
+                # No hallucination check: the recording was loud, so a short
+                # "Thank you." from the API is what was said.
+                if heard:
+                    raw, written = heard, written_form(heard)
+                    # Through the session's route (Emacs, kitty, terminal),
+                    # which also records it for the undo key.
+                    live.late = True
+                    live.write(" " + written)
+                    if history:
+                        history.add(written, raw=raw)
+                        if getattr(live, "wrote_any", False):
+                            history.clear_pending_audio()
+                    report_done(live, written)
+                    return
             if text:
                 if history:
                     history.add(text, raw=live.raw.strip())
@@ -2026,6 +2148,7 @@ def transcribe_and_paste(audio: np.ndarray, live: StreamingSession | NemotronSes
         if on_screen or text:
             rest = streaming.final_remainder(typed, text.split())
             if live:
+                live.late = True  # the first write gives the focus back
                 live.type_words(rest)
                 live.flush()
             elif rest:
@@ -2047,8 +2170,14 @@ def transcribe_and_paste(audio: np.ndarray, live: StreamingSession | NemotronSes
             beep_error()
             set_terminal_title("TalkType")
             show_status("❌ NO SPEECH", autostop.silence_reason(audio, SAMPLE_RATE))
-            # Clear pending audio - no point retrying silence
-            if history:
+            # Clear pending audio - no point retrying silence. An empty
+            # answer from the API to a loud recording stays for retry (#91).
+            # Only a recording transcribe() saved (from 0.5 s) is retryable.
+            loud = (
+                len(audio) >= SAMPLE_RATE * autostop.MIN_SPEECH_S
+                and autostop.peak_level(audio, SAMPLE_RATE) > autostop.SPEECH_RMS
+            )
+            if history and not (uses_api_after_stop() and loud):
                 history.clear_pending_audio()
     except Exception as e:
         beep_error()
@@ -2298,68 +2427,90 @@ def create_recovery_handler(recovery_key):
 
 
 def create_retry_handler(retry_key):
-    """Create the retry hotkey handler (re-transcribe from saved audio)."""
-    def on_press(key):
-        global target_window
-        if key != retry_key:
-            return
+    """Create the retry hotkey handler (re-transcribe from saved audio).
 
+    The retry runs in a thread of its own, with TalkType busy meanwhile: an
+    API request takes seconds, the key listener must not wait for it, and a
+    second press or a new recording must not overlap it (#91). on_press
+    returns the thread, or None when nothing starts.
+    """
+
+    def retry():
+        global target_window, state
+        try:
+            if not history:
+                beep_error()
+                return
+
+            pending = history.get_pending_audio()
+            if not pending:
+                beep_error()
+                show_status("❌ NO PENDING", "Nothing to retry")
+                return
+
+            # Store the current window so we know where to paste back
+            target_window = get_active_window()
+
+            # Re-transcribe from saved WAV
+            set_terminal_title("TalkType 🔄")
+            show_status("🔄 RETRYING", "Re-transcribing...")
+
+            try:
+                wav_buffer = io.BytesIO(pending)
+                api = uses_api_after_stop()
+                if api:
+                    text = transcribe_api(wav_buffer)
+                else:
+                    # Load audio from WAV for local transcription
+                    wav_buffer.seek(0)
+                    # Skip WAV header (44 bytes) and convert to float32
+                    audio = np.frombuffer(wav_buffer.read()[44:], dtype=np.int16).astype(np.float32) / 32767
+                    segments, _ = whisper_model.transcribe(
+                        audio, language=config.language, hotwords=hotwords
+                    )
+                    text = " ".join(seg.text for seg in segments).strip()
+
+                # Only a kept recording is retried, and it was loud: a short
+                # "Thank you." from the API is what was said.
+                if text and (api or not is_hallucination(text)):
+                    raw, text = text, written_form(text)
+                    last_dictation.begin()
+                    paste_text(" " + text)
+                    last_dictation.wrote("paste", " " + text)
+                    if history:
+                        history.add(text, raw=raw)
+                        history.clear_pending_audio()
+                    beep_success()
+                    set_terminal_title("TalkType ✅")
+                    show_status("✅ RETRIED", text[:50])
+                else:
+                    beep_error()
+                    show_status("❌ NO SPEECH", "" if api else autostop.silence_reason(audio, SAMPLE_RATE))
+                    # The API's empty answer may be a passing failure: keep the
+                    # recording for another try (#92). Local Whisper would only
+                    # give the same answer again.
+                    if history and not api:
+                        history.clear_pending_audio()
+            except Exception as e:
+                beep_error()
+                set_terminal_title("TalkType ❌")
+                show_status("❌ RETRY FAILED", str(e)[:30])
+                # Keep pending audio for another retry attempt
+        finally:
+            with state_lock:
+                state = State.IDLE
+
+    def on_press(key):
+        global state
+        if key != retry_key:
+            return None
         with state_lock:
             if state != State.IDLE:
-                return  # Only retry when idle
-
-        if not history:
-            beep_error()
-            return
-
-        pending = history.get_pending_audio()
-        if not pending:
-            beep_error()
-            show_status("❌ NO PENDING", "Nothing to retry")
-            return
-
-        # Store the current window so we know where to paste back
-        target_window = get_active_window()
-
-        # Re-transcribe from saved WAV
-        set_terminal_title("TalkType 🔄")
-        show_status("🔄 RETRYING", "Re-transcribing...")
-
-        try:
-            wav_buffer = io.BytesIO(pending)
-            if config.api:
-                text = transcribe_api(wav_buffer)
-            else:
-                # Load audio from WAV for local transcription
-                wav_buffer.seek(0)
-                # Skip WAV header (44 bytes) and convert to float32
-                audio = np.frombuffer(wav_buffer.read()[44:], dtype=np.int16).astype(np.float32) / 32767
-                segments, _ = whisper_model.transcribe(
-                    audio, language=config.language, hotwords=hotwords
-                )
-                text = " ".join(seg.text for seg in segments).strip()
-
-            if text and not is_hallucination(text):
-                raw, text = text, written_form(text)
-                last_dictation.begin()
-                paste_text(" " + text)
-                last_dictation.wrote("paste", " " + text)
-                if history:
-                    history.add(text, raw=raw)
-                    history.clear_pending_audio()
-                beep_success()
-                set_terminal_title("TalkType ✅")
-                show_status("✅ RETRIED", text[:50])
-            else:
-                beep_error()
-                show_status("❌ NO SPEECH", "" if config.api else autostop.silence_reason(audio, SAMPLE_RATE))
-                if history:
-                    history.clear_pending_audio()
-        except Exception as e:
-            beep_error()
-            set_terminal_title("TalkType ❌")
-            show_status("❌ RETRY FAILED", str(e)[:30])
-            # Keep pending audio for another retry attempt
+                return None  # Only retry when idle
+            state = State.TRANSCRIBING
+        thread = threading.Thread(target=retry, daemon=True)
+        thread.start()
+        return thread
 
     return on_press
 
@@ -2583,7 +2734,9 @@ def resolve_engines(failed: dict[str, str] | None = None) -> str | None:
     if not hasattr(config, "configured_engines"):
         config.configured_engines = (config.stream_engine, config.final_engine)
     stream_engine, final_engine = config.configured_engines
-    choice = engines.choose(config.stream, stream_engine, final_engine, failed=failed)
+    choice = engines.choose(
+        config.stream, stream_engine, final_engine, failed=failed, api_url=api_endpoint()
+    )
     if choice.error:
         sys.exit(choice.error)
     config.stream_engine, config.final_engine = choice.stream_engine, choice.final_engine
@@ -2597,6 +2750,16 @@ def print_banner(engine_warning: str | None = None):
     print(f"System: {SYSTEM}")
     if active_profile:
         print(f"Profile: {active_profile}")
+    if config.final_engine == "api" and not config.api:
+        url = api_endpoint()
+        # transcribe_api sends a model only to OpenAI-compatible endpoints.
+        model = f"{getattr(config, 'api_model', None) or 'whisper-1'} " if is_openai_api(url) else ""
+        where = f"API {model}({redacted(url)})"
+        if config.stream and config.stream_engine == "nemotron":
+            # Nemotron's finish stays the final pass; the API doesn't correct it.
+            print(f"Retry and recordings Nemotron heard no words in: {where}")
+        else:
+            print(f"Final pass and retry: {where}")
     if config.stream and config.stream_engine == "nemotron":
         print("Streaming: types while you speak (nemotron, each chunk decoded once)")
     elif config.stream:

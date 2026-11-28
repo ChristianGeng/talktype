@@ -128,7 +128,11 @@ Files in the repository root:
   an installed one (stream: nemotron, else parakeet, else whisper; final:
   whisper) with a warning naming the full `uv tool install` command;
   only a missing faster-whisper exits. Checks the extras with
-  `importlib.util.find_spec`, without importing the engines.
+  `importlib.util.find_spec`, without importing the engines. `final_engine`
+  may also be `api` (`FINAL_ENGINES`; what it does is in the README's
+  [Local streaming, the API after you stop](README.md#local-streaming-the-api-after-you-stop));
+  `uses_api_after_stop()` and `api_endpoint()` in `talktype.py` decide
+  where those requests go.
 - **`streaming.py`** — which words of a growing transcript are safe to
   type (stable prefix, sentence cut, remainder) and which form the
   unsettled tail (`tail`), and where the final pass after streaming starts
