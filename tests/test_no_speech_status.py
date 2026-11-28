@@ -88,6 +88,6 @@ def test_retry_says_why(statuses, monkeypatch):
     monkeypatch.setattr(t, "whisper_model", Whisper())
     monkeypatch.setattr(t, "state", t.State.IDLE)
     monkeypatch.setattr(t, "get_active_window", lambda: None)
-    t.create_retry_handler("f7")("f7")
+    t.create_retry_handler("f7")("f7").join(5)
     assert statuses[-1][0] == "❌ NO SPEECH"
     assert statuses[-1][1].startswith("too quiet: loudest 0.0004")

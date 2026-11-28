@@ -237,7 +237,10 @@ hotkeys:
 ```
 
 The retry key (`hotkeys.retry`) transcribes the last recording again, with
-local Whisper, or with the API when `mode: api` is set, and pastes the text. A recording is kept for it until it has been
+local Whisper, or with the API when `mode: api` or `final_engine: api` is set
+(see [Local streaming, the API after you stop](#local-streaming-the-api-after-you-stop)),
+and pastes the text. It runs beside the key listener; TalkType is busy until
+it is done. A recording is kept for it until it has been
 transcribed: when the API timed out, when Whisper failed, and with Nemotron
 when there was sound but no words came out (`❌ NO SPEECH loud enough …;
 <key> retries it`). A silent or too short recording is not kept, nor one whose text
@@ -934,7 +937,11 @@ Then:
 The start-up lines say so: `Final pass: API gpt-4o-transcribe (…)`.
 Without `api_url`, `final_engine: api` falls back to whisper with a
 warning. Only these recordings go to the provider; what streaming typed
-stays local.
+stays local. If the API fails in the final pass, the local Whisper finishes
+instead, so the end of the dictation isn't lost; an empty answer to a loud
+recording keeps it for the retry key. The key goes only over https (or plain
+http to this machine), and the start-up lines show the URL without
+credentials.
 
 ### Model Sizes
 

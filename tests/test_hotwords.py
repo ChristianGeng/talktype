@@ -98,7 +98,7 @@ def test_retry_gets_the_hotwords(whisper, monkeypatch, words):
         "paste_text",
     ):
         monkeypatch.setattr(t, name, lambda *a, **k: None)
-    t.create_retry_handler("f7")("f7")
+    t.create_retry_handler("f7")("f7").join(5)
     assert whisper.calls and whisper.calls[-1]["hotwords"] == words
 
 

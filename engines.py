@@ -43,7 +43,8 @@ def extras(
 
     `local` is always among them: Whisper is loaded whatever the engines.
     """
-    needed = {"local"} | {ENGINE_EXTRA[engine] for engine in engines}
+    # `api` (final_engine api, #91) needs no extra.
+    needed = {"local"} | {ENGINE_EXTRA[engine] for engine in engines if engine in ENGINE_EXTRA}
     return [extra for extra in EXTRA_MODULE if extra in needed or installed(extra)]
 
 

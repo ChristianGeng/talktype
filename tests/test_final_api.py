@@ -63,7 +63,8 @@ def test_nemotron_hearing_no_words_asks_the_api(run, api, env):  # noqa: F811
     url, data, headers = api.requests[0]
     assert url == URL and data["model"] == "gpt-4o-transcribe"
     assert headers == {"Authorization": f"Bearer {SECRET}"}
-    assert env.pasted == [" hello from the API"]
+    assert env.written == [(" hello from the API", "kitty")]  # the session's route
+    assert env.pasted == []
     assert result.history.pending is None  # written: nothing left to retry
     assert no_speech(result.shown) == []
 
@@ -93,7 +94,7 @@ def test_retry_goes_to_the_api(run, api, env, monkeypatch):  # noqa: F811
     api.answer = "second try"
     monkeypatch.setattr(t, "state", t.State.IDLE)
     monkeypatch.setattr(t, "get_active_window", lambda: None)
-    t.create_retry_handler("scroll_lock")("scroll_lock")
+    t.create_retry_handler("scroll_lock")("scroll_lock").join(5)
     assert len(api.requests) == 2
     assert env.pasted == [" second try"]
     assert result.history.pending is None
@@ -126,15 +127,148 @@ def test_the_api_url_is_read_without_mode_api(monkeypatch):
     assert args.api is None and args.api_url == URL and args.final_engine == "api"
 
 
-def test_the_start_up_lines_say_where_the_final_pass_goes(api, env, capsys):
+@pytest.mark.parametrize(
+    "engine, line",
+    [
+        ("nemotron", f"Retry and recordings Nemotron heard no words in: API gpt-4o-transcribe ({URL})"),
+        ("parakeet", f"Final pass and retry: API gpt-4o-transcribe ({URL})"),
+    ],
+)
+def test_the_start_up_lines_say_what_goes_to_the_api(api, env, capsys, engine, line):
     env.config.stream = True
-    env.config.stream_engine = "nemotron"
+    env.config.stream_engine = engine
     env.config.stream_interval = 1.0
     t.print_banner()
-    assert f"Final pass: API gpt-4o-transcribe ({URL})" in capsys.readouterr().out
+    assert line in capsys.readouterr().out
 
 
 def test_mode_api_is_unchanged(api, env):
     env.config.api = URL
     env.config.final_engine = "whisper"
     assert t.uses_api_after_stop() and t.api_endpoint() == URL
+def test_the_url_in_the_start_up_lines_has_no_credentials(api, env, capsys):
+    env.config.api_url = (
+        "https://user:secret@api.example.com:8443/v1/audio/transcriptions?key=abc"
+    )
+    env.config.stream = True
+    env.config.stream_engine = "parakeet"
+    env.config.stream_interval = 1.0
+    t.print_banner()
+    out = capsys.readouterr().out
+    assert "https://api.example.com:8443/v1/audio/transcriptions" in out
+    assert "secret" not in out and "key=abc" not in out
+
+
+@pytest.mark.parametrize(
+    "url, allowed",
+    [
+        ("https://api.openai.com/v1/audio/transcriptions", True),
+        ("http://localhost:8002/transcribe", True),
+        ("http://127.0.0.1:8002/transcribe", True),
+        ("http://api.example.com/v1/audio/transcriptions", False),
+    ],
+)
+def test_the_key_goes_only_over_https_or_to_this_machine(url, allowed):
+    assert t.safe_for_key(url) is allowed
+
+
+def test_a_key_is_not_sent_over_plain_http(api, env):
+    env.config.api_url = "http://api.example.com/v1/audio/transcriptions"
+    with pytest.raises(RuntimeError, match="plain http"):
+        t.transcribe_api(t.to_wav(LOUD))
+    assert api.requests == []
+
+
+def test_the_rescue_goes_into_emacs_through_its_route(run, api, env, monkeypatch):  # noqa: F811
+    # Devin Review on #92: Ctrl+V scrolls in Emacs instead of inserting.
+    monkeypatch.setattr(t, "choose_route", lambda: "emacs")
+    monkeypatch.setattr(t, "emacs_call", lambda *a: True)
+    run(LOUD)
+    assert env.written == [(" hello from the API", "emacs")]
+    assert env.pasted == []
+
+
+def test_an_api_failure_in_the_final_pass_falls_back_to_whisper(api, env, monkeypatch):
+    # Sourcery on #92: an outage must not lose the end of the dictation.
+    class Whisper:
+        def transcribe(self, audio, **kw):
+            return [argparse.Namespace(text=" local words")], None
+
+    def down(*a, **kw):
+        raise ConnectionError("no network")
+
+    monkeypatch.setattr(t.requests, "post", down)
+    monkeypatch.setattr(t, "whisper_model", Whisper())
+    monkeypatch.setattr(t, "history", PendingHistory())
+    for name in ("show_status", "set_terminal_title", "beep_success", "beep_error"):
+        monkeypatch.setattr(t, name, lambda *a, **k: None)
+    t.transcribe_and_paste(LOUD)
+    assert env.pasted == [" local words"]
+
+
+def test_an_empty_api_answer_to_a_loud_recording_keeps_it_for_retry(
+    api, env, monkeypatch
+):
+    # Devin Review on #92: it was cleared as if it were silence.
+    history = PendingHistory()
+    monkeypatch.setattr(t, "history", history)
+    for name in ("show_status", "set_terminal_title", "beep_success", "beep_error"):
+        monkeypatch.setattr(t, name, lambda *a, **k: None)
+    api.answer = ""
+    t.transcribe_and_paste(LOUD)
+    assert history.pending is not None
+
+
+def test_retry_runs_off_the_key_listener_and_keeps_talktype_busy(
+    run, api, env, monkeypatch
+):  # noqa: F811
+    api.answer = ""
+    run(LOUD)
+    started, release = __import__("threading").Event(), __import__("threading").Event()
+    post = t.requests.post
+
+    def slow(*a, **kw):
+        started.set()
+        release.wait(5)
+        return post(*a, **kw)
+
+    monkeypatch.setattr(t.requests, "post", slow)
+    monkeypatch.setattr(t, "state", t.State.IDLE)
+    monkeypatch.setattr(t, "get_active_window", lambda: None)
+    handler = t.create_retry_handler("scroll_lock")
+    thread = handler("scroll_lock")  # returns at once
+    assert started.wait(5)
+    assert t.state == t.State.TRANSCRIBING
+    assert handler("scroll_lock") is None  # a second press doesn't overlap
+    release.set()
+    thread.join(5)
+    assert t.state == t.State.IDLE
+
+
+def test_a_short_thank_you_from_the_api_is_kept(run, api, env):  # noqa: F811
+    # Devin Review on #92: the hallucination filter is for local Whisper on
+    # near-silence; this recording was loud.
+    api.answer = "Thank you."
+    run(LOUD)
+    assert env.written == [(" Thank you.", "kitty")]
+@pytest.mark.parametrize("engine", ["whisper", "parakeet"])
+def test_the_api_final_pass_adds_only_the_untyped_words(api, env, monkeypatch, engine):
+    # Devin Review on #92: the earlier test had no live session, so nothing
+    # was typed before the final pass.
+    from test_replacements_session import add_audio, wait_for
+
+    env.config.stream_engine = engine
+    passes = ["hello there", "hello there my", "hello there my"]
+    monkeypatch.setattr(
+        t,
+        "transcribe_partial",
+        lambda audio: ((passes.pop(0) if len(passes) > 1 else passes[0]).split(), None),
+    )
+    monkeypatch.setattr(t, "history", PendingHistory())
+    add_audio(seconds=1.5)
+    session = t.StreamingSession()
+    wait_for(lambda: len(session.typed) >= 2)  # "hello there" typed while speaking
+    api.answer = "hello there my friend again"
+    t.transcribe_and_paste(LOUD, session)
+    assert len(api.requests) == 1
+    assert "".join(text for text, _ in env.written) == " hello there my friend again"
