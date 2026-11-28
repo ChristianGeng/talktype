@@ -537,7 +537,7 @@ Examples:
         args.api_url = None
     # The endpoint in use: --api overrides transcription.api_url.
     endpoint = args.api or args.api_url
-    if endpoint is not None and not isinstance(endpoint, str):
+    if endpoint is not None and not (isinstance(endpoint, str) and endpoint.strip()):
         parser.error(f"transcription.api_url must be text, got {endpoint!r}")
     if endpoint and (args.api or args.final_engine == "api"):
         try:

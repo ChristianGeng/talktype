@@ -565,3 +565,16 @@ def test_an_empty_api_url_counts_as_unset(monkeypatch):
         lambda: {"transcription": {"final_engine": "api", "api_url": "  "}},
     )
     assert t.parse_args().api_url is None
+@pytest.mark.parametrize(
+    "argv, transcription",
+    [
+        (["talktype", "--api", "  "], {"mode": "local"}),
+        (["talktype"], {"mode": "api", "api_url": "  "}),
+    ],
+)
+def test_a_blank_endpoint_in_use_is_a_config_error(monkeypatch, argv, transcription):
+    # Devin Review on #92: API mode would start and fail every recording.
+    monkeypatch.setattr(sys, "argv", argv)
+    monkeypatch.setattr(t, "load_config_file", lambda: {"transcription": transcription})
+    with pytest.raises(SystemExit):
+        t.parse_args()
