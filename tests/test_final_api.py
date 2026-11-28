@@ -556,3 +556,12 @@ def test_an_unused_api_url_does_not_block_local_start_up(monkeypatch):
         lambda: {"transcription": {"mode": "local", "api_url": "http://[::1"}},
     )
     assert t.parse_args().api_url == "http://[::1"
+def test_an_empty_api_url_counts_as_unset(monkeypatch):
+    # Local Devin review on #92: final_engine api then falls back to Whisper.
+    monkeypatch.setattr(sys, "argv", ["talktype"])
+    monkeypatch.setattr(
+        t,
+        "load_config_file",
+        lambda: {"transcription": {"final_engine": "api", "api_url": "  "}},
+    )
+    assert t.parse_args().api_url is None

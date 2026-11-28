@@ -532,9 +532,12 @@ Examples:
     undo_key = get_hotkey(args.undo_hotkey)
     if undo_key is not None and undo_key == get_hotkey(args.hotkey):
         parser.error(f"hotkeys.undo must differ from hotkeys.record ({args.undo_hotkey})")
+    # Empty means unset: final_engine api then falls back to Whisper.
+    if isinstance(args.api_url, str) and not args.api_url.strip():
+        args.api_url = None
     # The endpoint in use: --api overrides transcription.api_url.
     endpoint = args.api or args.api_url
-    if endpoint is not None and not (isinstance(endpoint, str) and endpoint.strip()):
+    if endpoint is not None and not isinstance(endpoint, str):
         parser.error(f"transcription.api_url must be text, got {endpoint!r}")
     if endpoint and (args.api or args.final_engine == "api"):
         try:
