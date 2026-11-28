@@ -9,7 +9,7 @@ dependencies, so it can be tested on its own.
 import copy
 import urllib.parse
 
-from profiles import merge
+from profiles import SECTIONS, merge
 
 # Written only where the config has no value yet.
 DEFAULTS = {"ui": {"minimal": False}, "history": {"limit": 100}}
@@ -23,20 +23,26 @@ PROVIDER_KEYS = ("api_model", "api_key_env", "api_key_command")
 OTHER_HOTKEYS = ("undo", "retry", "recovery")
 
 
-def clashes(existing, record: str) -> list[str]:
-    """The kept hotkeys (hotkeys.undo, retry, recovery) bound to `record`."""
+def same_name(a, b) -> bool:
+    """Key names compared as written, without case or spaces; the wizard
+    passes keynames.same_key, which knows X key aliases."""
+    return a.strip().lower() == b.strip().lower()
+
+
+def clashes(existing, record: str, same=same_name) -> list[str]:
+    """The kept hotkeys (hotkeys.undo, retry, recovery) bound to `record`,
+    as `same(a, b)` compares key names."""
     hotkeys = existing.get("hotkeys") if isinstance(existing, dict) else None
     if not isinstance(hotkeys, dict) or not isinstance(record, str):
         return []
     return [
         name
         for name in OTHER_HOTKEYS
-        if isinstance(hotkeys.get(name), str)
-        and hotkeys[name].lower() == record.lower()
+        if isinstance(hotkeys.get(name), str) and same(hotkeys[name], record)
     ]
 
 
-def updated(existing, answers: dict) -> dict:
+def updated(existing, answers: dict, same=same_name) -> dict:
     """`existing` (the parsed config.yaml, possibly empty or not a mapping)
     with `answers` on top, deep for mappings; an answer of None (language:
     auto-detect) replaces the old value. A kept hotkey that is the new
@@ -54,11 +60,13 @@ def updated(existing, answers: dict) -> dict:
         if isinstance(answers.get("transcription"), dict):
             answers["transcription"].pop("api_key_env", None)
     record = (answers.get("hotkeys") or {}).get("record")
-    for name in clashes(base, record):
+    for name in clashes(base, record, same):
         base["hotkeys"][name] = None
-    for section in DEFAULTS:
-        if not isinstance(base.get(section), dict):
-            base.pop(section, None)  # "ui:" with nothing under it: the defaults
+    for section in SECTIONS:
+        if section in base and not isinstance(base[section], dict):
+            # "ui:" with nothing under it, or "recording: 60": TalkType
+            # needs a mapping there; the old value stays in the backup.
+            base.pop(section)
     # A copy throughout: nothing returned is shared with DEFAULTS or answers.
     return copy.deepcopy(merge(merge(DEFAULTS, base), answers))
 

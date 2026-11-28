@@ -17,7 +17,7 @@ import yaml
 import time
 
 import wizard_config
-from keynames import hotkey_label, hotkey_name
+from keynames import hotkey_label, hotkey_name, same_key
 
 console = Console()
 CONFIG_PATH = Path.home() / ".config" / "talktype" / "config.yaml"
@@ -209,12 +209,18 @@ def run_wizard() -> dict:
         existing = load_config()
     except (OSError, UnicodeError, yaml.YAMLError):
         existing, fresh = {}, True  # the old file is kept below
+    fresh = fresh or not isinstance(existing, dict)  # e.g. a file of plain text
     if CONFIG_PATH.exists():
         backup = CONFIG_PATH.with_name(CONFIG_PATH.name + ".bak")
-        write_private(backup, CONFIG_PATH.read_bytes())
-    unbound = wizard_config.clashes(existing, config["hotkeys"]["record"])
+        try:
+            write_private(backup, CONFIG_PATH.read_bytes())
+        except OSError as e:
+            # As before #78: the config is written without a copy of the old.
+            console.print(f"  [yellow]⚠[/yellow]  No backup of the old config: {e.strerror or e}")
+            backup = None
+    unbound = wizard_config.clashes(existing, config["hotkeys"]["record"], same_key)
     asked_var = config["transcription"].get("api_key_env")
-    config = wizard_config.updated(existing, config)
+    config = wizard_config.updated(existing, config, same_key)
     if asked_var and config["transcription"].get("api_key_env") == asked_var:
         # Only when the key comes from the variable named: a kept key
         # source of the same provider stays as it was.

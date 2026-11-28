@@ -132,7 +132,8 @@ The wizard lets you:
 
 Config is saved to `~/.config/talktype/config.yaml`. Re-run it with
 `talktype --setup`: it changes only what it asks and keeps the rest of a
-readable file (replacements, vocabulary, the other hotkeys, streaming). Choosing
+readable file (replacements, vocabulary, the other hotkeys, streaming); a kept
+hotkey that is the new record key is unbound, and the summary says so. Choosing
 another API provider drops the old one's model and key settings, so its key
 is never sent to the new one. Comments are not carried over, and a file
 that isn't valid YAML or UTF-8 is replaced; the previous file is kept as

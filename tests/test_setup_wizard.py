@@ -358,3 +358,57 @@ def test_the_key_hint_shows_for_a_new_provider(wizard, monkeypatch):
     saved, out = run()
     assert saved["transcription"]["api_key_env"] == "OPENAI_API_KEY"
     assert "OPENAI_API_KEY" in out
+@pytest.mark.parametrize(
+    "a, b, same",
+    [
+        ("XF86Tools", "XF86_Tools", True),
+        ("XF86Tools", "0x1008ff81", True),
+        ("XF86Tools", "xf86tools", True),
+        ("Pause", "pause", True),
+        (" f10", "f10", True),
+        ("a", "A", False),  # two X keys
+        ("f9", "f10", False),
+        (None, None, False),
+        ("none", "none", False),
+    ],
+)
+def test_same_key_compares_as_get_hotkey_resolves(a, b, same):
+    # Local Devin review on #95: names alone miss aliases and invent clashes.
+    from keynames import same_key
+
+    assert same_key(a, b) is same
+
+
+def test_a_kept_alias_of_the_record_key_is_unbound(wizard, press):
+    path, run = wizard
+    press(keyboard.KeyCode.from_vk(XF86_TOOLS))
+    path.write_text("hotkeys:\n  record: f9\n  undo: XF86_Tools\n  retry: a\n")
+    saved, out = run()
+    assert saved["hotkeys"] == {"record": "XF86Tools", "undo": None, "retry": "a"}
+    assert "Undo key unbound" in out
+
+
+def test_another_case_of_a_letter_is_another_key(wizard, press):
+    path, run = wizard
+    press(keyboard.KeyCode.from_char("a", vk=0x61))
+    path.write_text("hotkeys:\n  record: f9\n  undo: A\n")
+    saved, _ = run()
+    assert saved["hotkeys"]["undo"] == "A"
+
+
+def test_a_plain_text_config_is_reported_as_written_fresh(wizard):
+    path, run = wizard
+    path.write_text("just some text\n")
+    _, out = run()
+    assert "could not be read" in out and "Other settings kept" not in out
+
+
+def test_without_a_backup_the_wizard_warns_and_writes(wizard):
+    # Local Devin review on #95: an OSError there ended the wizard.
+    path, run = wizard
+    path.write_text(OWN)
+    (path.parent / "config.yaml.bak").mkdir()
+    saved, out = run()
+    assert "No backup of the old config" in out
+    assert saved["replacements"] == {"onyx": "onnx"}
+    assert ".bak" not in out.split("No backup")[1]

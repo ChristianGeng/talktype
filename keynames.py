@@ -56,6 +56,29 @@ def x_keysym(name: str) -> int:
     return matches.pop() if len(matches) == 1 else 0
 
 
+def key_identity(name: str | None):
+    """What get_hotkey resolves `name` to, for comparing names: a pynput Key
+    (f10, pause), an X keysym (XF86Tools, XF86_Tools and 0x1008ff81 alike),
+    else the name in lower case; None for an unbound key."""
+    name = (name or "").strip() if isinstance(name, str) else ""
+    if name.lower() in ("", "none", "null"):
+        return None
+    key = getattr(keyboard.Key, name.lower(), None)
+    if isinstance(key, keyboard.Key):
+        return key
+    keysym = x_keysym(name) if SYSTEM == "Linux" else 0
+    if keysym:
+        special = {k.value.vk: k for k in keyboard.Key}
+        return special.get(keysym, keysym)
+    return name.lower()
+
+
+def same_key(a: str | None, b: str | None) -> bool:
+    """Whether two key names name the same bound key."""
+    identity = key_identity(a)
+    return identity is not None and identity == key_identity(b)
+
+
 def x_keysym_name(keysym: int) -> str:
     """The X name of a keysym (XF86Tools), or its number if it has none."""
     return _x_keysyms()[1].get(keysym, f"{keysym:#x}")

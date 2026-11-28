@@ -220,3 +220,26 @@ def test_answers_without_transcription_are_fine():
     assert updated(existing, {"hotkeys": {"record": "f10"}})["transcription"] == {
         "api_key_env": "K"
     }
+def test_non_mapping_sections_are_dropped():
+    # Local Devin review on #95: a kept "recording: 60" crashed TalkType's
+    # start; the old value stays in the backup.
+    existing = {
+        "recording": 60,
+        "text": "on",
+        "replacements": ["x"],
+        "sounds": {"enabled": False},
+    }
+    config = updated(existing, answers())
+    assert not {"recording", "text", "replacements"} & config.keys()
+    assert config["sounds"] == {"enabled": False}  # not a section TalkType checks
+
+
+def test_clashes_use_the_given_comparison():
+    from wizard_config import clashes
+
+    existing = {"hotkeys": {"undo": "XF86_Tools", "retry": "A"}}
+    same = lambda a, b: a.lower().replace("_", "") == b.lower().replace("_", "")  # noqa: E731
+    assert clashes(existing, "XF86Tools", same) == ["undo"]
+    assert (
+        updated(existing, answers(), same)["hotkeys"]["undo"] == "XF86_Tools"
+    )  # f10 clashes with nothing
