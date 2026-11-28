@@ -322,6 +322,37 @@ def test_a_short_loud_take_leaves_no_older_recording_to_retry(api, env, monkeypa
     assert history.pending is None
 
 
+def test_the_start_up_line_names_no_model_a_custom_server_never_gets(api, env, capsys):
+    # Local Devin review on #92: only OpenAI-compatible URLs get a model.
+    env.config.api_url = "http://localhost:8002/transcribe"
+    env.config.stream = True
+    env.config.stream_engine = "parakeet"
+    env.config.stream_interval = 1.0
+    t.print_banner()
+    assert (
+        "Final pass and retry: API (http://localhost:8002/transcribe)"
+        in capsys.readouterr().out
+    )
+def test_a_numeric_api_model_does_not_break_the_start_up_line(api, env, capsys):
+    # Devin Review on #92: YAML reads "api_model: 2" as a number.
+    env.config.api_model = 2
+    env.config.stream = True
+    env.config.stream_engine = "parakeet"
+    env.config.stream_interval = 1.0
+    t.print_banner()
+    assert f"Final pass and retry: API 2 ({URL})" in capsys.readouterr().out
+
+
+def watch_output(monkeypatch, order):
+    """Record focus changes and what reaches the window, in order."""
+    monkeypatch.setattr(t, "focus_window", lambda w: order.append(("focus", w)))
+    monkeypatch.setattr(
+        t,
+        "stream_write",
+        lambda text, route, kitty_window=None, tail=None: order.append(("write", text)),
+    )
+
+
 def test_the_rescue_goes_back_to_the_window_the_recording_started_in(
     run,
     api,
@@ -331,16 +362,32 @@ def test_the_rescue_goes_back_to_the_window_the_recording_started_in(
     # Devin Review on #92: keystrokes go wherever the focus moved meanwhile.
     order = []
     monkeypatch.setattr(t, "target_window", b"0x1")
-    monkeypatch.setattr(t, "focus_window", lambda w: order.append(("focus", w)))
-    write = t.NemotronSession.write
-    monkeypatch.setattr(
-        t.NemotronSession,
-        "write",
-        lambda self, text, **kw: order.append(("write", text))
-        or write(self, text, **kw),
-    )
+    monkeypatch.setattr(t, "get_active_window", lambda: b"0x2")
+    watch_output(monkeypatch, order)
     run(LOUD)
     assert order[:2] == [("focus", b"0x1"), ("write", " hello from the API")]
+
+
+def streamed(api, env, monkeypatch, route, active):
+    """A whisper session that typed "hello there", stopped, the focus on active."""
+    from test_replacements_session import add_audio, wait_for
+
+    env.config.stream_engine = "whisper"
+    monkeypatch.setattr(t, "choose_route", lambda: route)
+    passes = ["hello there", "hello there my", "hello there my"]
+    monkeypatch.setattr(
+        t,
+        "transcribe_partial",
+        lambda audio: ((passes.pop(0) if len(passes) > 1 else passes[0]).split(), None),
+    )
+    monkeypatch.setattr(t, "history", PendingHistory())
+    monkeypatch.setattr(t, "target_window", b"0x1")
+    monkeypatch.setattr(t, "get_active_window", lambda: active)
+    add_audio(seconds=1.5)
+    session = t.StreamingSession()
+    wait_for(lambda: len(session.typed) >= 2)
+    session.stop()  # no streamed write races the ones the test watches
+    return session
 
 
 @pytest.mark.parametrize(
@@ -355,85 +402,34 @@ def test_the_final_pass_goes_back_to_the_window_the_recording_started_in(
     api, env, monkeypatch, route, active, focused
 ):
     # Local Devin review on #92: the API answers after the focus may have moved.
-    from test_replacements_session import add_audio, wait_for
-
-    env.config.stream_engine = "whisper"
-    monkeypatch.setattr(t, "choose_route", lambda: route)
-    passes = ["hello there", "hello there my", "hello there my"]
-    monkeypatch.setattr(
-        t,
-        "transcribe_partial",
-        lambda audio: ((passes.pop(0) if len(passes) > 1 else passes[0]).split(), None),
-    )
-    monkeypatch.setattr(t, "history", PendingHistory())
+    session = streamed(api, env, monkeypatch, route, active)
     order = []
-    monkeypatch.setattr(t, "target_window", b"0x1")
-    monkeypatch.setattr(t, "get_active_window", lambda: active)
-    add_audio(seconds=1.5)
-    session = t.StreamingSession()
-    wait_for(lambda: len(session.typed) >= 2)
-    monkeypatch.setattr(t, "focus_window", lambda w: order.append(("focus", w)))
-    type_words = session.type_words
-    monkeypatch.setattr(
-        session,
-        "type_words",
-        lambda words: order.append(("type", list(words))) or type_words(words),
-    )
-    api.answer = "hello there my friend"
+    watch_output(monkeypatch, order)
+    api.answer = " ".join(session.typed) + " friend"
     t.transcribe_and_paste(LOUD, session)
-    typed = ("type", ["my", "friend"])
-    assert order[:2] == ([("focus", b"0x1"), typed] if focused else [typed])
+    writes = [entry for entry in order if entry[0] == "write"]
+    assert writes and "friend" in writes[0][1]
+    assert order[0] == (("focus", b"0x1") if focused else writes[0])
 
 
-def test_the_start_up_line_names_no_model_a_custom_server_never_gets(api, env, capsys):
-    # Local Devin review on #92: only OpenAI-compatible URLs get a model.
-    env.config.api_url = "http://localhost:8002/transcribe"
-    env.config.stream = True
-    env.config.stream_engine = "parakeet"
-    env.config.stream_interval = 1.0
-    t.print_banner()
-    assert (
-        "Final pass and retry: API (http://localhost:8002/transcribe)"
-        in capsys.readouterr().out
-    )
 def test_held_back_words_also_go_back_to_the_recording_window(api, env, monkeypatch):
     # Devin Review on #92: flush() writes held-back words even when the API
     # adds none.
-    from test_replacements_session import add_audio, wait_for
-
-    env.config.stream_engine = "whisper"
-    monkeypatch.setattr(t, "choose_route", lambda: "type")
-    passes = ["hello there", "hello there my", "hello there my"]
-    monkeypatch.setattr(
-        t,
-        "transcribe_partial",
-        lambda audio: ((passes.pop(0) if len(passes) > 1 else passes[0]).split(), None),
-    )
-    monkeypatch.setattr(t, "history", PendingHistory())
+    session = streamed(api, env, monkeypatch, "type", b"0x2")
     order = []
-    monkeypatch.setattr(t, "target_window", b"0x1")
-    monkeypatch.setattr(t, "get_active_window", lambda: b"0x2")
-    add_audio(seconds=1.5)
-    session = t.StreamingSession()
-    wait_for(lambda: len(session.typed) >= 2)
-    monkeypatch.setattr(t, "focus_window", lambda w: order.append(("focus", w)))
-    monkeypatch.setattr(session._replacing, "flush", lambda: " held")
-    write = session.write
-    monkeypatch.setattr(
-        session,
-        "write",
-        lambda text, **kw: order.append(("write", text)) or write(text, **kw),
-    )
+    watch_output(monkeypatch, order)
+    held = iter([" held"])  # once, as the real stream would
+    monkeypatch.setattr(session._replacing, "flush", lambda: next(held, ""))
     api.answer = " ".join(session.typed)  # nothing new
     t.transcribe_and_paste(LOUD, session)
-    assert order[:2] == [("focus", b"0x1"), ("write", " held")]
+    assert order == [("focus", b"0x1"), ("write", " held")]
 
 
-def test_a_numeric_api_model_does_not_break_the_start_up_line(api, env, capsys):
-    # Devin Review on #92: YAML reads "api_model: 2" as a number.
-    env.config.api_model = 2
-    env.config.stream = True
-    env.config.stream_engine = "parakeet"
-    env.config.stream_interval = 1.0
-    t.print_banner()
-    assert f"Final pass and retry: API 2 ({URL})" in capsys.readouterr().out
+def test_a_final_pass_that_writes_nothing_leaves_the_focus_alone(api, env, monkeypatch):
+    # Devin Review on #92: no focus change when nothing is written.
+    session = streamed(api, env, monkeypatch, "type", b"0x2")
+    order = []
+    watch_output(monkeypatch, order)
+    api.answer = " ".join(session.typed)
+    t.transcribe_and_paste(LOUD, session)
+    assert order == []

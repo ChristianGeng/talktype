@@ -802,8 +802,10 @@ def show_status(status: str, detail: str = ""):
 def refocus(live):
     """Give the recording's window the focus back before a late write.
 
-    An API request or a long final pass may end after the user moved on;
-    keystrokes and Ctrl+V go to the focus (#92). Emacs and kitty write by
+    Called by the session's first write after the final pass, so a pass
+    that writes nothing leaves the focus alone. An API request or a long
+    final pass may end after the user moved on; keystrokes and Ctrl+V go
+    to the focus (#92). Emacs and kitty write by
     buffer and window id, so their windows are left alone, and so is a
     focus that never moved (terminal-paste activates no window per chunk).
     """
@@ -1712,6 +1714,7 @@ class StreamingSession:
         self._stop = threading.Event()
         self.clipboard = None  # saved once the route is known
         self.route = None  # chosen on the first write, not in the hotkey callback
+        self.late = False  # written after the final pass: refocus() first
         self.emacs_open = False  # talktype-begin succeeded, talktype-end pending
         self.error_beeped = False  # write() played the error beep already
         self.wrote_any = False  # some text reached the window
@@ -1798,6 +1801,11 @@ class StreamingSession:
             self.write(text)
 
     def write(self, text: str, tail: str | None = None):
+        if text and getattr(self, "late", False):
+            # After the final pass: back to the recording's window, once,
+            # and only if something is written (#92).
+            self.late = False
+            refocus(self)
         """Deliver words by the route chosen on the first write of this recording.
 
         tail replaces the unsettled words Emacs shows after them (None
@@ -1925,6 +1933,7 @@ class NemotronSession:
         self._queue: queue.Queue[str | None] = queue.Queue()
         self.clipboard = None  # saved once the route is known
         self.route = None  # chosen on the first write, not in the hotkey callback
+        self.late = False  # written after the final pass: refocus() first
         self.emacs_open = False  # talktype-begin succeeded, talktype-end pending
         self.error_beeped = False  # write() played the error beep already
         self.wrote_any = False  # some text reached the window
@@ -2063,7 +2072,7 @@ def transcribe_and_paste(audio: np.ndarray, live: StreamingSession | NemotronSes
                     raw, written = heard, written_form(heard)
                     # Through the session's route (Emacs, kitty, terminal),
                     # which also records it for the undo key.
-                    refocus(live)
+                    live.late = True
                     live.write(" " + written)
                     if history:
                         history.add(written, raw=raw)
@@ -2111,7 +2120,7 @@ def transcribe_and_paste(audio: np.ndarray, live: StreamingSession | NemotronSes
         if on_screen or text:
             rest = streaming.final_remainder(typed, text.split())
             if live:
-                refocus(live)  # also for words flush() still holds
+                live.late = True  # the first write gives the focus back
                 live.type_words(rest)
                 live.flush()
             elif rest:
