@@ -87,7 +87,11 @@ def terminal(monkeypatch, events):
     monkeypatch.setattr(t, "history", None)
     for name in ("show_status", "set_terminal_title", "beep_success", "beep_error"):
         monkeypatch.setattr(t, name, lambda *a, **k: None)
-    monkeypatch.setattr(t.time, "sleep", lambda s: None)
+    monkeypatch.setattr(t, "READY_PAUSE_S", 0)
+    monkeypatch.setattr(t, "CLIPBOARD_RESTORE_S", 0)
+    # A count left by the last test would let wait_for(fed >= n) pass
+    # before this session's stream exists.
+    ChunkStream.chunks, ChunkStream.fed = [], 0
     return events
 
 
@@ -308,6 +312,7 @@ def test_focus_leaving_the_terminal_stops_the_recording(terminal, monkeypatch, c
         wait_for(lambda n=n: ChunkStream.fed >= n)
     wait_for(lambda: any(s[0] == "⚠️ FOCUS" for s in statuses))
     t.transcribe_and_paste(np.zeros(0, np.float32), session)
+    wait_for(lambda: terminal[-1] == ("copy", BEFORE))  # restored in a thread
     assert session.route == "none"
     copies = [e[1] for e in terminal if e[0] == "copy"]
     assert copies == [" eins", " zwei", " drei", BEFORE]  # " drei" never pasted
@@ -357,12 +362,14 @@ def test_focus_leaving_between_copy_and_keys_sends_no_keys(terminal, monkeypatch
     focus = [b"0x1"]
     monkeypatch.setattr(t, "get_active_window", lambda: focus[0])
 
-    def sleep(seconds):
-        if seconds == 0.05:  # paste_into_terminal waiting for xclip
-            focus[0] = b"0x2"
+    copy = t.pyperclip.copy
+
+    def copy_then_leave(text):
+        copy(text)
+        focus[0] = b"0x2"  # while paste_into_terminal waits for xclip
 
     session = t.StreamingSession()
-    monkeypatch.setattr(t.time, "sleep", sleep)
+    monkeypatch.setattr(t.pyperclip, "copy", copy_then_leave)
     session.write(" eins")
     session.stop()
     assert session.route == "none"

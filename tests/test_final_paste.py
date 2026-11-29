@@ -75,8 +75,9 @@ class Desktop:
     def sleep(self, seconds):
         self.log.append(("sleep", seconds))
 
-    def thread(self, target, daemon=None):
+    def thread(self, target, daemon=None, name=None):
         assert daemon  # a restore must never keep TalkType from exiting
+        assert name == t.CLIPBOARD_RESTORE_THREAD  # conftest waits for it
         thread = SimpleNamespace(
             target=target, start=lambda: self.threads.append(target)
         )

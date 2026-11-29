@@ -6,6 +6,7 @@ xdotool command runs and nothing is typed on the desktop running the tests.
 
 import argparse
 import os
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -111,7 +112,14 @@ def test_a_slow_write_is_logged_with_its_route(monkeypatch, recorded, capsys):
     use(monkeypatch, "auto")
     # route choice 0.0-0.01, first write 0.01-0.81, second write 1.0-1.1
     clock = iter([0.0, 0.01, 0.01, 0.81, 1.0, 1.1])
-    monkeypatch.setattr(t.time, "monotonic", lambda: next(clock))
+
+    class Clock:  # talktype.app's time, with this test's monotonic (#108)
+        monotonic = staticmethod(lambda: next(clock))
+
+        def __getattr__(self, name):
+            return getattr(time, name)
+
+    monkeypatch.setattr(t, "time", Clock())
     monkeypatch.setattr(t, "choose_route", lambda: "kitty")
     monkeypatch.setattr(t, "kitty_window", lambda *a: (None, SOCKET, 9))
     session = SimpleNamespace(route=None, emacs_open=False)
