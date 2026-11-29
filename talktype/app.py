@@ -897,13 +897,17 @@ def is_terminal_window(window_id) -> bool:
     or class ("gnome-terminal" in "gnome-terminal-server"), or if one of
     them is in PASTE_TERMINALS. Only the quoted names count: the whole
     xprop line, "WM_CLASS(STRING) = ...", contains "st", which made every
-    window a terminal.
+    window a terminal. "st" itself only counts exactly, through
+    PASTE_TERMINALS ("st", "st-256color"), not in "steam" or "postman".
     """
     try:
         if SYSTEM == "Linux":
             names = window_classes(window_id)
             return bool(PASTE_TERMINALS.intersection(names)) or any(
-                t in name for name in names for t in TERMINALS.get("Linux", [])
+                t in name
+                for name in names
+                for t in TERMINALS.get("Linux", [])
+                if t != "st"
             )
 
         elif SYSTEM == "Windows":

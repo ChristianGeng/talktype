@@ -204,8 +204,10 @@ def test_no_window_classes_without_an_answer(monkeypatch, linux, fake):
         (XTERM, True, False),  # no Ctrl+Shift+V paste
         (URXVT, True, False),
         (KITTY, True, False),  # its own route
-        # "st" in "steam": #113
-        (b'WM_CLASS(STRING) = "steam", "Steam"\n', True, False),
+        # "st" only exactly (#113)
+        (b'WM_CLASS(STRING) = "steam", "Steam"\n', False, False),
+        (b'WM_CLASS(STRING) = "postman", "Postman"\n', False, False),
+        (b'WM_CLASS(STRING) = "st", "St"\n', True, True),
     ],
 )
 def test_terminal_by_substring_paste_terminal_exactly(
