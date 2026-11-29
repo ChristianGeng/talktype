@@ -18,7 +18,7 @@ if not os.environ.get("DISPLAY"):
         "talktype imports pynput, which needs an X display", allow_module_level=True
     )
 
-import talktype as t  # noqa: E402
+import talktype.app as t  # noqa: E402
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="the flock lock is the POSIX one"
@@ -26,12 +26,13 @@ pytestmark = pytest.mark.skipif(
 
 ROOT = Path(__file__).resolve().parent.parent
 STARTUP_TIMEOUT_S = 60
+EXIT_TIMEOUT_S = 10
 
 # Takes the lock, says so, and holds it until a line arrives on stdin.
 HOLDER = """
 import sys
-import talktype
-lock = talktype.acquire_instance_lock(sys.argv[1])
+import talktype.app
+lock = talktype.app.acquire_instance_lock(sys.argv[1])
 print("locked", flush=True)
 sys.stdin.readline()
 """
@@ -66,7 +67,7 @@ def holder(lock_file):
     for proc in started:
         if proc.poll() is None:
             proc.kill()
-        proc.communicate()
+        proc.communicate(timeout=EXIT_TIMEOUT_S)
 
 
 def test_second_instance_is_refused_naming_the_pid(lock_file, holder, capsys):
@@ -86,7 +87,7 @@ def test_second_instance_is_refused_naming_the_pid(lock_file, holder, capsys):
 def test_lock_of_a_crashed_process_is_taken_over(lock_file, holder):
     proc = holder()
     proc.send_signal(signal.SIGKILL)
-    proc.wait()
+    proc.wait(timeout=EXIT_TIMEOUT_S)
     assert lock_file.read_text() == str(proc.pid)
 
     lock = t.acquire_instance_lock(lock_file)
@@ -98,7 +99,7 @@ def test_lock_of_a_crashed_process_is_taken_over(lock_file, holder):
 
 def test_lock_is_released_when_the_process_exits(lock_file, holder):
     proc = holder()
-    proc.communicate("\n")
+    proc.communicate("\n", timeout=EXIT_TIMEOUT_S)
     assert proc.returncode == 0
 
     t.acquire_instance_lock(lock_file).close()
