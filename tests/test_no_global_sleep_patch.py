@@ -17,9 +17,15 @@ PATCHERS = ("setattr", "delattr", "patch", "object", "multiple")  # monkeypatch,
 
 
 def is_time(node) -> bool:
-    """time, t.time, talktype.app.time: an expression naming the module."""
-    return (isinstance(node, ast.Name) and node.id == "time") or (
-        isinstance(node, ast.Attribute) and node.attr == "time"
+    """time, t.time, talktype.app.time, or "time" as a string: the module."""
+    return (
+        (isinstance(node, ast.Name) and node.id == "time")
+        or (isinstance(node, ast.Attribute) and node.attr == "time")
+        or (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and node.value.rsplit(".", 1)[-1] == "time"
+        )
     )
 
 
@@ -112,6 +118,9 @@ def test_the_check_finds_every_way_of_patching():
     assert not global_sleep_patches('monkeypatch.setattr(settings, "label", "time.sleep")')
     assert global_sleep_patches("mock.patch.multiple(time, sleep=lambda _: None)")
     assert not global_sleep_patches("mock.patch.multiple(settings, sleep=1)")
+    assert global_sleep_patches('mock.patch.multiple("time", sleep=f)')
+    assert global_sleep_patches('mock.patch.multiple("talktype.app.time", monotonic=f)')
+    assert not global_sleep_patches('mock.patch.multiple("timer", sleep=f)')
     assert not global_sleep_patches("mock.patch.multiple(time, strftime=f)")
     assert global_sleep_patches('mock.patch.object(target=time, attribute="sleep", name="fake")')
     assert not global_sleep_patches(
