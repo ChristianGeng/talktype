@@ -2699,9 +2699,17 @@ LOCK_FILE = Path.home() / ".cache" / "talktype" / "talktype.lock"
 
 
 def acquire_instance_lock(lock_file=None):
-    """Ensure only one instance of TalkType runs at a time."""
+    """Ensure only one instance of TalkType runs at a time.
+
+    lock_file defaults to LOCK_FILE. On Windows a named mutex decides and
+    the file only holds the PID, so another path does not make another lock.
+    """
     lock_file = Path(lock_file or LOCK_FILE)
-    lock_file.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        lock_file.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        print(f"Cannot open the lock file {lock_file}: {e.strerror}")
+        sys.exit(1)
 
     if SYSTEM == "Windows":
         import ctypes
@@ -2736,7 +2744,7 @@ def acquire_instance_lock(lock_file=None):
             lock_fd.seek(0)
             pid = lock_fd.read().strip()
             lock_fd.close()
-            if pid.isdigit():
+            if pid.isascii() and pid.isdigit():
                 print(f"TalkType is already running (PID {pid})")
             else:
                 print("TalkType is already running")

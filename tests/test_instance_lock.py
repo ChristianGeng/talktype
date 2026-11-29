@@ -5,6 +5,7 @@ Every test uses a lock file under `tmp_path`, never the real
 """
 
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -24,6 +25,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 ROOT = Path(__file__).resolve().parent.parent
+STARTUP_TIMEOUT_S = 60
 
 # Takes the lock, says so, and holds it until a line arrives on stdin.
 HOLDER = """
@@ -54,6 +56,9 @@ def holder(lock_file):
             text=True,
         )
         started.append(proc)
+        # A child that hangs before taking the lock fails the test, not the run.
+        ready, _, _ = select.select([proc.stdout], [], [], STARTUP_TIMEOUT_S)
+        assert ready, f"the lock holder did not start in {STARTUP_TIMEOUT_S} s"
         assert proc.stdout.readline().strip() == "locked"
         return proc
 
@@ -119,23 +124,28 @@ def test_garbage_in_a_free_lock_file_is_replaced(lock_file):
 
 def test_garbage_in_a_held_lock_file_is_not_shown_as_pid(lock_file, holder, capsys):
     holder()
-    lock_file.write_bytes(b"not a pid\n\xff")
+    # Arabic-Indic digits pass str.isdigit() but are no PID os.getpid() wrote.
+    for garbage in (b"not a pid\n\xff", "١٢٣".encode()):
+        lock_file.write_bytes(garbage)
 
-    with pytest.raises(SystemExit) as exit_info:
-        t.acquire_instance_lock(lock_file)
+        with pytest.raises(SystemExit) as exit_info:
+            t.acquire_instance_lock(lock_file)
 
-    assert exit_info.value.code == 1
-    assert capsys.readouterr().out.strip() == "TalkType is already running"
+        assert exit_info.value.code == 1
+        assert capsys.readouterr().out.strip() == "TalkType is already running"
 
 
-@pytest.mark.skipif(
-    hasattr(os, "geteuid") and os.geteuid() == 0, reason="root opens any file"
-)
 def test_unreadable_lock_file_exits_with_a_message(lock_file, capsys):
     lock_file.parent.mkdir(parents=True)
     lock_file.write_text("123")
     lock_file.chmod(0)
     try:
+        try:
+            lock_file.open("a+").close()
+        except PermissionError:
+            pass
+        else:
+            pytest.skip("this user opens any file (root or CAP_DAC_OVERRIDE)")
         with pytest.raises(SystemExit) as exit_info:
             t.acquire_instance_lock(lock_file)
     finally:
@@ -145,5 +155,26 @@ def test_unreadable_lock_file_exits_with_a_message(lock_file, capsys):
     assert capsys.readouterr().out.startswith(f"Cannot open the lock file {lock_file}:")
 
 
+def test_lock_directory_that_cannot_be_made_exits_with_a_message(tmp_path, capsys):
+    (tmp_path / "cache").write_text("a file where the directory should be")
+    lock_file = tmp_path / "cache" / "talktype" / "talktype.lock"
+
+    with pytest.raises(SystemExit) as exit_info:
+        t.acquire_instance_lock(lock_file)
+
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().out.startswith(f"Cannot open the lock file {lock_file}:")
+
+
 def test_default_lock_file_is_in_the_cache():
     assert t.LOCK_FILE == Path.home() / ".cache" / "talktype" / "talktype.lock"
+
+
+def test_without_a_path_the_lock_is_lock_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(t, "LOCK_FILE", tmp_path / "default" / "talktype.lock")
+
+    lock = t.acquire_instance_lock()
+    try:
+        assert t.LOCK_FILE.read_text() == str(os.getpid())
+    finally:
+        lock.close()
