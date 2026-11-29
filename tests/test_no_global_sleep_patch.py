@@ -12,15 +12,16 @@ import re
 from pathlib import Path
 
 TESTS = Path(__file__).parent
-# setattr(<...>time, "sleep", ...), over several lines too; an assignment to
-# <...>time.sleep, alone or in a tuple; a target named as a string, as in
-# mock.patch("time.sleep"). getattr(time, "sleep") is flagged too: a test
-# that keeps the real sleep can use time.sleep itself.
+# setattr(<...>time, "sleep", ...) or patch.object, over several lines too;
+# a statement assigning to <...>time.sleep, alone or in a tuple; setattr or
+# patch of a target named as a string, as in mock.patch("time.sleep").
+# Reads such as getattr(time, "sleep") or sleep=time.sleep pass.
 NAMES = r"(?:sleep|monotonic)"
 PATCHES = re.compile(
-    rf"""\btime\s*,\s*["']{NAMES}["']"""
-    rf"""|\btime\.{NAMES}\s*(?:,[^=\n]*)?=(?!=)"""
-    rf"""|["'][\w.]*\btime\.{NAMES}["']"""
+    rf"""(?:setattr|patch\.object)\(\s*[\w.]*\btime\s*,\s*["']{NAMES}["']"""
+    rf"""|^[ \t]*[\w., \t]*\btime\.{NAMES}\b[\w., \t]*=(?!=)"""
+    rf"""|(?:setattr|patch)\(\s*["'][\w.]*\btime\.{NAMES}["']""",
+    re.MULTILINE,
 )
 
 
@@ -37,11 +38,15 @@ def test_the_pattern_finds_every_way_of_patching():
     assert global_sleep_patches('monkeypatch.setattr(t.time, "monotonic", f)')
     assert global_sleep_patches('mock.patch("time.sleep")')
     assert global_sleep_patches('monkeypatch.setattr("talktype.app.time.monotonic", f)')
+    assert global_sleep_patches('mock.patch.object(time, "sleep")')
     assert not global_sleep_patches("time.sleep(0.01)")
     assert not global_sleep_patches("deadline = time.monotonic() + 5")
     assert not global_sleep_patches("sleep = t.time.sleep")
     assert not global_sleep_patches('monkeypatch.setattr(t, "READY_PAUSE_S", 0)')
     assert not global_sleep_patches('monkeypatch.setattr(t, "time", Clock())')
+    assert not global_sleep_patches('real = getattr(t.time, "sleep")')
+    assert not global_sleep_patches("clock = SimpleNamespace(monotonic=time.monotonic, sleep=time.sleep)")
+    assert not global_sleep_patches('assert "time.monotonic" in source')
 
 
 def test_no_test_patches_time_sleep():
@@ -66,6 +71,8 @@ INNER = '''
 import threading
 import time
 
+import pytest
+
 calls = []
 
 
@@ -75,10 +82,21 @@ class Clipboard:
         calls.append(("real", text))
 
 
-def test_a_restore_still_waiting_at_the_end(monkeypatch):
+ended = threading.Event()
+
+
+@pytest.fixture
+def test_ended():
+    """Torn down first: before the conftest's join and monkeypatch's undo."""
+    yield
+    ended.set()
+
+
+def test_a_restore_still_waiting_at_the_end(monkeypatch, test_ended):
     monkeypatch.setattr(Clipboard, "copy", lambda text: calls.append(("fake", text)))
 
     def restore():
+        ended.wait(5)  # runs only after the test, however it is scheduled
         time.sleep(0.05)
         Clipboard.copy("before")
 
