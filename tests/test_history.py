@@ -112,13 +112,13 @@ def test_trimmed_to_the_limit_once_half_over(home):
     assert t.TranscriptionHistory().get_last() == "entry 6"
 
 
-def test_limit_zero_keeps_no_file_entries(home):
-    """`history.limit: 0` keeps nothing on disk; the last text stays in memory."""
-    history = t.TranscriptionHistory(max_entries=0)
-    history.add("one")
-    history.add("two")
-    assert not (cache(home) / "history.jsonl").exists()
-    assert history.get_last() == "two"
+@pytest.mark.parametrize("limit", [0, -1])
+def test_limit_zero_is_no_limit(home, limit):
+    """`history.limit: 0` keeps every entry, as `max_s: 0` means no maximum."""
+    history = t.TranscriptionHistory(max_entries=limit)
+    for i in range(5):
+        history.add(f"entry {i}")
+    assert [e["text"] for e in entries(home)] == [f"entry {i}" for i in range(5)]
 
 
 # --- broken lines ------------------------------------------------------------
@@ -265,11 +265,11 @@ def test_read_only_cache_parent_does_not_stop_the_start(home):
 # --- a history written before this start -------------------------------------
 
 
-def test_limit_zero_drops_an_old_history_at_start(home):
-    """The re-paste key must not paste an old text after the limit went to 0."""
-    write_history(home, line("from before"))
-    assert t.TranscriptionHistory(max_entries=0).get_last() is None
-    assert lines(home) == []
+def test_limit_zero_keeps_an_old_history_at_start(home):
+    """0 is no limit: the start-up trim must not wipe the history."""
+    write_history(home, line("one") + line("two"))
+    assert t.TranscriptionHistory(max_entries=0).get_last() == "two"
+    assert [e["text"] for e in entries(home)] == ["one", "two"]
 
 
 def test_lowered_limit_trims_at_start(home):

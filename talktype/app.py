@@ -167,8 +167,6 @@ class TranscriptionHistory:
         if raw is not None and raw != text:
             entry["raw"] = raw
         self._last = entry
-        if self.max_entries <= 0:
-            return  # history.limit 0: the last text in memory only
         data = (json.dumps(entry) + "\n").encode("utf-8")
         # A crash in the middle of a write leaves half a line; start on a
         # new one, or this entry is glued to it and lost too. Read apart
@@ -218,8 +216,10 @@ class TranscriptionHistory:
         try:
             with open(self.history_file, "r", encoding="utf-8", errors="replace") as f:
                 lines = f.readlines()
-            keep = max(self.max_entries, 0)
-            if len(lines) > keep * 1.5:  # Only trim when 50% over
+            keep = self.max_entries
+            # 0 (or less): no limit, as `max_s: 0` and the code before #102
+            # did; reading it as "keep none" would wipe a history at start.
+            if keep > 0 and len(lines) > keep * 1.5:  # Only trim when 50% over
                 # Into a new file that replaces the old one when complete:
                 # an interrupted trim must not leave the history empty.
                 tmp = self.history_file.with_name(self.history_file.name + ".tmp")
@@ -232,7 +232,8 @@ class TranscriptionHistory:
                             for line in lines
                             if self._entry_text(line) is not None
                         ]
-                        # Not good[-keep:]: with keep 0 that is every line.
+                        # Not good[-keep:]: fewer good lines than keep
+                        # would wrap around.
                         f.writelines(good[max(len(good) - keep, 0):])
                     os.replace(tmp, self.history_file)
                 finally:

@@ -534,7 +534,7 @@ ui:
   minimal: false           # show only the status
 
 history:
-  limit: 100               # transcriptions kept for re-paste
+  limit: 100               # transcriptions kept for re-paste; 0: no limit
 
 text:
   numbers: true            # spoken numbers as digits; needs language; see Numbers
