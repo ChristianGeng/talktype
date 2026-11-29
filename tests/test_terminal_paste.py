@@ -89,6 +89,9 @@ def terminal(monkeypatch, events):
         monkeypatch.setattr(t, name, lambda *a, **k: None)
     monkeypatch.setattr(t, "READY_PAUSE_S", 0)
     monkeypatch.setattr(t, "CLIPBOARD_RESTORE_S", 0)
+    # A count left by the last test would let wait_for(fed >= n) pass
+    # before this session's stream exists.
+    ChunkStream.chunks, ChunkStream.fed = [], 0
     return events
 
 

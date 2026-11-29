@@ -4,6 +4,8 @@ import threading
 
 import pytest
 
+pytest_plugins = ["pytester"]  # test_no_global_sleep_patch runs this file
+
 CLIPBOARD_RESTORE_THREAD = "clipboard-restore"  # talktype.app names it so
 
 
