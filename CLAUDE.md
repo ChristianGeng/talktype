@@ -120,12 +120,12 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
   needs the display and the PulseAudio server the suite needs (above).
 
   A survivor gets a test that fails on it, or is recorded as equivalent
-  (no input tells it apart). Of the 63 survivors left after #107, 62 are
-  equivalent, each with its reason in that PR; the other (profiles'
-  `read_text` encoding) is killed by a test that runs a subprocess, which
-  mutmut doesn't mutate. Delete `mutants/` after
-  changing tests, so the next run starts afresh. A new pure module or test
-  file goes into both lists.
+  (no input TalkType gives tells it apart). Of the 63 survivors left
+  after #107, 62 are equivalent, each with its reason in that PR; the
+  other (profiles' `read_text` encoding) is killed by a test that runs a
+  subprocess, which mutmut doesn't mutate. Delete `mutants/` after
+  changing tests, so the next run starts afresh. A new pure module or
+  test file goes into both lists.
 
 ## Conventions
 
