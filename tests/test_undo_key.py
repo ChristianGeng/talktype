@@ -20,7 +20,7 @@ if not os.environ.get("DISPLAY"):
 
 from pynput import keyboard
 
-import talktype as t
+import talktype.app as t
 
 SOCKET = "unix:@kitty"
 X_WINDOW = b"4711"

@@ -12,7 +12,7 @@ weights) is downloaded from Hugging Face on first use.
 
 import numpy as np
 
-import engines
+from talktype import engines
 
 DEFAULT_MODEL = "nemo-parakeet-tdt-0.6b-v3"
 SAMPLE_RATE = 16000

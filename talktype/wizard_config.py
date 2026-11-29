@@ -9,7 +9,7 @@ dependencies, so it can be tested on its own.
 import copy
 import urllib.parse
 
-from profiles import SECTIONS, merge
+from talktype.profiles import SECTIONS, merge
 
 # Written only where the config has no value yet.
 DEFAULTS = {"ui": {"minimal": False}, "history": {"limit": 100}}

@@ -5,8 +5,8 @@ import sys
 
 import pytest
 
-import numerals
-import replacements
+from talktype import numerals
+from talktype import replacements
 
 TERMS = ["ONNX", "LiveKit", "Parakeet TDT", "Claude Code"]
 
@@ -82,7 +82,7 @@ def test_numbers_come_first():
 
 
 if os.environ.get("DISPLAY"):
-    import talktype as t
+    import talktype.app as t
 
     def config(monkeypatch, file_config, argv=("talktype",)):
         monkeypatch.setattr(sys, "argv", list(argv))

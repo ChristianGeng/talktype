@@ -2,6 +2,7 @@
 
 import io
 import os
+import shlex
 import subprocess
 import sys
 
@@ -14,7 +15,9 @@ if not os.environ.get("DISPLAY"):
 
 from rich.console import Console  # noqa: E402
 
-import setup_wizard as sw  # noqa: E402
+from talktype import setup_wizard as sw  # noqa: E402
+
+REAL_RUN = subprocess.run  # the systemctl fixture replaces it
 
 SYSTEMCTL_CALLS = [
     ["systemctl", "--user", "daemon-reload"],
@@ -92,14 +95,17 @@ def test_systemctl_reloads_reenables_and_restarts(home, systemctl, monkeypatch):
     assert systemctl.calls == SYSTEMCTL_CALLS
 
 
-def test_without_talktype_on_path_runs_talktype_py(home, systemctl, monkeypatch):
+def test_without_talktype_on_path_runs_the_checkout(home, systemctl, monkeypatch):
     monkeypatch.setattr(sw.shutil, "which", lambda cmd: None)
     monkeypatch.setattr(sys, "executable", "/opt/py/bin/python3")
     monkeypatch.setattr(sw, "__file__", "/src/talktype/setup_wizard.py")
     sw.install_systemd_service({})
-    assert exec_start(unit_text(home)) == (
-        "ExecStart=/opt/py/bin/python3 /src/talktype/talktype.py"
+    unit = unit_text(home)
+    assert exec_start(unit) == (
+        f'ExecStart=/opt/py/bin/python3 -c "{sw.FALLBACK_LAUNCHER}" /src'
     )
+    # Devin Review on #109: relative config paths resolve in home, as before
+    assert "WorkingDirectory" not in unit and "PYTHONPATH" not in unit
 
 
 def test_paths_with_a_space_are_quoted(home, systemctl, monkeypatch):
@@ -108,8 +114,30 @@ def test_paths_with_a_space_are_quoted(home, systemctl, monkeypatch):
     monkeypatch.setattr(sw, "__file__", "/home/me/My Code/talktype/setup_wizard.py")
     sw.install_systemd_service({})
     assert exec_start(unit_text(home)) == (
-        'ExecStart="/home/me/My Tools/bin/python3" "/home/me/My Code/talktype/talktype.py"'
+        f'ExecStart="/home/me/My Tools/bin/python3" -c "{sw.FALLBACK_LAUNCHER}"'
+        ' "/home/me/My Code"'
     )
+
+
+def test_the_fallback_runs_the_checkout_it_names(home, systemctl, monkeypatch, tmp_path):
+    # Devin Review on #109: a ":" in the path (PYTHONPATH would split it) and
+    # a stray talktype package in the working directory must not change what runs.
+    checkout = tmp_path / "snap:2026 x" / "src"
+    (checkout / "talktype").mkdir(parents=True)
+    (checkout / "talktype" / "__init__.py").write_text("")
+    (checkout / "talktype" / "app.py").write_text(
+        "import sys\ndef main():\n    print(__file__, sys.argv)\n"
+    )
+    (home / "talktype").mkdir()
+    (home / "talktype" / "__init__.py").write_text("raise SystemExit('the stray copy ran')\n")
+    monkeypatch.setattr(sw.shutil, "which", lambda cmd: None)
+    monkeypatch.setattr(sw, "__file__", str(checkout / "talktype" / "setup_wizard.py"))
+    sw.install_systemd_service({})
+    line = exec_start(unit_text(home)).removeprefix("ExecStart=")
+    argv = shlex.split(line.replace("%%", "%").replace("$$", "$"))
+    done = REAL_RUN(argv + ["--flag"], cwd=home, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == f"{checkout / 'talktype' / 'app.py'} ['talktype', '--flag']"
 
 
 def test_talktype_command_with_a_space_is_quoted(home, systemctl, monkeypatch):
