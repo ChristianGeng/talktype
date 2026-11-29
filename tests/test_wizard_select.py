@@ -23,6 +23,9 @@ if not os.environ.get("DISPLAY"):
     )
 
 pty = pytest.importorskip("pty")  # Unix only
+import fcntl  # noqa: E402
+import struct  # noqa: E402
+import termios  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -62,6 +65,14 @@ def read_until(fd, needle, timeout):
 def pick(keys, cursor_index=0):
     """Type keys into select_option; return what it printed after RESULT=."""
     primary, secondary = pty.openpty()
+    # A new pseudo-terminal is 0x0; rich would fall back to COLUMNS/LINES.
+    fcntl.ioctl(secondary, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+    # The pseudo-terminal understands cursor moves whatever TERM the tests
+    # run with; with TERM=dumb rich would not draw the menu. COLUMNS and
+    # LINES would override the size (LINES=3 hides the last option).
+    env = {**os.environ, "TERM": "xterm-256color"}
+    for name in ("COLUMNS", "LINES"):
+        env.pop(name, None)
     child = subprocess.Popen(
         [sys.executable, "-c", CHILD, str(cursor_index)],
         stdin=secondary,
@@ -69,9 +80,7 @@ def pick(keys, cursor_index=0):
         stderr=secondary,
         cwd=ROOT,
         close_fds=True,
-        # The pseudo-terminal understands cursor moves whatever TERM the
-        # tests run with; with TERM=dumb rich would not draw the menu.
-        env={**os.environ, "TERM": "xterm-256color"},
+        env=env,
     )
     os.close(secondary)
     try:
@@ -81,10 +90,17 @@ def pick(keys, cursor_index=0):
         time.sleep(0.3)
         # One write: yakh switches the terminal to raw mode for each read,
         # which flushes input that arrived between reads (TCSAFLUSH). Keys
-        # read together are split up and handed out one by one.
-        os.write(primary, b"".join(keys))
-        out += read_until(primary, b"RESULT=", 10)
+        # read together are split up and handed out one by one. Keys sent
+        # before the first read can be flushed too, so they are sent again
+        # if no result comes; after the menu has returned, extra keys do
+        # nothing.
+        for _ in range(3):
+            os.write(primary, b"".join(keys))
+            out += read_until(primary, b"RESULT=", 5)
+            if b"RESULT=" in out:
+                break
         out += read_until(primary, b"\n", 2)
+        assert b"RESULT=" in out, out.decode(errors="replace")
         child.wait(10)
     finally:
         if child.poll() is None:
