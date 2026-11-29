@@ -6,15 +6,15 @@ Press a hotkey, speak, press again - your words appear wherever you're typing.
 Works on Linux, Windows, and macOS with local Whisper transcription.
 
 Usage:
-    python talktype.py [--api URL] [--model MODEL] [--hotkey KEY]
+    talktype [--api URL] [--model MODEL] [--hotkey KEY]
 
 Examples:
-    python talktype.py                          # Use faster-whisper locally
-    python talktype.py --api http://localhost:8002/transcribe  # Use API
-    python talktype.py --model small            # Use small model
-    python talktype.py --hotkey f8              # Use F8 instead of F9
-    python talktype.py --hotkey XF86Tools       # Any X key name (Linux)
-    python talktype.py --which-key              # Name of the next key pressed
+    talktype                          # Use faster-whisper locally
+    talktype --api http://localhost:8002/transcribe  # Use API
+    talktype --model small            # Use small model
+    talktype --hotkey f8              # Use F8 instead of F9
+    talktype --hotkey XF86Tools       # Any X key name (Linux)
+    talktype --which-key              # Name of the next key pressed
 """
 
 import argparse
@@ -42,19 +42,19 @@ from pynput import keyboard
 from scipy.io import wavfile
 import yaml
 
-import apikey
-import apiprompt
-import autostop
-import engines
-import nemotron
-import numerals
-import parakeet
-import profiles
-import replacements
-import streaming
-import undo
-from hotkey import MODES, PressGate, RecordKey
-from keynames import hotkey_label, hotkey_name, x_keysym, x_keysym_name  # noqa: F401
+from talktype import apikey
+from talktype import apiprompt
+from talktype import autostop
+from talktype import engines
+from talktype import nemotron
+from talktype import numerals
+from talktype import parakeet
+from talktype import profiles
+from talktype import replacements
+from talktype import streaming
+from talktype import undo
+from talktype.hotkey import MODES, PressGate, RecordKey
+from talktype.keynames import hotkey_label, hotkey_name, x_keysym, x_keysym_name  # noqa: F401
 
 # === Configuration ===
 SAMPLE_RATE = 16000
@@ -296,11 +296,11 @@ def parse_args():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  python talktype.py                     # Use local faster-whisper
-  python talktype.py --api http://localhost:8002/transcribe
-  python talktype.py --model small       # Use 'small' model for better accuracy
-  python talktype.py --hotkey f8         # Use F8 instead of F9
-  python talktype.py --setup             # Run setup wizard
+  talktype                     # Use local faster-whisper
+  talktype --api http://localhost:8002/transcribe
+  talktype --model small       # Use 'small' model for better accuracy
+  talktype --hotkey f8         # Use F8 instead of F9
+  talktype --setup             # Run setup wizard
         """
     )
     parser.add_argument(
@@ -2848,7 +2848,7 @@ def main():
     first_run = not CONFIG_PATH.exists() and sys.stdin.isatty() and not wants_help
     if "--setup" in sys.argv or first_run:
         try:
-            from setup_wizard import run_wizard
+            from talktype.setup_wizard import run_wizard
             result = run_wizard()
             # run_wizard returns (config, should_run)
             if isinstance(result, tuple):

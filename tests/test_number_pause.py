@@ -21,9 +21,9 @@ from test_replacements_session import (  # noqa: E402,F401
     wait_for,
 )
 
-import numerals  # noqa: E402
-import replacements  # noqa: E402
-import talktype as t  # noqa: E402
+from talktype import numerals  # noqa: E402
+from talktype import replacements  # noqa: E402
+import talktype.app as t  # noqa: E402
 
 
 @pytest.fixture

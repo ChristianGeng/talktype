@@ -13,8 +13,8 @@ if not os.environ.get("DISPLAY"):
         "talktype imports pynput, which needs an X display", allow_module_level=True
     )
 
-import engines  # noqa: E402
-import talktype as t  # noqa: E402
+from talktype import engines  # noqa: E402
+import talktype.app as t  # noqa: E402
 
 COMMAND = (
     "uv tool install --force "

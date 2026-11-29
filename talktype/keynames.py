@@ -1,6 +1,6 @@
 """Names for keys the listener reports, as get_hotkey accepts them.
 
-Shared by talktype.py and the setup wizard, so the wizard can name a key
+Shared by talktype/app.py and the setup wizard, so the wizard can name a key
 without importing the whole app.
 """
 

@@ -35,11 +35,11 @@ import numpy as np
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT))  # the talktype package
 
-import apiprompt  # noqa: E402
-import profiles  # noqa: E402
-import replacements  # noqa: E402
+from talktype import apiprompt  # noqa: E402
+from talktype import profiles  # noqa: E402
+from talktype import replacements  # noqa: E402
 
 SAMPLE_RATE = 16000
 SENTENCES = Path(__file__).with_name("sentences.yaml")
@@ -164,7 +164,7 @@ def api_request(config: dict, lang: str, terms: list[str]) -> tuple[str, dict]:
 def api_key(config: dict):
     """The configured API key, read on first use; shared by api and api-vocab,
     so a key command (a password store) runs once."""
-    import apikey
+    from talktype import apikey
 
     trans = config.get("transcription") or {}
     return apikey.ApiKey(trans.get("api_key_env"), trans.get("api_key_command"))
@@ -181,7 +181,7 @@ def api_engine(config: dict, vocab: bool, key=None):
     import requests
     from scipy.io import wavfile
 
-    import apikey
+    from talktype import apikey
 
     if key is None:
         key = api_key(config)
@@ -306,7 +306,7 @@ def engines(names: list[str]):
     """name -> function(audio, lang) -> text, loading only what is asked for."""
     found = {}
     if "nemotron" in names:
-        import nemotron
+        from talktype import nemotron
 
         engine = nemotron.load(cpu_threads=4)
 
@@ -321,7 +321,7 @@ def engines(names: list[str]):
 
         found["nemotron"] = stream
     if "parakeet" in names:
-        import parakeet
+        from talktype import parakeet
 
         model = parakeet.load(cpu_threads=8)
         # model=model binds now: the whisper loop below reuses the name

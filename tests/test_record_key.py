@@ -2,7 +2,7 @@
 
 import pytest
 
-from hotkey import RecordKey
+from talktype.hotkey import RecordKey
 
 HOLD = 0.5
 

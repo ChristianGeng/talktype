@@ -17,7 +17,7 @@ import re
 
 import numpy as np
 
-import engines
+from talktype import engines
 
 DEFAULT_MODEL = "onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4"
 SAMPLE_RATE = 16000
