@@ -47,3 +47,39 @@ dev = ["pytest>=8"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+
+# Mutation testing of the pure modules against their own tests (#107); run
+# by hand, not in CI. The command is in CLAUDE.md's Testing section.
+[tool.mutmut]
+source_paths = ["talktype/"]
+only_mutate = [
+    "talktype/apikey.py",
+    "talktype/apiprompt.py",
+    "talktype/autostop.py",
+    "talktype/engines.py",
+    "talktype/hotkey.py",
+    "talktype/keynames.py",
+    "talktype/numerals.py",
+    "talktype/profiles.py",
+    "talktype/replacements.py",
+    "talktype/streaming.py",
+    "talktype/undo.py",
+    "talktype/wizard_config.py",
+]
+pytest_add_cli_args_test_selection = [
+    "tests/test_apikey.py",
+    "tests/test_apiprompt.py",
+    "tests/test_autostop.py",
+    "tests/test_silence_reason.py",
+    "tests/test_engines.py",
+    "tests/test_hotkey.py",
+    "tests/test_record_key.py",
+    "tests/test_keynames.py",
+    "tests/test_numerals.py",
+    "tests/test_profiles.py",
+    "tests/test_replacements.py",
+    "tests/test_vocabulary.py",
+    "tests/test_streaming.py",
+    "tests/test_undo.py",
+    "tests/test_wizard_config.py",
+]

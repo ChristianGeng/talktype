@@ -142,3 +142,33 @@ def test_a_file_that_is_not_utf8_warns_and_the_rest_is_used(tmp_path):
     terms, warnings = replacements.read_vocabulary(["ONNX"], [str(bad)])
     assert terms == ["ONNX"]
     assert len(warnings) == 1 and "latin1.txt" in warnings[0] and "UTF-8" in warnings[0]
+
+
+# Found by mutation testing (#107): each test kills a mutant that survived.
+
+
+def test_malformed_values_name_the_setting():
+    with pytest.raises(
+        ValueError, match="^text.vocabulary must be a list of terms, got 'ONNX'$"
+    ):
+        replacements.read_vocabulary("ONNX", None)
+    with pytest.raises(
+        ValueError, match=r"^text.vocabulary_files must be a list of paths, got \[1\]$"
+    ):
+        replacements.read_vocabulary(None, [1])
+
+
+def test_an_unreadable_file_does_not_stop_the_files_after_it(tmp_path):
+    # Each bad file is skipped (continue), not the rest of the list (break).
+    good = tmp_path / "good.txt"
+    good.write_text("LiveKit\n")
+    bad = tmp_path / "latin1.txt"
+    bad.write_bytes("Größe\n".encode("latin-1"))
+    missing = tmp_path / "nope.txt"
+    terms, warnings = replacements.read_vocabulary(
+        [], [str(missing), str(bad), str(good)]
+    )
+    assert terms == ["LiveKit"]
+    assert (
+        warnings[0] == f"vocabulary file {missing} not read: No such file or directory"
+    )

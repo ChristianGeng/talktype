@@ -1,6 +1,9 @@
 """Profiles merged on top of the config (#89). No display needed."""
 
+import errno
 import os
+import subprocess
+import sys
 
 import pytest
 
@@ -103,3 +106,54 @@ def test_a_link_loop_is_an_error_not_a_traceback(tmp_path):
     loop.symlink_to(loop)
     with pytest.raises(profiles.ProfileError):
         profiles.read(loop)
+
+
+# Found by mutation testing (#107): each test kills a mutant that survived.
+
+
+def test_a_resolve_error_names_the_profile(tmp_path, monkeypatch):
+    # Python 3.10 raises RuntimeError for a link loop in resolve(); 3.13
+    # doesn't, so the error is simulated.
+    def loop(self, strict=False):
+        raise RuntimeError(f"Symlink loop from {self}")
+
+    monkeypatch.setattr(profiles.Path, "resolve", loop)
+    path = tmp_path / "profile.yaml"
+    with pytest.raises(profiles.ProfileError) as error:
+        profiles.read(path)
+    assert str(error.value) == f"profile {path} can't be resolved: Symlink loop from {path}"
+
+
+def test_a_check_error_names_the_cause_not_the_errno(tmp_path):
+    # The strerror alone ("Not a directory"), not "[Errno 20] ...: path".
+    (tmp_path / "file").write_text("")
+    path = tmp_path / "file" / "profile.yaml"
+    with pytest.raises(profiles.ProfileError) as error:
+        profiles.read(path)
+    reason = os.strerror(errno.ENOTDIR)  # the platform's wording
+    assert str(error.value) == f"profile {path} can't be checked: {reason}"
+
+
+def test_an_indented_comment_is_a_comment(tmp_path):
+    # Only comments, one of them indented: an empty profile, not "null".
+    path = tmp_path / "quiet.yaml"
+    path.write_text("# nothing yet\n  # not even this\n")
+    assert profiles.read(path) == profiles.Profile("quiet", {})
+
+
+def test_a_profile_is_utf8_whatever_the_locale(tmp_path):
+    # Read as UTF-8, not in the locale's encoding: under an ASCII locale
+    # (LC_ALL=C without coercion) "Straße" still reads. A subprocess, as
+    # the locale's encoding is fixed at interpreter start.
+    path = tmp_path / "de.yaml"
+    path.write_text("text: {vocabulary: [Straße]}\n", encoding="utf-8")
+    code = (
+        "import sys, pathlib; from talktype import profiles; "
+        "p = profiles.read(pathlib.Path(sys.argv[1])); "
+        "print(p.data == {'text': {'vocabulary': ['Stra\\xdfe']}})"
+    )
+    env = dict(os.environ, LC_ALL="C", PYTHONCOERCECLOCALE="0", PYTHONUTF8="0")
+    done = subprocess.run(
+        [sys.executable, "-c", code, str(path)], env=env, capture_output=True, text=True
+    )
+    assert done.stdout.strip() == "True", done.stderr

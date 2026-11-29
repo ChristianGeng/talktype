@@ -164,3 +164,27 @@ def test_a_key_echoed_to_stderr_stays_out_of_the_message():
         key.get()
     assert SECRET not in str(e.value)
     assert "store locked" in str(e.value)
+
+
+# Found by mutation testing (#107): each test kills a mutant that survived.
+
+
+def test_describe_words_both_settings_and_neither():
+    key = apikey.ApiKey(env="TT_TEST_KEY", command="gopass show -o x")
+    assert key.describe() == "environment variable TT_TEST_KEY or command 'gopass show -o x'"
+    assert apikey.ApiKey().describe() == "no api_key_env or api_key_command"
+
+
+def test_a_failing_command_without_stderr_names_only_the_exit_code():
+    with pytest.raises(apikey.ApiKeyError) as e:
+        apikey.ApiKey(command=printing("", exit=3)).get()
+    assert str(e.value) == "api_key_command failed (exit 3)"
+
+
+def test_with_both_settings_empty_the_message_names_both(monkeypatch):
+    monkeypatch.delenv("TT_TEST_KEY", raising=False)
+    with pytest.raises(apikey.ApiKeyError) as e:
+        apikey.ApiKey(env="TT_TEST_KEY", command=printing("")).get()
+    assert str(e.value) == (
+        f"no API key from environment variable TT_TEST_KEY or command '{printing('')}'"
+    )

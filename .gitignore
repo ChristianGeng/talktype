@@ -58,3 +58,6 @@ config.local.py
 .env.local
 REDDIT_POSTS_TALKTYPE.md
 *.bak
+
+# Mutation testing (mutmut; see CLAUDE.md)
+mutants/

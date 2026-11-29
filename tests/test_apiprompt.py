@@ -79,3 +79,24 @@ def test_an_unparseable_url_is_not_mistral_and_gets_a_prompt():
     url = "http://[::1/v1/audio/transcriptions"
     assert not apiprompt.is_mistral(url)
     assert apiprompt.fields(url, ["ONNX"]) == ({"prompt": "Glossary: ONNX."}, 1)
+
+
+# Found by mutation testing (#107): each test kills a mutant that survived.
+
+
+def test_a_prompt_of_exactly_the_budget_is_kept():
+    # The limit is inclusive: 600 characters fit, 601 don't.
+    exact = "x" * (apiprompt.PROMPT_CHARS - len("Glossary: ."))
+    assert apiprompt.fields(OPENAI, [exact]) == ({"prompt": f"Glossary: {exact}."}, 1)
+    assert apiprompt.fields(OPENAI, [exact + "x"]) == ({}, 0)
+
+
+def test_the_bare_mistral_host_counts_as_mistral():
+    # Not only its subdomains: mistral.ai itself.
+    assert apiprompt.is_mistral("https://mistral.ai/v1/audio/transcriptions")
+
+
+def test_the_form_for_mistral_carries_context_bias():
+    # form() passes its URL on to fields(), so the provider decides the field.
+    data = apiprompt.form(MISTRAL, "voxtral-mini-latest", "de", ["ONNX"])
+    assert data["context_bias"] == ["ONNX"] and "prompt" not in data

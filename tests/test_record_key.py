@@ -142,3 +142,37 @@ def test_started_without_a_starting_press_does_nothing():
     assert key.press(0.0, recording=True) == "stop"
     key.started(0.6)
     assert key.release(2.0, recording=False) is None
+
+
+# Found by mutation testing (#107): each test kills a mutant that survived.
+
+
+def test_the_default_is_toggle_with_a_half_second_hold():
+    assert RecordKey().mode == "toggle"
+    key = RecordKey("auto")
+    key.press(0.0, recording=False)
+    assert key.release(0.5, recording=True) == "stop"
+
+
+def test_an_unknown_mode_names_the_modes():
+    with pytest.raises(ValueError) as error:
+        RecordKey("sometimes", HOLD)
+    assert str(error.value) == "record mode must be one of toggle, hold, auto, not 'sometimes'"
+
+
+def test_a_release_without_a_press_does_nothing():
+    # The press came before TalkType listened: its release must not stop.
+    assert RecordKey("hold", HOLD).release(1.0, recording=True) is None
+
+
+def test_the_release_of_a_stopping_press_does_nothing_while_the_stop_runs():
+    key = RecordKey("hold", HOLD)
+    assert key.press(0.0, recording=True) == "stop"
+    assert key.release(1.0, recording=True) is None
+
+
+def test_a_release_after_a_failed_start_does_nothing():
+    # The microphone didn't open, so nothing records: no stop to send.
+    key = RecordKey("hold", HOLD)
+    assert key.press(0.0, recording=False) == "start"
+    assert key.release(1.0, recording=False) is None

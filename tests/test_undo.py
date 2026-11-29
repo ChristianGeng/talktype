@@ -5,7 +5,7 @@ talktype/undo.py has no pynput or X11 dependencies; no display needed.
 
 import pytest
 
-from talktype.undo import LastDictation
+from talktype.undo import Decision, LastDictation
 
 KITTY = ("x-window", "unix:@kitty", 7)
 
@@ -133,3 +133,101 @@ def test_nothing_happens_while_recording_or_transcribing():
     assert last.undo(True, focused).action == "busy"
     assert last.undo(False, lambda w: KITTY).action == "kitty"
 
+# Found by mutation testing (#107): each test kills a mutant that survived.
+# The reason is the NOT UNDONE status line and the log, so the tests compare
+# whole decisions.
+
+
+def test_busy_says_why():
+    last = dictated("emacs", " eins")
+    assert last.undo(True) == Decision("busy", "recording or transcribing")
+
+
+def test_an_emacs_undo_carries_the_text_for_talktype_undo_last():
+    decision = dictated("emacs", " eins", " zwei").undo(busy=False)
+    assert decision == Decision("emacs", route="emacs", chars=10, text=" eins zwei")
+
+
+@pytest.mark.parametrize(
+    "chunk, window, focus, reason",
+    [
+        (" eins\n", KITTY, KITTY, "the dictation has a line break"),
+        (" eins\r", KITTY, KITTY, "the dictation has a line break"),
+        (" eins", None, KITTY, "the kitty window is unknown"),
+        (" eins", KITTY, None, "another window has the focus"),
+    ],
+)
+def test_kitty_refusals_name_the_reason_and_the_route(chunk, window, focus, reason):
+    last = dictated("kitty", chunk, window=window)
+    assert last.undo(False, lambda w: focus) == Decision(
+        "refuse", reason, route="kitty"
+    )
+
+
+def test_a_key_press_refusal_names_the_reason_and_the_route():
+    last = dictated("kitty", " eins", window=KITTY)
+    last.key_pressed()
+    assert last.undo(False, lambda w: KITTY) == Decision(
+        "refuse", "a key was pressed since the dictation", route="kitty"
+    )
+
+
+def test_unsupported_names_the_route():
+    assert dictated("paste", " eins").undo(False) == Decision(
+        "unsupported", "not supported for route paste", route="paste"
+    )
+
+
+def test_without_a_focus_check_the_kitty_undo_refuses():
+    # No focused() means the focus is unknown: refuse rather than send DELs.
+    last = dictated("kitty", " eins", window=KITTY)
+    assert last.undo(False) == Decision(
+        "refuse", "another window has the focus", route="kitty"
+    )
+
+
+def test_the_focus_check_is_asked_about_the_dictation_window():
+    last = dictated("kitty", " eins", window=KITTY)
+    assert last.undo(False, lambda w: w if w == KITTY else None).action == "kitty"
+
+
+def test_a_key_pressed_during_the_focus_check_is_named():
+    last = dictated("kitty", " eins", window=KITTY)
+
+    def focused(window):
+        last.key_pressed()
+        return KITTY
+
+    assert last.undo(False, focused) == Decision(
+        "refuse", "a key was pressed since the dictation", route="kitty"
+    )
+
+
+def test_a_recording_started_during_the_focus_check_is_not_undone():
+    # The new dictation replaced the one the check was about.
+    last = dictated("kitty", " eins", window=KITTY)
+
+    def focused(window):
+        last.begin()
+        return KITTY
+
+    assert last.undo(False, focused) == Decision("nothing", "nothing to undo")
+
+
+def test_writes_before_any_recording_are_ignored():
+    last = LastDictation()
+    last.wrote("kitty", " eins", KITTY)
+    assert last.undo(False, lambda w: KITTY).action == "nothing"
+
+
+def test_an_empty_write_is_no_route():
+    # A kitty write of nothing doesn't make an emacs dictation take two routes.
+    last = dictated("kitty", "", window=KITTY)
+    last.wrote("emacs", " eins")
+    assert last.undo(False).action == "emacs"
+
+
+def test_the_first_kitty_window_is_kept():
+    last = dictated("kitty", " eins", window=KITTY)
+    last.wrote("kitty", " zwei", ("x-window", "unix:@kitty", 8))
+    assert last.undo(False, lambda w: w).window == KITTY
