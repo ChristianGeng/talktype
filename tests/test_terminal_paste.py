@@ -309,6 +309,7 @@ def test_focus_leaving_the_terminal_stops_the_recording(terminal, monkeypatch, c
         wait_for(lambda n=n: ChunkStream.fed >= n)
     wait_for(lambda: any(s[0] == "⚠️ FOCUS" for s in statuses))
     t.transcribe_and_paste(np.zeros(0, np.float32), session)
+    wait_for(lambda: terminal[-1] == ("copy", BEFORE))  # restored in a thread
     assert session.route == "none"
     copies = [e[1] for e in terminal if e[0] == "copy"]
     assert copies == [" eins", " zwei", " drei", BEFORE]  # " drei" never pasted

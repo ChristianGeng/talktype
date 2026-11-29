@@ -111,6 +111,7 @@ last_dictation = undo.LastDictation()  # what the undo key removes
 UNDO_TIMEOUT_S = 1  # for each emacsclient or kitten call of the undo key
 READY_PAUSE_S = 1.5  # the last status stays this long before READY
 CLIPBOARD_RESTORE_S = 1.0  # a session's last paste reads the clipboard first
+CLIPBOARD_RESTORE_THREAD = "clipboard-restore"  # tests wait for it by name
 EMACS_END_RETRY_S = 0.5  # between tries to close the Emacs dictation region
 # ThinkPads send XF86WakeUp for the Fn key itself, before the key it modifies.
 FN_KEYSYM = 0x1008FF2B
@@ -2002,7 +2003,7 @@ class StreamingSession:
                 pyperclip.copy(self.clipboard)
             except Exception:
                 pass
-        threading.Thread(target=restore, daemon=True).start()
+        threading.Thread(target=restore, daemon=True, name=CLIPBOARD_RESTORE_THREAD).start()
 
 
 class NemotronSession:
