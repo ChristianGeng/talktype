@@ -66,7 +66,8 @@ TERMINALS = {
     "Linux": [
         "gnome-terminal", "xterm", "konsole", "alacritty", "kitty",
         "terminator", "tilix", "xfce4-terminal", "urxvt", "st",
-        "sakura", "guake", "tilda", "hyper", "wezterm"
+        "sakura", "guake", "tilda", "hyper", "wezterm",
+        "ghostty", "ptyxis", "qterminal",
     ],
     "Windows": [
         "WindowsTerminal", "cmd.exe", "powershell", "pwsh",
@@ -891,14 +892,24 @@ def focus_window(window_id):
 
 
 def is_terminal_window(window_id) -> bool:
-    """Check if the window is a terminal."""
+    """Check if the window is a terminal.
+
+    On Linux, true if a name of TERMINALS is part of the WM_CLASS instance
+    or class ("gnome-terminal" in "gnome-terminal-server"), or if one of
+    them is in PASTE_TERMINALS. Only the quoted names count: the whole
+    xprop line, "WM_CLASS(STRING) = ...", contains "st", which made every
+    window a terminal. "st" itself only counts exactly, through
+    PASTE_TERMINALS ("st", "st-256color"), not in "steam" or "postman".
+    """
     try:
         if SYSTEM == "Linux":
-            wm_class = subprocess.check_output(
-                ["xprop", "-id", window_id, "WM_CLASS"],
-                stderr=subprocess.DEVNULL
-            ).decode().lower()
-            return any(t in wm_class for t in TERMINALS.get("Linux", []))
+            names = window_classes(window_id)
+            return bool(PASTE_TERMINALS.intersection(names)) or any(
+                t in name
+                for name in names
+                for t in TERMINALS.get("Linux", [])
+                if t != "st"
+            )
 
         elif SYSTEM == "Windows":
             import ctypes
@@ -1328,6 +1339,8 @@ def window_is_kitty(window_id) -> bool:
 
 def window_pid(window_id) -> int | None:
     """The process ID behind a window (_NET_WM_PID), if the window has one."""
+    if not window_id:
+        return None
     try:
         out = subprocess.check_output(
             ["xprop", "-id", window_id, "_NET_WM_PID"], stderr=subprocess.DEVNULL

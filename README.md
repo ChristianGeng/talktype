@@ -742,7 +742,8 @@ recording:
 - `type`: `xdotool type` keystrokes, as nerd-dictation does. xdotool makes
   missing characters by remapping a spare key, which kitty misses, so German
   umlauts get lost there.
-- `paste`: the clipboard and Ctrl+V per chunk. Each chunk hands the
+- `paste`: the clipboard and Ctrl+V per chunk (Ctrl+Shift+V in terminals,
+  as for the final text). Each chunk hands the
   clipboard to a new xclip, re-activates the window, and makes kitty read
   the clipboard synchronously (up to 2 s, stalling all its windows); on a
   GNOME desktop the terminal stayed blocked until recording stopped.
