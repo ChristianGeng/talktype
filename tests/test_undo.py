@@ -1,11 +1,11 @@
 """The undo key's decisions (#60): what it removes, and when it refuses.
 
-undo.py has no pynput or X11 dependencies; no display needed.
+talktype/undo.py has no pynput or X11 dependencies; no display needed.
 """
 
 import pytest
 
-from undo import LastDictation
+from talktype.undo import LastDictation
 
 KITTY = ("x-window", "unix:@kitty", 7)
 

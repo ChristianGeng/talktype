@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-import apikey
+from talktype import apikey
 
 SECRET = "sk-test-0123456789"
 

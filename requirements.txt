@@ -13,7 +13,7 @@ beaupy>=3.7.2,<5
 # Local transcription (optional - can use --api instead)
 faster-whisper>=1.0.2
 
-# Whisper API server (optional - for running whisper_server.py)
+# Whisper API server (optional - for running talktype/whisper_server.py)
 fastapi>=0.100.0
 uvicorn>=0.22.0
 python-multipart>=0.0.6
