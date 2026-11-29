@@ -74,8 +74,10 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
 - Importing `talktype` also imports sounddevice, which initialises
   PortAudio. PortAudio 19.7 (Ubuntu 26.04) fails that when no PulseAudio
   server answers (`PulseAudio_Initialize: Can't connect to server`), so CI
-  starts one before the tests. A desktop session runs one already; on a
-  headless machine or in a container, install `pulseaudio` and run
+  starts one before the tests. Any server that speaks the PulseAudio
+  protocol will do (`pipewire-pulse` too): if `pactl info` reaches one,
+  nothing is needed. Only where none runs (a headless machine, a
+  container), install `pulseaudio` and run
   `pulseaudio --start --exit-idle-time=-1` before the commands above.
 - With `emacs` and `emacsclient` installed, `tests/test_emacs_e2e.py` runs
   the emacs route against a throwaway headless Emacs server.
