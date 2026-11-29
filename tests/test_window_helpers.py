@@ -154,6 +154,10 @@ def test_focus_window_survives_a_missing_xdotool(monkeypatch, linux):
         (b'WM_CLASS(STRING) = "terminology", "terminology"\n', True),
         (b'WM_CLASS(STRING) = "lxterminal", "Lxterminal"\n', True),
         (b'WM_CLASS(STRING) = "foot", "foot"\n', True),
+        # Ctrl+Shift+V terminals that matched only through the "st" accident
+        (b'WM_CLASS(STRING) = "com.mitchellh.ghostty", "com.mitchellh.ghostty"\n', True),
+        (b'WM_CLASS(STRING) = "org.gnome.Ptyxis", "Org.gnome.Ptyxis"\n', True),
+        (b'WM_CLASS(STRING) = "qterminal", "qterminal"\n', True),
         (FIREFOX, False),  # "st" is in "WM_CLASS(STRING)", not in a name
         (XCLOCK, False),
         (EMACS, False),
@@ -341,10 +345,5 @@ def test_helpers_given_no_window(calls):
     assert t.window_classes(None) == ()
     assert t.window_is_emacs(None) is False
     assert t.window_is_kitty(None) is False
-    assert calls == []
-
-
-def test_window_pid_given_no_window(monkeypatch, linux):
-    # xprop -id None: subprocess refuses the argv before running anything
-    monkeypatch.setattr(t.subprocess, "check_output", subprocess.check_output)
     assert t.window_pid(None) is None
+    assert calls == []

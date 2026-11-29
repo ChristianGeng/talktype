@@ -66,7 +66,8 @@ TERMINALS = {
     "Linux": [
         "gnome-terminal", "xterm", "konsole", "alacritty", "kitty",
         "terminator", "tilix", "xfce4-terminal", "urxvt", "st",
-        "sakura", "guake", "tilda", "hyper", "wezterm"
+        "sakura", "guake", "tilda", "hyper", "wezterm",
+        "ghostty", "ptyxis", "qterminal",
     ],
     "Windows": [
         "WindowsTerminal", "cmd.exe", "powershell", "pwsh",
@@ -1325,6 +1326,8 @@ def window_is_kitty(window_id) -> bool:
 
 def window_pid(window_id) -> int | None:
     """The process ID behind a window (_NET_WM_PID), if the window has one."""
+    if not window_id:
+        return None
     try:
         out = subprocess.check_output(
             ["xprop", "-id", window_id, "_NET_WM_PID"], stderr=subprocess.DEVNULL
