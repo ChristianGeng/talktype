@@ -332,3 +332,12 @@ def test_undecodable_bytes_cost_only_their_line(home):
     path.write_bytes(b"\xff\n" + b"".join(line(f"e{i}").encode() for i in range(6)))
     t.TranscriptionHistory(max_entries=4)
     assert [e["text"] for e in entries(home)] == ["e2", "e3", "e4", "e5"]
+
+
+@pytest.mark.parametrize("limit", [None, "many", [3]])
+def test_limit_that_is_no_number_falls_back_to_100(home, limit):
+    """A blank `history.limit:` in the YAML arrives as None."""
+    history = t.TranscriptionHistory(max_entries=limit)
+    assert history.max_entries == 100
+    history.add("kept")
+    assert [e["text"] for e in entries(home)] == ["kept"]

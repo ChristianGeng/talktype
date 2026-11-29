@@ -125,7 +125,12 @@ class TranscriptionHistory:
     """Persists transcriptions to ~/.cache/talktype/history.jsonl for recovery."""
 
     def __init__(self, max_entries: int = 100):
-        self.max_entries = max_entries
+        # A blank `history.limit:` in YAML reaches here as None: argparse
+        # converts string defaults only. Fall back to the default then.
+        try:
+            self.max_entries = int(max_entries)
+        except (TypeError, ValueError):
+            self.max_entries = 100
         self.cache_dir = Path.home() / ".cache" / "talktype"
         self.history_file = self.cache_dir / "history.jsonl"
         self.pending_audio = self.cache_dir / "pending.wav"
