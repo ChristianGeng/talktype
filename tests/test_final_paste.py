@@ -155,11 +155,6 @@ def test_a_terminal_gets_ctrl_shift_v(desktop):
     assert desktop.keys() == [paste_key("ctrl+shift+v")]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,  # a crash is not the known bug
-    reason="is_terminal_window matches 'st' in 'WM_CLASS(STRING)' (#110)",
-)
 def test_a_browser_gets_ctrl_v(desktop):
     desktop.wm_class = FIREFOX
     t.paste_text(TEXT)
