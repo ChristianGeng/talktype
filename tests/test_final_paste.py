@@ -21,8 +21,8 @@ if not os.environ.get("DISPLAY"):
         "talktype imports pynput, which needs an X display", allow_module_level=True
     )
 
-import replacements  # noqa: E402
-import talktype as t  # noqa: E402
+from talktype import replacements  # noqa: E402
+import talktype.app as t  # noqa: E402
 
 BEFORE = "from before the recording"
 TEXT = " hello world"
