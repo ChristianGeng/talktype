@@ -1174,7 +1174,9 @@ TalkType works in any browser text field:
 
 Outside kitty it uses the clipboard and the standard paste shortcut
 (Ctrl+V / Cmd+V), or keystrokes while streaming, so it works anywhere that
-accepts text.
+accepts text. After a paste of the whole text, what the clipboard held
+before (even nothing) comes back one to three seconds later, unless you
+copied or cut other text in the meantime; that stays.
 
 ## Troubleshooting
 

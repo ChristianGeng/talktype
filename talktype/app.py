@@ -1209,7 +1209,7 @@ def paste_text(text: str, restore_clipboard: bool = True, debounce: bool = True)
         if DEBUG_PASTE:
             print(f"[DEBUG] paste_text BLOCKED by debounce (delta={now - _last_paste_time:.0f}ms)")
         return  # Skip duplicate paste
-    _last_paste_time = now
+    previous, _last_paste_time = _last_paste_time, now
 
     if DEBUG_PASTE:
         import traceback
@@ -1217,6 +1217,17 @@ def paste_text(text: str, restore_clipboard: bool = True, debounce: bool = True)
         print(f"[DEBUG] text length: {len(text)}, preview: {text[:50]!r}")
         print(f"[DEBUG] call stack:\n{''.join(traceback.format_stack()[-4:-1])}")
 
+    try:
+        paste_now(text, restore_clipboard)
+    except BaseException:
+        # Nothing was pasted: a retry right after must not be dropped as a
+        # duplicate, or its caller would take the text as written.
+        _last_paste_time = previous
+        raise
+
+
+def paste_now(text: str, restore_clipboard: bool):
+    """paste_text without the debounce."""
     # Save old clipboard
     try:
         old_clipboard = pyperclip.paste()
@@ -1257,13 +1268,15 @@ def paste_text(text: str, restore_clipboard: bool = True, debounce: bool = True)
         pyautogui.hotkey('command', 'v', interval=0.05)  # 50ms between keys for cold start reliability
 
     # Restore old clipboard (scale delay by text length to avoid race condition)
-    if restore_clipboard and old_clipboard:
+    if restore_clipboard and old_clipboard is not None:  # an empty one too
         def restore():
             # Base 1.0s + 10ms per 100 chars, capped at 3.0s
             delay = min(3.0, max(1.0, 1.0 + len(text) * 0.0001))
             time.sleep(delay)
             try:
-                pyperclip.copy(old_clipboard)
+                # Copied or cut since: that is the user's now, keep it.
+                if pyperclip.paste() == text:
+                    pyperclip.copy(old_clipboard)
             except:
                 pass
         threading.Thread(target=restore, daemon=True).start()
