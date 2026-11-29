@@ -13,7 +13,7 @@ from pathlib import Path
 
 TESTS = Path(__file__).parent
 NAMES = ("sleep", "monotonic")
-PATCHERS = ("setattr", "delattr", "patch", "object")  # monkeypatch, mock.patch(.object)
+PATCHERS = ("setattr", "delattr", "patch", "object", "multiple")  # monkeypatch, mock.patch.*
 
 
 def is_time(node) -> bool:
@@ -68,10 +68,13 @@ def global_sleep_patches(source: str) -> list[int]:
             # places, by position or keyword, never the value.
             keywords = {k.arg: k.value for k in node.keywords}
             first = node.args[0] if node.args else keywords.get("target")
-            second = node.args[1] if len(node.args) > 1 else (
-                keywords.get("name") or keywords.get("attribute")
+            # patch.object's own name= names the mock, not the attribute.
+            second = node.args[1] if len(node.args) > 1 else keywords.get(
+                "attribute" if name == "object" else "name"
             )
-            if names_clock(first) or (
+            if name == "multiple" and is_time(first) and set(keywords) & set(NAMES):
+                lines.append(node.lineno)  # patch.multiple(time, sleep=...)
+            elif names_clock(first) or (
                 is_time(first)
                 and isinstance(second, ast.Constant)
                 and second.value in NAMES
@@ -107,6 +110,13 @@ def test_the_check_finds_every_way_of_patching():
     assert not global_sleep_patches("clock = SimpleNamespace(monotonic=time.monotonic, sleep=time.sleep)")
     assert not global_sleep_patches('assert "time.monotonic" in source')
     assert not global_sleep_patches('monkeypatch.setattr(settings, "label", "time.sleep")')
+    assert global_sleep_patches("mock.patch.multiple(time, sleep=lambda _: None)")
+    assert not global_sleep_patches("mock.patch.multiple(settings, sleep=1)")
+    assert not global_sleep_patches("mock.patch.multiple(time, strftime=f)")
+    assert global_sleep_patches('mock.patch.object(target=time, attribute="sleep", name="fake")')
+    assert not global_sleep_patches(
+        'mock.patch.object(target=time, attribute="strftime", name="sleep")'
+    )
 
 
 def test_no_test_patches_time_sleep():
@@ -124,7 +134,9 @@ def test_conftest_waits_for_the_thread_the_app_names():
 
     app = (TESTS.parent / "talktype" / "app.py").read_text()
     assert f'CLIPBOARD_RESTORE_THREAD = "{CLIPBOARD_RESTORE_THREAD}"' in app
-    assert "name=CLIPBOARD_RESTORE_THREAD" in app
+    # paste_now's restore and the streaming session's
+    assert app.count("target=restore, daemon=True, name=CLIPBOARD_RESTORE_THREAD") == 2
+    assert app.count("target=restore") == 2
 
 
 INNER = '''

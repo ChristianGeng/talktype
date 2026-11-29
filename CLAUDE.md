@@ -96,6 +96,12 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
   version is installed; without it that check skips.
 - Tests for the optional engines (`parakeet`, `nemotron`) do not need the
   models or their extras.
+- Never patch `time.sleep` or `time.monotonic` (`t.time` is the time
+  module, shared by every thread); set the named wait to 0 instead
+  (`READY_PAUSE_S`, `CLIPBOARD_RESTORE_S`, `EMACS_END_RETRY_S`), or give
+  `talktype.app` a clock of its own. `tests/test_no_global_sleep_patch.py`
+  checks this. Clipboard restore threads are named
+  `CLIPBOARD_RESTORE_THREAD`; `tests/conftest.py` joins them after each test.
 
 ## Conventions
 

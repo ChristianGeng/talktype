@@ -1294,7 +1294,7 @@ def paste_now(text: str, restore_clipboard: bool):
                     pyperclip.copy(old_clipboard)
             except:
                 pass
-        threading.Thread(target=restore, daemon=True).start()
+        threading.Thread(target=restore, daemon=True, name=CLIPBOARD_RESTORE_THREAD).start()
 
 
 # === Streaming ===
