@@ -304,7 +304,9 @@ def test_write_only_history_still_gets_entries(home):
         t.TranscriptionHistory().add("two")
     finally:
         path.chmod(0o600)
-    assert [e["text"] for e in entries(home)] == ["one", "two"]
+    # Its end couldn't be read, so a blank line separates the entries.
+    assert lines(home) == [line("one").rstrip("\n"), "", lines(home)[-1]]
+    assert json.loads(lines(home)[-1])["text"] == "two"
 
 
 def test_trim_keeps_the_entry_before_a_partial_one(home):
@@ -359,37 +361,83 @@ def test_limit_that_is_no_whole_number_trims_nothing(home, capsys, limit):
 
 
 def test_no_limit_does_not_read_the_file(home, monkeypatch):
+    """Only the last byte is read (for a partial line), not the history."""
     write_history(home, line("one"))
     history = t.TranscriptionHistory(max_entries=0)
-    read = []
+    reads = []
     real_open = open
 
     def watching_open(path, mode="r", *args, **kwargs):
-        if mode == "r":
-            read.append(path)
+        if "r" in mode or "+" in mode:
+            reads.append(mode)
         return real_open(path, mode, *args, **kwargs)
 
     monkeypatch.setattr("builtins.open", watching_open)
     history.add("two")
-    assert read == []
+    assert reads == ["rb"]
 
 
-def test_trim_keeps_the_file_mode(home):
+def test_trimmed_file_is_private(home):
     write_history(home, "".join(line(f"e{i}") for i in range(7)))
-    path = cache(home) / "history.jsonl"
-    path.chmod(0o600)
+    (cache(home) / "history.jsonl").chmod(0o644)
     t.TranscriptionHistory(max_entries=4)
-    assert mode(path) == 0o600
+    assert mode(cache(home) / "history.jsonl") == 0o600
     assert len(lines(home)) == 4
 
 
-def test_trim_writes_through_a_link(home):
-    """A history.jsonl linked elsewhere stays a link to the trimmed file."""
-    elsewhere = home / "elsewhere.jsonl"
-    elsewhere.write_text("".join(line(f"e{i}") for i in range(7)))
+def test_trim_leaves_a_linked_target_and_its_neighbours_alone(home):
+    """The trimmed file is written in the cache directory, never beside a target."""
+    notes = home / "notes"
+    notes.mkdir()
+    target = notes / "dictation.jsonl"
+    target.write_text("".join(line(f"e{i}") for i in range(7)))
+    (notes / "dictation.jsonl.tmp").write_text("a backup")
     cache(home).mkdir(parents=True)
-    (cache(home) / "history.jsonl").symlink_to(elsewhere)
+    (cache(home) / "history.jsonl").symlink_to(target)
     t.TranscriptionHistory(max_entries=4)
-    assert (cache(home) / "history.jsonl").is_symlink()
     assert [e["text"] for e in entries(home)] == ["e3", "e4", "e5", "e6"]
-    assert not (home / "elsewhere.jsonl.tmp").exists()
+    assert len(target.read_text().splitlines()) == 7
+    assert sorted(p.name for p in notes.iterdir()) == [
+        "dictation.jsonl", "dictation.jsonl.tmp",
+    ]
+    assert (notes / "dictation.jsonl.tmp").read_text() == "a backup"
+
+
+def test_trim_leaves_an_existing_tmp_file_alone(home):
+    write_history(home, "".join(line(f"e{i}") for i in range(7)))
+    (cache(home) / "history.jsonl.tmp").write_text("not ours")
+    t.TranscriptionHistory(max_entries=4)
+    assert (cache(home) / "history.jsonl.tmp").read_text() == "not ours"
+    assert len(lines(home)) == 4
+
+
+def test_trim_keeps_a_file_with_no_good_line(home):
+    """Nothing readable: better left for a person than emptied."""
+    write_history(home, "".join(f"garbage {i}\n" for i in range(7)))
+    t.TranscriptionHistory(max_entries=4)
+    assert len(lines(home)) == 7
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads anything")
+def test_entry_after_a_partial_line_in_a_write_only_file(home):
+    """The end can't be read: a new line is started anyway."""
+    write_history(home, line("good") + '{"timestamp": "2026-01-01T00:0')
+    path = cache(home) / "history.jsonl"
+    path.chmod(0o200)
+    try:
+        t.TranscriptionHistory().add("after the crash")
+    finally:
+        path.chmod(0o600)
+    assert t.TranscriptionHistory().get_last() == "after the crash"
+
+
+def test_entry_that_is_no_json_does_not_raise(home):
+    history = t.TranscriptionHistory()
+    history.add(object())
+    assert not (cache(home) / "history.jsonl").exists()
+
+
+def test_entry_in_an_empty_file_starts_at_the_top(home):
+    write_history(home, "")
+    t.TranscriptionHistory().add("first")
+    assert [e["text"] for e in entries(home)] == ["first"]

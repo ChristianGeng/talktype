@@ -26,9 +26,9 @@ import platform
 import queue
 import re
 import shutil
-import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -182,23 +182,35 @@ class TranscriptionHistory:
         if raw is not None and raw != text:
             entry["raw"] = raw
         self._last = entry
-        data = (json.dumps(entry) + "\n").encode("utf-8")
-        # A crash in the middle of a write leaves half a line; start on a
-        # new one, or this entry is glued to it and lost too. Read apart
-        # from the append, so a file that can't be read is still written.
         try:
-            with open(self.history_file, "rb") as f:
-                f.seek(-1, os.SEEK_END)
-                if f.read(1) != b"\n":
-                    data = b"\n" + data
-        except OSError:
-            pass  # no file, an empty one, or not readable
-        try:
+            data = (json.dumps(entry) + "\n").encode("utf-8")
+            if not self._ends_a_line():
+                data = b"\n" + data
             with open(self.history_file, "ab") as f:
                 f.write(data)
             self._maybe_trim()
         except Exception:
             pass  # Don't crash on history write failure
+
+    def _ends_a_line(self) -> bool:
+        """Whether the next entry may start right at the end of the file.
+
+        A crash in the middle of a write leaves half a line; the next
+        entry must start on a new one, or it is glued to it and lost too.
+        Read apart from the append, so a file that can't be read is still
+        written; then a blank line, which costs nothing, is safer.
+        """
+        try:
+            if self.history_file.stat().st_size == 0:
+                return True
+        except OSError:
+            return True  # no file yet
+        try:
+            with open(self.history_file, "rb") as f:
+                f.seek(-1, os.SEEK_END)
+                return f.read(1) == b"\n"
+        except OSError:
+            return False
 
     def get_last(self) -> str | None:
         """Get last transcription text."""
@@ -236,26 +248,29 @@ class TranscriptionHistory:
         try:
             with open(self.history_file, "r", encoding="utf-8", errors="replace") as f:
                 lines = f.readlines()
-            if len(lines) > keep * 1.5:  # Only trim when 50% over
-                # Into a new file that replaces the old one when complete:
-                # an interrupted trim must not leave the history empty.
-                # Through a link to its target, with the file's mode.
-                target = self.history_file.resolve()
-                tmp = target.with_name(target.name + ".tmp")
-                try:
-                    with open(tmp, "w", encoding="utf-8") as f:
-                        # Broken lines take no place: a half-written
-                        # entry must not push out the last good one.
-                        good = [
-                            line if line.endswith("\n") else line + "\n"
-                            for line in lines
-                            if self._entry_text(line) is not None
-                        ]
-                        f.writelines(good[-keep:])
-                    tmp.chmod(stat.S_IMODE(target.stat().st_mode))
-                    os.replace(tmp, target)
-                finally:
-                    tmp.unlink(missing_ok=True)
+            if len(lines) <= keep * 1.5:  # Only trim when 50% over
+                return
+            # Broken lines take no place: a half-written entry must not
+            # push out the last good one.
+            good = [
+                line if line.endswith("\n") else line + "\n"
+                for line in lines
+                if self._entry_text(line) is not None
+            ]
+            if not good:
+                return  # nothing readable: leave it for a person to look at
+            # Into a new private file (0600, unique, in the cache directory)
+            # that replaces the old one when complete: an interrupted trim
+            # must not leave the history empty.
+            fd, tmp = tempfile.mkstemp(
+                dir=self.cache_dir, prefix="history.", suffix=".tmp"
+            )
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.writelines(good[-keep:])
+                os.replace(tmp, self.history_file)
+            finally:
+                Path(tmp).unlink(missing_ok=True)
         except Exception:
             pass
 
