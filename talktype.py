@@ -131,6 +131,9 @@ class TranscriptionHistory:
         self.pending_audio = self.cache_dir / "pending.wav"
         self._last: dict | None = None
         self._ensure_dir()
+        # A lowered limit (0 above all) holds from the start, not from the
+        # first dictation: get_last() reads this file.
+        self._maybe_trim()
 
     def _ensure_dir(self):
         """Create the cache directory, readable by this user only.
@@ -158,14 +161,18 @@ class TranscriptionHistory:
             entry["raw"] = raw
         self._last = entry
         data = (json.dumps(entry) + "\n").encode("utf-8")
+        # A crash in the middle of a write leaves half a line; start on a
+        # new one, or this entry is glued to it and lost too. Read apart
+        # from the append, so a file that can't be read is still written.
         try:
-            with open(self.history_file, "ab+") as f:
-                # A crash in the middle of a write leaves half a line; start
-                # on a new one, or this entry is glued to it and lost too.
-                if f.seek(0, os.SEEK_END):
-                    f.seek(-1, os.SEEK_END)
-                    if f.read(1) != b"\n":
-                        data = b"\n" + data
+            with open(self.history_file, "rb") as f:
+                f.seek(-1, os.SEEK_END)
+                if f.read(1) != b"\n":
+                    data = b"\n" + data
+        except OSError:
+            pass  # no file, an empty one, or not readable
+        try:
+            with open(self.history_file, "ab") as f:
                 f.write(data)
             self._maybe_trim()
         except Exception:
@@ -198,9 +205,16 @@ class TranscriptionHistory:
                 lines = f.readlines()
             keep = max(self.max_entries, 0)
             if len(lines) > keep * 1.5:  # Only trim when 50% over
-                with open(self.history_file, "w", encoding="utf-8") as f:
-                    # Not lines[-keep:]: with keep 0 that is every line.
-                    f.writelines(lines[len(lines) - keep:])
+                # Into a new file that replaces the old one when complete:
+                # an interrupted trim must not leave the history empty.
+                tmp = self.history_file.with_name(self.history_file.name + ".tmp")
+                try:
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        # Not lines[-keep:]: with keep 0 that is every line.
+                        f.writelines(lines[len(lines) - keep:])
+                    os.replace(tmp, self.history_file)
+                finally:
+                    tmp.unlink(missing_ok=True)
         except Exception:
             pass
 

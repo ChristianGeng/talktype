@@ -260,3 +260,48 @@ def test_read_only_cache_parent_does_not_stop_the_start(home):
         assert not cache(home).exists()
     finally:
         (home / ".cache").chmod(0o700)
+
+
+# --- a history written before this start -------------------------------------
+
+
+def test_limit_zero_drops_an_old_history_at_start(home):
+    """The re-paste key must not paste an old text after the limit went to 0."""
+    write_history(home, line("from before"))
+    assert t.TranscriptionHistory(max_entries=0).get_last() is None
+    assert lines(home) == []
+
+
+def test_lowered_limit_trims_at_start(home):
+    write_history(home, "".join(line(f"entry {i}") for i in range(7)))
+    t.TranscriptionHistory(max_entries=4)
+    assert [e["text"] for e in entries(home)] == [
+        "entry 3", "entry 4", "entry 5", "entry 6",
+    ]
+
+
+def test_interrupted_trim_keeps_the_history(home, monkeypatch):
+    """The trimmed lines replace the file only when they are all written."""
+    write_history(home, "".join(line(f"entry {i}") for i in range(6)))
+    history = t.TranscriptionHistory(max_entries=4)
+
+    def killed(src, dst):
+        raise OSError("killed during the trim")
+
+    monkeypatch.setattr(t.os, "replace", killed)
+    history.add("entry 6")
+    assert [e["text"] for e in entries(home)] == [f"entry {i}" for i in range(7)]
+    assert sorted(p.name for p in cache(home).iterdir()) == ["history.jsonl"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads anything")
+def test_write_only_history_still_gets_entries(home):
+    """Appending needs only write access, as before the partial-line check."""
+    write_history(home, line("one"))
+    path = cache(home) / "history.jsonl"
+    path.chmod(0o200)
+    try:
+        t.TranscriptionHistory().add("two")
+    finally:
+        path.chmod(0o600)
+    assert [e["text"] for e in entries(home)] == ["one", "two"]
