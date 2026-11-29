@@ -171,3 +171,24 @@ def test_streamed_chunks_reach_a_vte_terminal_while_speaking(
     assert reads(log)[-1][0] - typed < 1.0  # input is not frozen
 
     wait_for(lambda: t.pyperclip.paste() == "from before the recording", 5)
+
+
+def test_the_final_paste_reaches_a_vte_terminal_and_restores_the_clipboard(
+    monkeypatch, terminal
+):
+    """paste_text with the real xprop, xclip and xdotool (#103)."""
+    window, log = terminal
+    monkeypatch.setattr(t, "target_window", window)
+    monkeypatch.setattr(t, "_last_paste_time", 0.0)
+    t.pyperclip.copy("from before the recording")
+
+    assert t.is_terminal_window(window)
+    t.paste_text(" Grüße aus Köln")
+
+    # Ctrl+Shift+V pasted the text, not the clipboard from before, and the
+    # restore after a second waited for the terminal to read it.
+    wait_for(lambda: b"\x1b[201~" in b"".join(d for _, d in reads(log)))
+    assert b"".join(d for _, d in reads(log)) == (
+        b"\x1b[200~" + " Grüße aus Köln".encode() + b"\x1b[201~"
+    )
+    wait_for(lambda: t.pyperclip.paste() == "from before the recording", 5)
