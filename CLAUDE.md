@@ -69,10 +69,10 @@ TALKTYPE_EXPECT_BEAUPY=3 xvfb-run -a uv run --python 3.13 --with 'beaupy<4' pyte
 emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
 ```
 
-- `talktype` imports pynput, which needs an X display, so test modules that
-  import `talktype` skip themselves without `DISPLAY`. Run pytest under
+- `talktype.app` imports pynput, which needs an X display, so test modules
+  that import it skip themselves without `DISPLAY`. Run pytest under
   `xvfb-run`, or a run that passes may have skipped most tests.
-- Importing `talktype` also imports sounddevice, which initialises
+- Importing `talktype.app` also imports sounddevice, which initialises
   PortAudio. PortAudio 19.7 (Ubuntu 26.04) fails that when no PulseAudio
   server answers (`PulseAudio_Initialize: Can't connect to server`), so CI
   starts one before the tests. Any server that speaks the PulseAudio
@@ -128,7 +128,7 @@ The Python modules form the `talktype/` package. `talktype/__init__.py`
 stays empty, so importing `talktype.streaming` or `talktype.nemotron`
 loads neither pynput, sounddevice nor X11
 (`tests/test_package_imports.py`); `talktype/__main__.py` makes
-`python -m talktype` run the app like the `talktype` command.
+`uv run python -m talktype` run the app like the `talktype` command.
 
 - **`talktype/app.py`** — the client and the `talktype` entry point
   (`talktype.app:main`): argument and config parsing, hotkey listeners

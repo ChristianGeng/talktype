@@ -105,7 +105,7 @@ talktype  # the setup wizard runs on first start
 ```bash
 git clone https://github.com/ChristianGeng/talktype.git && cd talktype
 uv run --extra local talktype      # run from the checkout
-xvfb-run -a uv run pytest -q       # tests (talktype imports pynput, which needs X)
+xvfb-run -a uv run pytest -q       # tests (talktype.app imports pynput, which needs X)
 emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit   # talktype.el
 ```
 
@@ -1070,6 +1070,11 @@ systemctl --user enable --now whisper-server
 
 Adjust `WorkingDirectory` to your clone and the `uv` path to yours
 (`command -v uv`).
+
+A unit written before TalkType became a package runs `whisper_server.py`,
+which is now `talktype/whisper_server.py`: change its `ExecStart` to the
+line above, then run `systemctl --user daemon-reload` and
+`systemctl --user restart whisper-server`.
 
 ### API Endpoints
 

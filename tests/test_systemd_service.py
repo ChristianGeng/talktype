@@ -99,7 +99,9 @@ def test_without_talktype_on_path_runs_the_package(home, systemctl, monkeypatch)
     sw.install_systemd_service({})
     unit = unit_text(home)
     assert exec_start(unit) == "ExecStart=/opt/py/bin/python3 -m talktype"
-    assert "WorkingDirectory=/src\n" in unit
+    assert "\nEnvironment=PYTHONPATH=/src\n" in unit
+    # Devin Review on #109: relative config paths resolve in home, as before
+    assert "WorkingDirectory" not in unit
 
 
 def test_paths_with_a_space_are_quoted(home, systemctl, monkeypatch):
@@ -109,7 +111,15 @@ def test_paths_with_a_space_are_quoted(home, systemctl, monkeypatch):
     sw.install_systemd_service({})
     unit = unit_text(home)
     assert exec_start(unit) == 'ExecStart="/home/me/My Tools/bin/python3" -m talktype'
-    assert "WorkingDirectory=/home/me/My Code\n" in unit
+    assert '\nEnvironment="PYTHONPATH=/home/me/My Code"\n' in unit
+
+
+def test_the_checkout_path_is_quoted_for_environment(home, systemctl, monkeypatch):
+    monkeypatch.setattr(sw.shutil, "which", lambda cmd: None)
+    monkeypatch.setattr(sys, "executable", "/usr/bin/python3")
+    monkeypatch.setattr(sw, "__file__", '/home/me/50%$ "q"\\/talktype/setup_wizard.py')
+    sw.install_systemd_service({})
+    assert '\nEnvironment="PYTHONPATH=/home/me/50%%$ \\"q\\"\\\\"\n' in unit_text(home)
 
 
 def test_talktype_command_with_a_space_is_quoted(home, systemctl, monkeypatch):

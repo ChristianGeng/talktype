@@ -343,6 +343,20 @@ def systemd_quote(arg: str) -> str:
     return '"' + arg.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def systemd_env(assignment: str) -> str:
+    """Quote one Environment= assignment by systemd's rules.
+
+    % is doubled so systemd takes it literally instead of as a specifier;
+    $ stays, Environment= expands no variables. An assignment with
+    whitespace, quotes or backslashes is put in double quotes with \\ and
+    \" escaped.
+    """
+    assignment = assignment.replace("%", "%%")
+    if not any(c.isspace() or c in "\"'\\" for c in assignment):
+        return assignment
+    return '"' + assignment.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def install_systemd_service(config: dict):
     """Install TalkType as a systemd user service."""
     service_dir = Path.home() / ".config" / "systemd" / "user"
@@ -351,15 +365,17 @@ def install_systemd_service(config: dict):
     # Find talktype command - works whether installed with `uv tool install`
     # or run from source
     talktype_cmd = shutil.which("talktype")
-    working_directory = ""
+    python_path = ""
     if talktype_cmd:
         cmd_parts = [talktype_cmd]
     else:
-        # Fallback: current Python runs the package of this checkout;
-        # -m finds it in the working directory.
+        # Fallback: current Python runs the package of this checkout, found
+        # through PYTHONPATH. The working directory stays the default (home),
+        # where relative paths in the config (api_key_command, vocabulary)
+        # have always been resolved.
         cmd_parts = [sys.executable, "-m", "talktype"]
         checkout = str(Path(__file__).resolve().parent.parent)
-        working_directory = "WorkingDirectory=" + checkout.replace("%", "%%") + "\n"
+        python_path = "Environment=" + systemd_env("PYTHONPATH=" + checkout) + "\n"
     exec_start = " ".join(systemd_quote(part) for part in cmd_parts)
 
     # Settings come from the config file, so editing it and restarting the
@@ -378,7 +394,7 @@ PartOf=graphical-session.target
 [Service]
 Type=simple
 ExecStart={exec_start}
-{working_directory}Restart=on-failure
+{python_path}Restart=on-failure
 RestartSec=5
 Environment=PYTHONUNBUFFERED=1
 
