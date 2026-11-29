@@ -165,9 +165,7 @@ def test_terminal_by_wm_class(monkeypatch, linux, output, terminal):
     assert t.is_terminal_window(WINDOW) is terminal
 
 
-@pytest.mark.parametrize(
-    "fake", [failing, missing], ids=["bad-window", "missing"]
-)
+@pytest.mark.parametrize("fake", [failing, missing], ids=["bad-window", "missing"])
 def test_no_terminal_without_an_answer(monkeypatch, linux, fake):
     xprop(monkeypatch, fake)
     assert t.is_terminal_window(WINDOW) is False
@@ -192,9 +190,7 @@ def test_window_classes_are_the_quoted_names_in_lower_case(
     assert t.window_classes(WINDOW) == classes
 
 
-@pytest.mark.parametrize(
-    "fake", [failing, missing], ids=["bad-window", "missing"]
-)
+@pytest.mark.parametrize("fake", [failing, missing], ids=["bad-window", "missing"])
 def test_no_window_classes_without_an_answer(monkeypatch, linux, fake):
     xprop(monkeypatch, fake)
     assert t.window_classes(WINDOW) == ()
@@ -208,7 +204,8 @@ def test_no_window_classes_without_an_answer(monkeypatch, linux, fake):
         (XTERM, True, False),  # no Ctrl+Shift+V paste
         (URXVT, True, False),
         (KITTY, True, False),  # its own route
-        (b'WM_CLASS(STRING) = "steam", "Steam"\n', True, False),  # "st" in "steam", #113
+        # "st" in "steam": #113
+        (b'WM_CLASS(STRING) = "steam", "Steam"\n', True, False),
     ],
 )
 def test_terminal_by_substring_paste_terminal_exactly(
@@ -251,6 +248,23 @@ def test_kitty_socket_gets_the_pid_of_the_focused_window(monkeypatch, linux):
     assert t.kitty_socket() == "unix:/run/kitty-1980726.sock"
 
 
+# === window_is_kitty ===
+
+
+@pytest.mark.parametrize(
+    "output, kitty", [(KITTY, True), (XTERM, False), (EMACS, False), (NO_CLASS, False)]
+)
+def test_kitty_window_by_wm_class(monkeypatch, linux, output, kitty):
+    xprop(monkeypatch, output)
+    assert t.window_is_kitty(WINDOW) is kitty
+
+
+@pytest.mark.parametrize("fake", [failing, missing], ids=["bad-window", "missing"])
+def test_no_kitty_window_without_an_answer(monkeypatch, linux, fake):
+    xprop(monkeypatch, fake)
+    assert t.window_is_kitty(WINDOW) is False
+
+
 # === window_is_emacs ===
 
 
@@ -262,9 +276,7 @@ def test_emacs_frame_by_wm_class(monkeypatch, linux, output, emacs):
     assert t.window_is_emacs(WINDOW) is emacs
 
 
-@pytest.mark.parametrize(
-    "fake", [failing, missing], ids=["bad-window", "missing"]
-)
+@pytest.mark.parametrize("fake", [failing, missing], ids=["bad-window", "missing"])
 def test_no_emacs_frame_without_an_answer(monkeypatch, linux, fake):
     xprop(monkeypatch, fake)
     assert t.window_is_emacs(WINDOW) is False
