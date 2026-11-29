@@ -95,6 +95,8 @@ def pick(keys, cursor_index=0):
         # if no result comes; after the menu has returned, extra keys do
         # nothing.
         for _ in range(3):
+            if child.poll() is not None:  # it died: show what it printed
+                break
             os.write(primary, b"".join(keys))
             out += read_until(primary, b"RESULT=", 5)
             if b"RESULT=" in out:
