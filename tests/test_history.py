@@ -1,0 +1,262 @@
+"""TranscriptionHistory with real files in a temporary home (#102).
+
+Every other test uses a fake history; these write history.jsonl and
+pending.wav under a temporary HOME, never the user's ~/.cache/talktype.
+"""
+
+import io
+import json
+import os
+import stat
+import time
+
+import pytest
+
+if not os.environ.get("DISPLAY"):
+    pytest.skip(
+        "talktype imports pynput, which needs an X display", allow_module_level=True
+    )
+
+import talktype as t  # noqa: E402
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    """A temporary HOME; Path.home() follows it."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    return tmp_path
+
+
+def cache(home):
+    return home / ".cache" / "talktype"
+
+
+def lines(home):
+    return (cache(home) / "history.jsonl").read_text(encoding="utf-8").splitlines()
+
+
+def entries(home):
+    return [json.loads(line) for line in lines(home)]
+
+
+def wav(data=b"RIFF....WAVEfmt fake audio"):
+    return io.BytesIO(data)
+
+
+# --- entries -----------------------------------------------------------------
+
+
+def test_entry_is_written_with_raw(home):
+    t.TranscriptionHistory().add("GPT-4 works", raw="gpt 4 works")
+    (entry,) = entries(home)
+    assert entry["text"] == "GPT-4 works"
+    assert entry["raw"] == "gpt 4 works"
+    assert entry["timestamp"]
+
+
+@pytest.mark.parametrize("raw", [None, "same text"])
+def test_raw_is_left_out_when_it_adds_nothing(home, raw):
+    t.TranscriptionHistory().add("same text", raw=raw)
+    (entry,) = entries(home)
+    assert entry["text"] == "same text"
+    assert "raw" not in entry
+
+
+def test_non_ascii_text_is_kept(home):
+    t.TranscriptionHistory().add("Grüße, Straße")
+    assert t.TranscriptionHistory().get_last() == "Grüße, Straße"
+
+
+# --- get_last ----------------------------------------------------------------
+
+
+def test_get_last_is_the_newest_entry(home):
+    history = t.TranscriptionHistory()
+    history.add("first")
+    history.add("second")
+    assert history.get_last() == "second"
+
+
+def test_get_last_reads_the_file_in_a_new_instance(home):
+    """The recovery key after a restart: nothing in memory, the file has it."""
+    t.TranscriptionHistory().add("before the restart")
+    assert t.TranscriptionHistory().get_last() == "before the restart"
+
+
+def test_get_last_without_a_history_is_none(home):
+    assert t.TranscriptionHistory().get_last() is None
+
+
+def test_get_last_with_an_empty_file_is_none(home):
+    history = t.TranscriptionHistory()
+    history.history_file.write_text("")
+    assert history.get_last() is None
+
+
+# --- trimming ----------------------------------------------------------------
+
+
+def test_trimmed_to_the_limit_once_half_over(home):
+    """Trimming rewrites the file, so it waits until it is 50% over the limit."""
+    history = t.TranscriptionHistory(max_entries=4)
+    for i in range(6):
+        history.add(f"entry {i}")
+    assert len(lines(home)) == 6  # 1.5 x the limit: not yet
+    history.add("entry 6")
+    assert [e["text"] for e in entries(home)] == [
+        "entry 3",
+        "entry 4",
+        "entry 5",
+        "entry 6",
+    ]
+    assert t.TranscriptionHistory().get_last() == "entry 6"
+
+
+def test_limit_zero_keeps_no_file_entries(home):
+    """`history.limit: 0` keeps nothing on disk; the last text stays in memory."""
+    history = t.TranscriptionHistory(max_entries=0)
+    history.add("one")
+    history.add("two")
+    assert lines(home) == []
+    assert history.get_last() == "two"
+
+
+# --- broken lines ------------------------------------------------------------
+
+
+def write_history(home, text):
+    cache(home).mkdir(parents=True, exist_ok=True)
+    (cache(home) / "history.jsonl").write_text(text, encoding="utf-8")
+
+
+def line(text):
+    return json.dumps({"timestamp": "2026-01-01T00:00:00", "text": text}) + "\n"
+
+
+def test_get_last_skips_a_broken_last_line(home):
+    write_history(home, line("good") + "not json at all\n")
+    assert t.TranscriptionHistory().get_last() == "good"
+
+
+def test_get_last_skips_a_partial_last_line(home):
+    """A crash in the middle of a write leaves half a line without a newline."""
+    write_history(home, line("good") + '{"timestamp": "2026-01-01T00:0')
+    assert t.TranscriptionHistory().get_last() == "good"
+
+
+@pytest.mark.parametrize(
+    "entry", [{"timestamp": "x"}, {"text": None}, {"text": 4}, ["text"]]
+)
+def test_get_last_skips_a_line_without_text(home, entry):
+    write_history(home, line("good") + json.dumps(entry) + "\n")
+    assert t.TranscriptionHistory().get_last() == "good"
+
+
+def test_entry_after_a_partial_line_is_readable(home):
+    """A new entry starts on its own line, not glued to the broken one."""
+    write_history(home, line("good") + '{"timestamp": "2026-01-01T00:0')
+    t.TranscriptionHistory().add("after the crash")
+    assert t.TranscriptionHistory().get_last() == "after the crash"
+    assert json.loads(lines(home)[-1])["text"] == "after the crash"
+
+
+def test_broken_line_in_the_middle_is_left_alone(home):
+    write_history(home, line("one") + "garbage\n" + line("two"))
+    history = t.TranscriptionHistory()
+    assert history.get_last() == "two"
+    history.add("three")
+    assert lines(home)[1] == "garbage"
+    assert history.get_last() == "three"
+
+
+# --- the directory -----------------------------------------------------------
+
+
+def mode(path):
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+def test_directory_is_created_for_this_user_only(home):
+    t.TranscriptionHistory()
+    assert mode(cache(home)) == 0o700
+
+
+def test_existing_directory_is_tightened(home):
+    cache(home).mkdir(parents=True)
+    cache(home).chmod(0o755)
+    t.TranscriptionHistory()
+    assert mode(cache(home)) == 0o700
+
+
+# --- pending audio -----------------------------------------------------------
+
+
+def test_pending_audio_survives_a_new_instance(home):
+    buffer = wav(b"recorded audio")
+    t.TranscriptionHistory().save_pending_audio(buffer)
+    assert buffer.tell() == 0  # rewound for the transcription that follows
+    assert t.TranscriptionHistory().get_pending_audio() == b"recorded audio"
+
+
+def test_pending_audio_is_gone_after_a_clear(home):
+    t.TranscriptionHistory().save_pending_audio(wav())
+    history = t.TranscriptionHistory()
+    history.clear_pending_audio()
+    assert history.get_pending_audio() is None
+    assert not (cache(home) / "pending.wav").exists()
+    assert t.TranscriptionHistory().get_pending_audio() is None
+
+
+def test_clear_without_pending_audio_is_fine(home):
+    t.TranscriptionHistory().clear_pending_audio()
+
+
+def test_new_recording_replaces_the_pending_one(home):
+    history = t.TranscriptionHistory()
+    history.save_pending_audio(wav(b"older and longer"))
+    history.save_pending_audio(wav(b"newer"))
+    assert history.get_pending_audio() == b"newer"
+
+
+def test_pending_audio_older_than_an_hour_is_dropped(home):
+    history = t.TranscriptionHistory()
+    history.save_pending_audio(wav())
+    old = time.time() - 3601
+    os.utime(history.pending_audio, (old, old))
+    assert history.get_pending_audio() is None
+    assert not history.pending_audio.exists()
+
+
+# --- a cache directory that can't be written ---------------------------------
+
+
+def blocked(home):
+    """~/.cache/talktype is a file, so the directory can't be made (even as root)."""
+    (home / ".cache").mkdir()
+    cache(home).write_text("in the way")
+
+
+def test_unwritable_cache_does_not_stop_the_start(home, capsys):
+    blocked(home)
+    history = t.TranscriptionHistory()
+    assert str(cache(home)) in capsys.readouterr().out
+    history.add("still recoverable", raw="still recoverable")
+    assert history.get_last() == "still recoverable"  # from memory
+    buffer = wav(b"audio")
+    history.save_pending_audio(buffer)
+    assert buffer.tell() == 0
+    assert history.get_pending_audio() is None
+    history.clear_pending_audio()
+    assert cache(home).read_text() == "in the way"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
+def test_read_only_cache_parent_does_not_stop_the_start(home):
+    (home / ".cache").mkdir(mode=0o500)
+    try:
+        history = t.TranscriptionHistory()
+        history.add("kept in memory")
+        assert history.get_last() == "kept in memory"
+        assert not cache(home).exists()
+    finally:
+        (home / ".cache").chmod(0o700)

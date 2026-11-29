@@ -138,7 +138,14 @@ class TranscriptionHistory:
         It holds the dictated text and the last failed recording; an
         existing one made with the default umask is tightened too.
         """
-        self.cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            self.cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError as e:
+            # Start anyway: the last text is kept in memory, and every
+            # write below already survives a failure.
+            print(f"⚠️  History not saved: cannot create {self.cache_dir} "
+                  f"({e.strerror or e})")
+            return
         try:
             self.cache_dir.chmod(0o700)
         except OSError:
@@ -150,9 +157,16 @@ class TranscriptionHistory:
         if raw is not None and raw != text:
             entry["raw"] = raw
         self._last = entry
+        data = (json.dumps(entry) + "\n").encode("utf-8")
         try:
-            with open(self.history_file, "a", encoding="utf-8") as f:
-                f.write(json.dumps(entry) + "\n")
+            with open(self.history_file, "ab+") as f:
+                # A crash in the middle of a write leaves half a line; start
+                # on a new one, or this entry is glued to it and lost too.
+                if f.seek(0, os.SEEK_END):
+                    f.seek(-1, os.SEEK_END)
+                    if f.read(1) != b"\n":
+                        data = b"\n" + data
+                f.write(data)
             self._maybe_trim()
         except Exception:
             pass  # Don't crash on history write failure
@@ -165,10 +179,16 @@ class TranscriptionHistory:
         try:
             with open(self.history_file, "r", encoding="utf-8") as f:
                 lines = f.readlines()
-                if lines:
-                    return json.loads(lines[-1])["text"]
         except Exception:
-            pass
+            return None
+        # The newest entry that parses: skip a broken or half-written line.
+        for line in reversed(lines):
+            try:
+                text = json.loads(line)["text"]
+            except Exception:
+                continue
+            if isinstance(text, str):
+                return text
         return None
 
     def _maybe_trim(self):
@@ -176,9 +196,11 @@ class TranscriptionHistory:
         try:
             with open(self.history_file, "r", encoding="utf-8") as f:
                 lines = f.readlines()
-            if len(lines) > self.max_entries * 1.5:  # Only trim when 50% over
+            keep = max(self.max_entries, 0)
+            if len(lines) > keep * 1.5:  # Only trim when 50% over
                 with open(self.history_file, "w", encoding="utf-8") as f:
-                    f.writelines(lines[-self.max_entries:])
+                    # Not lines[-keep:]: with keep 0 that is every line.
+                    f.writelines(lines[len(lines) - keep:])
         except Exception:
             pass
 

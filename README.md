@@ -255,7 +255,10 @@ reached the window in part before something failed (retry would write
 that part twice), and a kept one expires after an hour. It lives in `~/.cache/talktype/pending.wav`,
 where you can also listen to it; that directory is readable by you only. Text
 that was transcribed but not written (Emacs refused it) is in the history
-instead, for the re-paste key.
+(`~/.cache/talktype/history.jsonl`, the last `history.limit` texts)
+instead, for the re-paste key. When that directory can't be created,
+TalkType says so at start and runs without it: re-paste has only the last
+text of the session, and retry has nothing.
 
 The undo key (`hotkeys.undo`, or `--undo-hotkey`) removes the last
 dictation, for when it came out wrong and you would rather say it again.
