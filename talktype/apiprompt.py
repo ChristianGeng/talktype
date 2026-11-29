@@ -6,7 +6,7 @@ Mistral's Voxtral takes `context_bias` instead, one form field per term,
 and refuses (HTTP 400) a list that doesn't fit beside the audio. Custom
 servers (whisper_server.py) get nothing. No X11 or network here: this only
 decides which form fields an OpenAI-compatible request carries, for
-talktype.py and bench/asr_compare.py alike.
+talktype/app.py and bench/asr_compare.py alike.
 
 Unverified against the live APIs: Mistral's `context_bias` (named so in its
 docs) and whether OpenRouter passes `prompt` on in a multipart request.
@@ -21,7 +21,7 @@ PROMPT_CHARS = 600
 CONTEXT_BIAS_TERMS = 100
 
 
-# What makes talktype.py send the OpenAI form (model, language, json).
+# What makes talktype/app.py send the OpenAI form (model, language, json).
 OPENAI_PATTERNS = (
     "/v1/audio/transcriptions",
     "/v1/audio/",

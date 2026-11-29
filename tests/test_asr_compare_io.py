@@ -204,7 +204,7 @@ def test_the_replacements_come_with_the_profile_on_top(tmp_path, monkeypatch):
 
 
 def test_api_and_api_vocab_read_the_key_once(tmp_path, monkeypatch, capsys):
-    import apikey
+    from talktype import apikey
 
     config = tmp_path / "config.yaml"
     config.write_text(

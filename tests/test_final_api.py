@@ -15,8 +15,8 @@ if not os.environ.get("DISPLAY"):
 from test_nemotron_pending import LOUD, QUIET, PendingHistory, no_speech, run  # noqa: E402,F401
 from test_replacements_session import ChunkStream, env  # noqa: E402,F401
 
-import apikey  # noqa: E402
-import talktype as t  # noqa: E402
+from talktype import apikey  # noqa: E402
+import talktype.app as t  # noqa: E402
 
 URL = "https://api.openai.com/v1/audio/transcriptions"
 SECRET = "sk-test-0123456789"

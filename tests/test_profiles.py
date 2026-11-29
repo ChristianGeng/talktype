@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-import profiles
+from talktype import profiles
 
 
 def test_mappings_merge_key_by_key_at_every_depth():

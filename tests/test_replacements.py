@@ -1,6 +1,6 @@
 import pytest
 
-from replacements import Replacer, parse
+from talktype.replacements import Replacer, parse
 
 LIST = {
     "onyx": "onnx",

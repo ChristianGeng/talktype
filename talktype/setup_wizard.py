@@ -15,8 +15,8 @@ from beaupy import select
 import yaml
 import time
 
-import wizard_config
-from keynames import hotkey_label, hotkey_name, same_key
+from talktype import wizard_config
+from talktype.keynames import hotkey_label, hotkey_name, same_key
 
 console = Console()
 CONFIG_PATH = Path.home() / ".config" / "talktype" / "config.yaml"
@@ -119,7 +119,7 @@ def run_wizard() -> dict:
     console.rule("[cyan]Step 1 of 4: Mode[/cyan]", style="dim")
 
     mode_options = [
-        "Local Server    \u2192 Your whisper_server.py",
+        "Local Server    \u2192 Your Whisper server",
         "Cloud API       \u2192 Groq, OpenAI, etc.",
         "Local Model     \u2192 Standalone (slower startup)",
     ]
@@ -293,7 +293,7 @@ def run_wizard() -> dict:
 
     # PATH tip
     if not shutil.which("talktype"):
-        venv_bin = Path(__file__).parent / "venv" / "bin"
+        venv_bin = Path(__file__).parent.parent / "venv" / "bin"
         console.print()
         console.print(Panel(
             f"[yellow]Tip:[/yellow] To run [bold]talktype[/bold] from anywhere:\n\n"
@@ -343,6 +343,18 @@ def systemd_quote(arg: str) -> str:
     return '"' + arg.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+# What the unit runs when no `talktype` command is on PATH: talktype.app
+# from the checkout given as the first argument. Not `-m talktype` with
+# PYTHONPATH or WorkingDirectory: PYTHONPATH splits a path with ":", a
+# working directory in the checkout would move relative config paths
+# (api_key_command, vocabulary) out of home, and with home as the working
+# directory a stray ~/talktype.py would come first on sys.path.
+FALLBACK_LAUNCHER = (
+    "import sys; sys.path.insert(0, sys.argv.pop(1)); sys.argv[0] = 'talktype'; "
+    "from talktype.app import main; main()"
+)
+
+
 def install_systemd_service(config: dict):
     """Install TalkType as a systemd user service."""
     service_dir = Path.home() / ".config" / "systemd" / "user"
@@ -354,9 +366,10 @@ def install_systemd_service(config: dict):
     if talktype_cmd:
         cmd_parts = [talktype_cmd]
     else:
-        # Fallback: use current Python + talktype.py
-        talktype_path = Path(__file__).parent / "talktype.py"
-        cmd_parts = [sys.executable, str(talktype_path)]
+        # Fallback: current Python runs the package of this checkout, which
+        # goes first on sys.path as one argument (FALLBACK_LAUNCHER).
+        checkout = str(Path(__file__).resolve().parent.parent)
+        cmd_parts = [sys.executable, "-c", FALLBACK_LAUNCHER, checkout]
     exec_start = " ".join(systemd_quote(part) for part in cmd_parts)
 
     # Settings come from the config file, so editing it and restarting the

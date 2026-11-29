@@ -2,8 +2,8 @@
 
 import pytest
 
-import numerals
-import replacements
+from talktype import numerals
+from talktype import replacements
 
 EN = numerals.Numerals("en")
 
