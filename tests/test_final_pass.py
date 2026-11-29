@@ -151,6 +151,7 @@ def env(monkeypatch):
     monkeypatch.setattr(t, "history", history)
     for name in ("show_status", "set_terminal_title", "beep_success", "beep_error"):
         monkeypatch.setattr(t, name, lambda *a, **k: None)
+    monkeypatch.setattr(t, "READY_PAUSE_S", 0)
     return argparse.Namespace(
         config=config,
         audio=audio.flatten(),
@@ -181,12 +182,7 @@ def assert_received(received, expected):
 
 
 def finish(env, session=None):
-    sleep = t.time.sleep
-    t.time.sleep = lambda s: None  # the pause before READY
-    try:
-        t.transcribe_and_paste(env.audio, session)
-    finally:
-        t.time.sleep = sleep
+    t.transcribe_and_paste(env.audio, session)
 
 
 def test_whisper_finishes_from_the_open_sentence(env, capsys):
@@ -248,11 +244,7 @@ def test_a_one_word_last_sentence_is_written(env):
     assert (session.typed, session.offset, session.window) == (["Hello", "there."], OPEN_SENTENCE, [])
     audio = env.audio[: OPEN_SENTENCE + int(0.3 * t.SAMPLE_RATE)]  # stopped 0.3 s after "How"
     env.whisper.says = " How?"
-    t.time.sleep, sleep = (lambda s: None), t.time.sleep
-    try:
-        t.transcribe_and_paste(audio, session)
-    finally:
-        t.time.sleep = sleep
+    t.transcribe_and_paste(audio, session)
     assert_received(env.whisper.received, audio[OPEN_SENTENCE:])
     assert "".join(env.written) == " Hello there. How?"
 

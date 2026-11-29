@@ -87,7 +87,8 @@ def terminal(monkeypatch, events):
     monkeypatch.setattr(t, "history", None)
     for name in ("show_status", "set_terminal_title", "beep_success", "beep_error"):
         monkeypatch.setattr(t, name, lambda *a, **k: None)
-    monkeypatch.setattr(t.time, "sleep", lambda s: None)
+    monkeypatch.setattr(t, "READY_PAUSE_S", 0)
+    monkeypatch.setattr(t, "CLIPBOARD_RESTORE_S", 0)
     return events
 
 
@@ -357,12 +358,14 @@ def test_focus_leaving_between_copy_and_keys_sends_no_keys(terminal, monkeypatch
     focus = [b"0x1"]
     monkeypatch.setattr(t, "get_active_window", lambda: focus[0])
 
-    def sleep(seconds):
-        if seconds == 0.05:  # paste_into_terminal waiting for xclip
-            focus[0] = b"0x2"
+    copy = t.pyperclip.copy
+
+    def copy_then_leave(text):
+        copy(text)
+        focus[0] = b"0x2"  # while paste_into_terminal waits for xclip
 
     session = t.StreamingSession()
-    monkeypatch.setattr(t.time, "sleep", sleep)
+    monkeypatch.setattr(t.pyperclip, "copy", copy_then_leave)
     session.write(" eins")
     session.stop()
     assert session.route == "none"

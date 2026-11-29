@@ -20,6 +20,7 @@ from talktype.keynames import hotkey_label, hotkey_name, same_key
 
 console = Console()
 CONFIG_PATH = Path.home() / ".config" / "talktype" / "config.yaml"
+START_PAUSE_S = 0.3  # after "Starting TalkType...", before it starts
 
 # The key comes from this variable (transcription.api_key_env). A systemd
 # service doesn't see shell exports; api_key_command (e.g. gopass) works there.
@@ -317,7 +318,7 @@ def run_wizard() -> dict:
 
     if run_choice == 0:
         console.print("\n  [bold]Starting TalkType...[/bold]\n")
-        time.sleep(0.3)
+        time.sleep(START_PAUSE_S)
         return config, True  # Run now
 
     elif run_choice == 1:

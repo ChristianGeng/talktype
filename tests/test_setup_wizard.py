@@ -111,7 +111,7 @@ def test_summary_and_config_use_the_x_key_name(press, monkeypatch, tmp_path):
     monkeypatch.setattr(sw, "CONFIG_PATH", tmp_path / "config.yaml")
     monkeypatch.setattr(sw, "select_option", lambda title, options, cursor_index=0: 0)
     monkeypatch.setattr(sw.shutil, "which", lambda cmd: "/usr/bin/talktype")
-    monkeypatch.setattr(sw.time, "sleep", lambda s: None)
+    monkeypatch.setattr(sw, "START_PAUSE_S", 0)
 
     config, run_now = sw.run_wizard()
 
@@ -136,7 +136,7 @@ def wizard(press, monkeypatch, tmp_path):
     monkeypatch.setattr(sw, "CONFIG_PATH", path)
     monkeypatch.setattr(sw, "select_option", lambda title, options, cursor_index=0: 0)
     monkeypatch.setattr(sw.shutil, "which", lambda cmd: "/usr/bin/talktype")
-    monkeypatch.setattr(sw.time, "sleep", lambda s: None)
+    monkeypatch.setattr(sw, "START_PAUSE_S", 0)
 
     def run():
         sw.run_wizard()

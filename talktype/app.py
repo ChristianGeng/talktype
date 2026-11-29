@@ -109,6 +109,9 @@ AUTOSTOP_CHECK_S = 1.0  # how often the watchdog asks recording_guard
 autostop_clock = time.monotonic  # the auto-stop's clock; tests replace it
 last_dictation = undo.LastDictation()  # what the undo key removes
 UNDO_TIMEOUT_S = 1  # for each emacsclient or kitten call of the undo key
+READY_PAUSE_S = 1.5  # the last status stays this long before READY
+CLIPBOARD_RESTORE_S = 1.0  # a session's last paste reads the clipboard first
+EMACS_END_RETRY_S = 0.5  # between tries to close the Emacs dictation region
 # ThinkPads send XF86WakeUp for the Fn key itself, before the key it modifies.
 FN_KEYSYM = 0x1008FF2B
 
@@ -1983,7 +1986,7 @@ class StreamingSession:
             return
         for attempt in range(attempts):
             if attempt:
-                time.sleep(0.5)
+                time.sleep(EMACS_END_RETRY_S)
             if emacs_call("talktype-end"):
                 self.emacs_open = False
                 return
@@ -1994,7 +1997,7 @@ class StreamingSession:
         if self.clipboard is None:
             return
         def restore():
-            time.sleep(1.0)  # let the last paste read the clipboard first
+            time.sleep(CLIPBOARD_RESTORE_S)  # let the last paste read the clipboard first
             try:
                 pyperclip.copy(self.clipboard)
             except Exception:
@@ -2269,7 +2272,7 @@ def transcribe_and_paste(audio: np.ndarray, live: StreamingSession | NemotronSes
         with state_lock:
             state = State.IDLE
         # Reset to ready after a moment
-        time.sleep(1.5)
+        time.sleep(READY_PAUSE_S)
         set_terminal_title("TalkType - Ready")
         show_status("● READY", record_prompt(config))
 

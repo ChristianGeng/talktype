@@ -325,7 +325,7 @@ def test_session_stops_writing_when_emacs_fails_mid_dictation(monkeypatch, recor
     use(monkeypatch, "emacs")
     monkeypatch.setattr(t, "choose_route", lambda: "emacs")
     monkeypatch.setattr(t, "audio_chunks", [])
-    monkeypatch.setattr(t.time, "sleep", lambda s: None)
+    monkeypatch.setattr(t, "EMACS_END_RETRY_S", 0)
     monkeypatch.setattr(t.subprocess, "run", failing_after(runs, 2))
     session = t.StreamingSession()
     session.write(" eins")
@@ -349,7 +349,7 @@ def test_session_retries_closing_the_region(monkeypatch, recorded):
     use(monkeypatch, "emacs")
     monkeypatch.setattr(t, "choose_route", lambda: "emacs")
     monkeypatch.setattr(t, "audio_chunks", [])
-    monkeypatch.setattr(t.time, "sleep", lambda s: None)
+    monkeypatch.setattr(t, "EMACS_END_RETRY_S", 0)
     calls = []
 
     def run(cmd, **kw):

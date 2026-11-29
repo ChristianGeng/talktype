@@ -57,6 +57,11 @@ class ChunkStream:
 
 
 def wait_for(condition):
+    """Wait until a session thread made condition() true.
+
+    It sleeps between looks: time.sleep is the real one, for the test and
+    for the session threads alike (#108).
+    """
     deadline = time.monotonic() + 5
     while not condition():
         assert time.monotonic() < deadline, "timed out"
@@ -79,6 +84,9 @@ def env(monkeypatch):
     monkeypatch.setattr(t, "audio_chunks", [])
     monkeypatch.setattr(t, "nemotron_engine", object(), raising=False)
     monkeypatch.setattr(t.nemotron, "Stream", ChunkStream)
+    # A count left by the last test would let wait_for(fed >= n) pass
+    # before this session's stream exists.
+    ChunkStream.chunks, ChunkStream.fed = [], 0
     written = []
     monkeypatch.setattr(t, "choose_route", lambda: "kitty")
     monkeypatch.setattr(t, "kitty_window", lambda *a: (None, "unix:@kitty", 9))
@@ -91,7 +99,9 @@ def env(monkeypatch):
     monkeypatch.setattr(t, "history", history)
     for name in ("show_status", "set_terminal_title", "beep_success", "beep_error"):
         monkeypatch.setattr(t, name, lambda *a, **k: None)
-    monkeypatch.setattr(t.time, "sleep", lambda s: None)  # the pause before READY
+    # Only the waits after a dictation; every other sleep is real (#108).
+    monkeypatch.setattr(t, "READY_PAUSE_S", 0)
+    monkeypatch.setattr(t, "CLIPBOARD_RESTORE_S", 0)
     return argparse.Namespace(
         config=config, written=written, pasted=pasted, history=history
     )
