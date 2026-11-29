@@ -84,24 +84,32 @@ class Engine:
                 + engines.install_command(engines.extras(["nemotron"]))
             )
         self.og = og
-        config = og.Config(model_dir)
-        config.clear_providers()  # CPU
-        if cpu_threads:
-            options = {"intra_op_num_threads": cpu_threads, "inter_op_num_threads": 1}
-            config.overlay(
-                json.dumps(
-                    {
-                        "model": {
-                            part: {"session_options": options}
-                            for part in ("encoder", "decoder", "joiner")
+        try:
+            config = og.Config(model_dir)
+            config.clear_providers()  # CPU
+            if cpu_threads:
+                options = {"intra_op_num_threads": cpu_threads, "inter_op_num_threads": 1}
+                config.overlay(
+                    json.dumps(
+                        {
+                            "model": {
+                                part: {"session_options": options}
+                                for part in ("encoder", "decoder", "joiner")
+                            }
                         }
-                    }
+                    )
                 )
-            )
-        self.model = og.Model(config)
-        self.tokenizer = og.Tokenizer(self.model)
-        with open(f"{model_dir}/genai_config.json") as f:
-            self.chunk_samples = json.load(f)["model"]["chunk_samples"]
+            self.model = og.Model(config)
+            self.tokenizer = og.Tokenizer(self.model)
+            with open(f"{model_dir}/genai_config.json") as f:
+                self.chunk_samples = json.load(f)["model"]["chunk_samples"]
+        except (RuntimeError, OSError, KeyError, ValueError) as error:
+            # onnxruntime-genai raises RuntimeError for a missing or broken
+            # model file. As SystemExit, like a missing extra, talktype falls
+            # back to another engine with a warning instead of a traceback.
+            raise SystemExit(
+                f"Could not load the Nemotron model in {model_dir}: {error}"
+            ) from error
 
 
 def load(model: str = DEFAULT_MODEL, cpu_threads: int = 4) -> Engine:
@@ -131,10 +139,15 @@ class Stream:
         self._generator.set_runtime_option("lang_id", str(lang_id(language)))
         self._tokens = engine.tokenizer.create_stream()
         self._pending = np.zeros(0, dtype=np.float32)
+        # Trailing whitespace of the text so far, held back: the model writes
+        # "▁" and the language tag as two tokens, which a chunk boundary can
+        # separate, and strip_tags removes the space only together with a tag.
+        self._space = ""
         # Without a lead-in of silence the first seconds of speech are lost
         # (measured: "Hey, I need help with an order" missing from a clip
         # that starts with speech); 0.28 s was enough, one chunk is used.
         self._run(np.zeros(self.chunk, dtype=np.float32))
+        self._space = ""
 
     @property
     def buffered(self) -> int:
@@ -158,7 +171,8 @@ class Stream:
         if len(self._pending):
             text += self._run(self._pending)
             self._pending = np.zeros(0, dtype=np.float32)
-        text += self._decode(self._processor.flush())
+        text += self._decode(self._processor.flush()) + self._space
+        self._space = ""
         return text
 
     def _run(self, chunk: np.ndarray) -> str:
@@ -174,7 +188,10 @@ class Stream:
             tokens = self._generator.get_next_tokens()
             if len(tokens) > 0:
                 text += self._tokens.decode(tokens[0])
-        return strip_tags(text)
+        text = strip_tags(self._space + text)
+        kept = text.rstrip()
+        self._space = text[len(kept) :]
+        return kept
 
 
 def transcribe(engine: Engine, audio: np.ndarray, language: str | None = None) -> str:
