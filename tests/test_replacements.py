@@ -316,3 +316,40 @@ def test_preview_leaves_the_stream_as_it_was(r):
 def test_preview_without_a_list_is_the_text():
     stream = Replacer({}).stream()
     assert stream.preview(" cloud code") == " cloud code"
+
+
+# Found by mutation testing (#107): each test kills a mutant that survived.
+
+
+def test_an_empty_list_is_off():
+    # Off means Stream passes pieces through without holding anything.
+    assert not Replacer({}) and not Replacer()
+    assert Replacer().matches("onyx") == []
+
+
+def test_an_empty_word_is_named_in_the_error():
+    with pytest.raises(
+        ValueError, match="^replacements: an empty word cannot be replaced$"
+    ):
+        parse({"  ": "x"})
+
+
+def test_a_match_that_lower_does_not_map_is_kept():
+    # re.IGNORECASE matches the long s (ſ) with s, but lower() keeps it, so
+    # the matched text is not a key: it stays as it was, whole or streamed.
+    sql = Replacer({"sql": "SQL"})
+    assert sql.apply("ſql and sql") == "ſql and SQL"
+    assert sql.stream().feed("ſql and sql", word_end=True) == "ſql and SQL"
+
+
+def test_a_word_that_ends_with_a_phrase_start_is_not_held(r):
+    # "xcloud" can't begin "cloud code": a phrase starts at a word start.
+    assert r.stream().feed("xcloud", word_end=True) == "xcloud"
+
+
+def test_a_flushed_stream_starts_afresh(r):
+    # flush() forgets the last word, so the next piece is not glued to it.
+    stream = r.stream()
+    assert stream.feed("hello", word_end=True) == "hello"
+    assert stream.flush() == ""
+    assert stream.feed("onyx", word_end=True) == "onnx"

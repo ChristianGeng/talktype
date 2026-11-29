@@ -165,3 +165,46 @@ def test_a_slow_decode_with_words_is_no_pause():
     pause.heard(0.8, words=False)
     assert not pause.heard(0.56, words=True)
     assert pause.quiet == 0.0
+
+
+# Found by mutation testing (#107): each test kills a mutant that survived.
+
+
+def test_normalize_keeps_sharp_s():
+    # lower(), not upper(): upper() would fold ß to SS, so "Straße" and
+    # "STRASSE" would count as the same word.
+    from talktype.streaming import normalize
+
+    assert normalize('"Straße,"') == "straße"
+    assert normalize("STRASSE") != normalize("Straße")
+
+
+def test_sentence_cut_looks_at_the_last_and_the_first_word():
+    # The loop runs over every index: the last word and the first.
+    assert sentence_cut(["Hello", "world."]) == 2
+    assert sentence_cut(["Done.", "and", "then"]) == 1
+
+
+def test_remainder_after_an_inserted_and_a_revised_word():
+    # Whisper inserted "x" and "y" and changed nothing typed: the prefix
+    # check fails, and only the alignment finds where typing goes on.
+    typed = ["a", "b", "c"]
+    assert remainder(typed, ["a", "x", "y", "c", "d"]) == ["d"]
+
+
+def test_remainder_of_a_long_transcript_aligns_on_frequent_words():
+    # autojunk=False: from 200 words on, difflib would treat a word as
+    # common as "the" as junk, so the last match would end before it and
+    # "rock" would be typed twice.
+    words = []
+    for i in range(100):
+        words += ["the", f"w{i}"]
+    typed = words + ["the", "rok"]
+    transcript = words + ["uh", "the", "rock", "rolled"]
+    assert remainder(typed, transcript) == ["rolled"]
+
+
+def test_final_pass_offset_boundaries():
+    # Offset 0 is "no offset", even for Whisper; 1 sample is an offset.
+    assert final_pass("whisper", 0, ["Hi.", "How"], ["How"]) == (0, ["Hi.", "How"])
+    assert final_pass("whisper", 1, ["Hi.", "How"], ["How"]) == (1, ["How"])

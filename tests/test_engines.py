@@ -237,3 +237,89 @@ def test_a_missing_stream_engine_may_fall_back_to_nemotron_with_api():
     )
     assert (choice.stream_engine, choice.final_engine) == ("nemotron", "api")
     assert "api" not in choice.warning.split("Install with:")[1]
+
+
+# Found by mutation testing (#107): each test kills a mutant that survived.
+
+COMMAND = "uv tool install --force 'talktype[{}] @ git+https://github.com/ChristianGeng/talktype'"
+
+
+def test_local_is_always_an_extra():
+    # Whisper is loaded whatever the engines, so local is named even when
+    # nothing is installed and no engine asks for it.
+    assert engines.extras(["parakeet"], installed=lambda extra: False) == [
+        "local",
+        "parakeet",
+    ]
+
+
+def test_the_faster_whisper_message_in_full():
+    assert engines.whisper_missing("CMD") == (
+        "faster-whisper is not installed (the 'local' extra).\n"
+        "Install with: CMD\n"
+        "Or use --api to connect to a Whisper API server."
+    )
+
+
+def test_without_faster_whisper_the_choice_keeps_the_engines():
+    # final_engine unset is the streaming engine, as when it runs.
+    choice = engines.choose(True, "parakeet", None, only())
+    assert choice == engines.Choice(
+        "parakeet",
+        "parakeet",
+        None,
+        engines.whisper_missing(COMMAND.format("local,parakeet")),
+    )
+
+
+def test_without_faster_whisper_nemotron_streaming_needs_no_final_extra():
+    # Nemotron streams without a final pass of another engine, so
+    # final_engine parakeet adds no extra to the command.
+    choice = engines.choose(True, "nemotron", "parakeet", only("nemotron"))
+    assert choice == engines.Choice(
+        "nemotron",
+        "parakeet",
+        None,
+        engines.whisper_missing(COMMAND.format("local,nemotron")),
+    )
+
+
+def test_a_failed_engine_skipped_on_the_way_is_named():
+    choice = engines.choose(
+        True, "parakeet", None, only("local", "nemotron"), failed={"nemotron": "boom"}
+    )
+    assert choice.stream_engine == "whisper"
+    assert choice.warning.splitlines()[0] == (
+        "stream_engine parakeet needs the 'parakeet' extra, which is not installed, "
+        "nemotron failed to load (boom); streaming with whisper instead."
+    )
+
+
+def test_without_streaming_an_unset_final_engine_is_whisper():
+    # Not the (unused) stream_engine.
+    choice = engines.choose(False, "parakeet", None, only("local", "parakeet"))
+    assert choice == engines.Choice("parakeet", "whisper", None, None)
+
+
+def test_each_note_is_a_line_of_its_own():
+    choice = engines.choose(True, "parakeet", "nemotron", only("local"))
+    assert choice.warning == (
+        "final_engine nemotron needs the 'nemotron' extra, which is not installed; "
+        "final_engine whisper instead.\n"
+        "stream_engine parakeet needs the 'parakeet' extra, which is not installed; "
+        "streaming with whisper instead.\n"
+        "Install with: " + COMMAND.format("local,parakeet,nemotron")
+    )
+
+
+def test_whisper_hotwords_count_the_leading_space_and_the_separators():
+    # Counted as faster-whisper sends them, " " + terms joined by spaces; a
+    # list of exactly the budget fits. With characters as tokens: 1 + 29 +
+    # 1 + 29 = 60.
+    budget = engines.WHISPER_HOTWORD_TOKENS
+    assert budget == 60
+    one = ["x" * (budget - 1)]
+    assert engines.whisper_hotwords(one, len) == (one[0], 1)
+    two = ["a" * 29, "b" * 29]
+    assert engines.whisper_hotwords(two, len) == (" ".join(two), 2)
+    assert engines.whisper_hotwords(["x" * budget], len) == (None, 0)

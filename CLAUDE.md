@@ -103,6 +103,23 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
   `talktype.app` a clock of its own. `tests/test_no_global_sleep_patch.py`
   checks this. Clipboard restore threads are named
   `CLIPBOARD_RESTORE_THREAD`; `tests/conftest.py` joins them after each test.
+- Mutation testing (#107), by hand, not in CI: mutmut changes the pure
+  modules one small edit at a time and runs their own tests against each
+  change. `[tool.mutmut]` in `pyproject.toml` lists the modules and the
+  test files; a run takes under a minute and leaves `mutants/`
+  (git-ignored).
+
+  ```bash
+  xvfb-run -a uv run --with mutmut==3.9.0 mutmut run
+  uv run --with mutmut==3.9.0 mutmut results            # the survivors
+  uv run --with mutmut==3.9.0 mutmut show <mutant>      # one survivor's diff
+  ```
+
+  A survivor gets a test that fails on it, or is recorded as equivalent
+  (no input tells it apart); the 65 survivors left after #107 are
+  equivalent, each with its reason in that PR. Delete `mutants/` after
+  changing tests, so the next run starts afresh. A new pure module or test
+  file goes into both lists.
 
 ## Conventions
 

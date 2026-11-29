@@ -251,3 +251,48 @@ def test_dropped_names_the_sections_that_are_not_mappings():
         "recording",
     ]
     assert dropped("text") == dropped({}) == []
+
+
+# Found by mutation testing (#107): each test kills a mutant that survived.
+
+
+def test_the_same_provider_leaves_the_answers_unchanged():
+    # updated() drops the wizard's api_key_env from its own copy of the
+    # answers, not from the caller's nested transcription mapping.
+    existing = {
+        "transcription": {
+            "api_url": OPENAI["api_url"],
+            "api_key_env": "WORK_OPENAI_KEY",
+        }
+    }
+    given = answers(**OPENAI)
+    before = copy.deepcopy(given)
+    updated(existing, given)
+    assert given == before
+
+
+def test_updated_unbinds_with_the_given_comparison():
+    # updated() passes `same` on: XF86_Tools is the record key XF86Tools.
+    same = lambda a, b: a.lower().replace("_", "") == b.lower().replace("_", "")  # noqa: E731
+    existing = {"hotkeys": {"undo": "XF86_Tools"}}
+    given = {"hotkeys": {"record": "XF86Tools"}}
+    assert updated(existing, given, same)["hotkeys"]["undo"] is None
+
+
+def test_clashes_of_a_config_that_is_not_a_mapping_are_none():
+    from talktype.wizard_config import clashes
+
+    assert clashes("text", "f10") == []
+
+
+def test_shown_without_a_url_is_empty():
+    from talktype.wizard_config import shown
+
+    assert shown(None) == "" and shown("") == ""
+
+
+def test_shown_strips_a_password_with_an_at_sign():
+    # The host follows the last @; an @ in the password is part of it.
+    from talktype.wizard_config import shown
+
+    assert shown("https://user:p@ss@api.example.com/v1") == "https://api.example.com/v1"

@@ -351,3 +351,60 @@ def test_release_writes_a_spoken_ordinal():
     stream = EN.stream()
     assert stream.feed("I came twenty first") == "I came"
     assert stream.release() == " 21st"
+
+
+# Found by mutation testing (#107): each test kills a mutant that survived.
+
+
+@pytest.mark.parametrize(
+    "language, word, may",
+    [
+        ("en", "twenty-fo", True),  # a hyphenated number goes on after its "-"
+        ("en", "twenty-", True),  # nothing after the "-" yet
+        ("en", "dupli-fo", False),  # the part before the "-" is no number
+        ("en", "sixx", False),  # an atom, then nothing an atom starts with
+        (
+            "de",
+            "dreißigt",
+            True,
+        ),  # longest atom first: dreißig|t(ausend), not drei|ßigt
+    ],
+)
+def test_may_continue(language, word, may):
+    assert numerals.Numerals(language).may_continue(word) is may
+
+
+def test_a_whole_last_word_that_may_begin_a_number_is_written():
+    # word_end reaches hold_from: "on" is a word here, not "one" cut off.
+    assert EN.stream().feed("turn on", word_end=True) == "turn on"
+    replacer = replacements.Replacer({})
+    chain = numerals.Chain(EN.stream(), replacer.stream())
+    assert chain.feed("turn on", word_end=True) == "turn on"
+
+
+def test_preview_without_an_argument_shows_what_is_held():
+    stream = EN.stream()
+    assert stream.feed("ninety") == ""
+    assert stream.preview() == "90"
+    chain = numerals.Chain(stream, replacements.Replacer({"90": "ninety"}).stream())
+    assert chain.preview() == "ninety"
+
+
+def test_chain_tells_the_replacements_that_held_numbers_end_a_word():
+    # "five" waits in the numbers, so "on" is a whole word: no "onyx" can
+    # come of it, and the replacements write it now.
+    chain = numerals.Chain(
+        EN.stream(), replacements.Replacer({"onyx": "ONNX"}).stream()
+    )
+    assert chain.feed("on five") == "on"
+
+
+def test_chain_release_without_a_held_number_leaves_the_replacements_waiting():
+    # Nothing held in the numbers: the replacements keep "ony", which the
+    # next piece makes "onyx", instead of writing it at the pause.
+    chain = numerals.Chain(
+        EN.stream(), replacements.Replacer({"onyx": "ONNX"}).stream()
+    )
+    assert chain.feed("ony") == ""
+    assert chain.release() == ""
+    assert chain.feed("x") + chain.flush() == "ONNX"

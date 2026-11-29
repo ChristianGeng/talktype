@@ -130,3 +130,34 @@ def test_segments_run_from_the_start_of_the_recording():
     block[:300] = 0.015  # ends segment 0-799 at 0.0092 RMS
     block[300:] = 0.006  # 0.0103 RMS if the block were a segment of its own
     assert not meter.feed(block)
+
+
+# Found by mutation testing (#107): each test kills a mutant that survived.
+
+
+def test_the_defaults_are_60_s_of_silence_and_10_minutes():
+    # AutoStop() as the config's defaults describe it.
+    assert run(AutoStop()) == [(50, "warn"), (60, "stop-silence")]
+    assert run(AutoStop(), speech=set(range(1, 701, 5))) == [(600, "stop-max")]
+
+
+def test_a_block_of_exactly_one_segment_completes_it():
+    # The meter starts with nothing held: the first 800 samples are the
+    # first segment, its last sample included.
+    block = np.zeros(800, np.float32)
+    block[-1] = 1.0  # RMS 0.035 over the segment
+    assert LoudnessMeter(RATE).feed(block)
+
+
+def test_each_segment_counts_on_its_own_in_a_long_block():
+    # One loud segment among ten: averaged over the block it would be
+    # 0.006, under the threshold.
+    block = np.zeros(8000, np.float32)
+    block[1600:2400] = 0.02
+    assert LoudnessMeter(RATE).feed(block)
+
+
+def test_speech_must_be_above_the_threshold():
+    # A segment exactly at the threshold is not speech (0.5 is exact in float32).
+    assert not LoudnessMeter(RATE, threshold=0.5).feed(np.full(800, 0.5, np.float32))
+    assert LoudnessMeter(RATE, threshold=0.5).feed(np.full(800, 0.51, np.float32))
