@@ -22,7 +22,8 @@ The fork uses [uv](https://docs.astral.sh/uv/) only.
 # System packages (Linux): xdotool and xclip type and paste (terminal-paste
 # needs both), xprop (x11-utils) tells which window is focused, libportaudio2
 # records; xvfb, emacs-nox, sakura and shellcheck run the tests. CI installs the same
-# packages; tests/test_docs.py checks that this line lists them all.
+# packages; tests/test_docs.py checks that this line lists them all. CI also
+# installs pulseaudio, for the sound server a desktop already runs (CI_ONLY there).
 sudo apt install xdotool xclip x11-utils libportaudio2 xvfb emacs-nox sakura shellcheck
 
 uv sync                       # project and the dev group (pytest)
@@ -71,6 +72,14 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
 - `talktype` imports pynput, which needs an X display, so test modules that
   import `talktype` skip themselves without `DISPLAY`. Run pytest under
   `xvfb-run`, or a run that passes may have skipped most tests.
+- Importing `talktype` also imports sounddevice, which initialises
+  PortAudio. PortAudio 19.7 (Ubuntu 26.04) fails that when no PulseAudio
+  server answers (`PulseAudio_Initialize: Can't connect to server`), so CI
+  starts one before the tests. Any server that speaks the PulseAudio
+  protocol will do (`pipewire-pulse` too): if `pactl info` reaches one,
+  nothing is needed. Only where none runs (a headless machine, a
+  container), install `pulseaudio` and run
+  `pulseaudio --start --exit-idle-time=-1` before the commands above.
 - With `emacs` and `emacsclient` installed, `tests/test_emacs_e2e.py` runs
   the emacs route against a throwaway headless Emacs server.
 - With `sakura`, `xdotool`, `xclip` and `xprop` installed, `tests/test_terminal_paste_e2e.py`
