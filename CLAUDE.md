@@ -182,14 +182,11 @@ Files in the repository root:
   own, off the key listener; `emacsclient` gets the text, so
   `talktype-undo-last` refuses another dictation.
 - **`apiprompt.py`** — the form of an OpenAI-compatible API request
-  (`is_openai`, `form`) and the vocabulary as its hint
-  (`text.api_vocabulary`, off by default): `fields(url, terms)` gives
-  `prompt` for OpenAI and OpenRouter (whole terms up to `PROMPT_CHARS`)
-  and `context_bias` (one field per term, at most 100) for Mistral, both
-  unverified against the live APIs. `transcribe_api` in `talktype.py`
-  sends `form(…, api_vocabulary_terms())`; `bench/asr_compare.py` (engines
-  `api`, `api-vocab`, run only when named) sends the same form to measure
-  it.
+  (`is_openai`, `form`) and the [vocabulary](README.md#vocabulary) as its
+  hint (`fields`: `prompt` or Mistral's `context_bias`). `transcribe_api`
+  in `talktype.py` sends `form(…, api_vocabulary_terms())`, empty unless
+  `text.api_vocabulary`; `bench/asr_compare.py` (engines `api`,
+  `api-vocab`) sends the same form to measure the hint.
 - **`keynames.py`** — key names as `get_hotkey` accepts them
   (`hotkey_name`, X keysym names such as `XF86Tools`) and their labels;
   shared by `talktype.py` and `setup_wizard.py`, so the wizard can name a

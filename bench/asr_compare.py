@@ -75,19 +75,20 @@ def load_sentences(path: Path = SENTENCES) -> list[dict]:
     return yaml.safe_load(path.read_text(encoding="utf-8"))["sentences"]
 
 
-def profile_path() -> Path | None:
-    """The profile TalkType would read: $TALKTYPE_PROFILE ('none' for none),
-    else profile.yaml next to the config."""
+def profile_path() -> tuple[Path | None, bool]:
+    """The profile TalkType would read, and whether it was named:
+    $TALKTYPE_PROFILE ('none' for none), else profile.yaml next to the config."""
     chosen = os.environ.get("TALKTYPE_PROFILE")
     if chosen is None:
-        return PROFILE
+        return PROFILE, False
     if chosen.strip().lower() in ("", "none"):
-        return None
-    return Path(chosen).expanduser()
+        return None, True
+    return Path(chosen).expanduser(), True
 
 
-def load_config(path: Path = CONFIG, profile: Path | None = None) -> dict:
-    """config.yaml with the profile on top, as TalkType reads them."""
+def load_config(path: Path = CONFIG, profile: Path | None = None, named: bool = False) -> dict:
+    """config.yaml with the profile on top, as TalkType reads them; a named
+    profile that doesn't exist stops, as in TalkType."""
     try:
         config = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except OSError:
@@ -96,28 +97,9 @@ def load_config(path: Path = CONFIG, profile: Path | None = None) -> dict:
         chosen = profiles.read(profile) if profile else None
     except profiles.ProfileError as e:
         raise SystemExit(str(e)) from None
+    if chosen is None and profile and named:
+        raise SystemExit(f"profile {profile} does not exist")
     return profiles.merge(config, chosen.data) if chosen else config
-
-
-def api_request(config: dict, lang: str, vocab: bool) -> tuple[str, dict]:
-    """The URL and form fields TalkType's API mode sends, for one recording."""
-    trans = config.get("transcription") or {}
-    url = trans.get("api_url")
-    if not isinstance(url, str) or not apiprompt.is_openai(url):
-        raise SystemExit(
-            "the api engines need transcription.api_url, an OpenAI-compatible "
-            f"URL such as .../v1/audio/transcriptions; got {url!r}"
-        )
-    terms: list[str] = []
-    if vocab:
-        text = config.get("text") or {}
-        try:
-            terms, _ = replacements.read_vocabulary(
-                text.get("vocabulary"), text.get("vocabulary_files")
-            )
-        except ValueError as e:
-            raise SystemExit(str(e)) from None
-    return url, apiprompt.form(url, trans.get("api_model"), lang, terms)
 
 
 def redacted(url: str) -> str:
@@ -127,8 +109,51 @@ def redacted(url: str) -> str:
     return urllib.parse.urlunsplit((parts.scheme, host, parts.path, "", ""))
 
 
+def api_url(config: dict) -> str:
+    """transcription.api_url; stops unless it is OpenAI-compatible."""
+    url = (config.get("transcription") or {}).get("api_url")
+    if not isinstance(url, str) or not apiprompt.is_openai(url):
+        shown = redacted(url) if isinstance(url, str) else repr(url)
+        raise SystemExit(
+            "the api engines need transcription.api_url, an OpenAI-compatible "
+            f"URL such as .../v1/audio/transcriptions; got {shown}"
+        )
+    return url
+
+
+def api_terms(config: dict) -> list[str]:
+    """The vocabulary for api-vocab; stops if no term would reach the API,
+    so no paid pass repeats the plain api one."""
+    text = config.get("text") or {}
+    try:
+        terms, warnings = replacements.read_vocabulary(
+            text.get("vocabulary"), text.get("vocabulary_files")
+        )
+    except ValueError as e:
+        raise SystemExit(str(e)) from None
+    for warning in warnings:
+        print(f"Warning: {warning}", file=sys.stderr)
+    if not apiprompt.fields(api_url(config), terms)[0]:
+        raise SystemExit(
+            "api-vocab would send no hint (empty vocabulary, or its first term "
+            "too long), so it would only repeat the api engine; nothing sent"
+        )
+    return terms
+
+
+def api_request(config: dict, lang: str, terms: list[str]) -> tuple[str, dict]:
+    """The URL and form fields TalkType's API mode sends, for one recording."""
+    url = api_url(config)
+    model = (config.get("transcription") or {}).get("api_model")
+    return url, apiprompt.form(url, model, lang, terms)
+
+
 def api_engine(config: dict, vocab: bool):
-    """function(audio, lang) -> text through the configured API."""
+    """function(audio, lang) -> text through the configured API.
+
+    Everything that can fail without an upload (URL, vocabulary, key) is
+    checked here, before the first recording is sent or timed.
+    """
     import io
 
     import requests
@@ -138,10 +163,15 @@ def api_engine(config: dict, vocab: bool):
 
     trans = config.get("transcription") or {}
     key = apikey.ApiKey(trans.get("api_key_env"), trans.get("api_key_command"))
-    url = api_request(config, "en", vocab)[0]
+    url = api_url(config)
+    terms = api_terms(config) if vocab else []
     parts = urllib.parse.urlsplit(url)
     if key and parts.scheme != "https" and parts.hostname not in ("localhost", "127.0.0.1", "::1"):
         raise SystemExit("refusing to send the API key over plain http; use https")
+    try:
+        auth = key.auth()  # read once, so no pass times a password store
+    except apikey.ApiKeyError as e:
+        raise SystemExit(f"API key: {e}") from None
 
     def transcribe(audio, lang):
         if not audio.any():
@@ -149,11 +179,7 @@ def api_engine(config: dict, vocab: bool):
         wav = io.BytesIO()
         wavfile.write(wav, SAMPLE_RATE, (audio * 32767).astype(np.int16))
         wav.seek(0)
-        url, data = api_request(config, lang, vocab)
-        try:
-            auth = key.auth()
-        except apikey.ApiKeyError as e:
-            raise SystemExit(f"API key: {e}") from None
+        url, data = api_request(config, lang, terms)
         # requests' messages carry the full URL; name it without credentials.
         try:
             resp = requests.post(
@@ -167,7 +193,11 @@ def api_engine(config: dict, vocab: bool):
             raise SystemExit(f"API request to {redacted(url)} failed: {type(e).__name__}") from None
         if resp.status_code >= 400:
             raise SystemExit(f"API at {redacted(url)} answered HTTP {resp.status_code}")
-        return resp.json().get("text", "").strip()
+        # As transcribe_api: {"text": ...}, else the body as plain text.
+        try:
+            return resp.json().get("text", "").strip()
+        except (ValueError, AttributeError):
+            return resp.text.strip()
 
     return transcribe
 
@@ -280,7 +310,7 @@ def engines(names: list[str]):
             found[f"whisper-{size}"] = whisper
     for name, vocab in (("api", False), ("api-vocab", True)):
         if name in names:
-            found[name] = api_engine(load_config(CONFIG, profile_path()), vocab)
+            found[name] = api_engine(load_config(CONFIG, *profile_path()), vocab)
     return found
 
 
