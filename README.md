@@ -438,7 +438,9 @@ uv run bench/asr_compare.py evaluate ~/talktype-bench --engines api,api-vocab
 
 compares both on the recordings of the engine comparison. The bench reads
 `transcription.api_url`, `api_model` and the API key from `config.yaml`
-with the profile on top (`TALKTYPE_PROFILE` as for TalkType). It uploads
+with the profile on top (`TALKTYPE_PROFILE` as for TalkType); it covers
+OpenAI-format endpoints only, not a custom server such as
+`whisper_server.py`, which gets no hint anyway. It uploads
 every recording, twice, and runs only when you name `api` or `api-vocab`
 in `--engines`. `api-vocab` needs at least one vocabulary term that fits
 the hint; without one the bench stops before it uploads anything. If a

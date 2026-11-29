@@ -72,3 +72,10 @@ def test_openai_compatible_urls():
     for url in (OPENAI, MISTRAL, OPENROUTER):
         assert apiprompt.is_openai(url)
     assert not apiprompt.is_openai("http://localhost:8002/transcribe")
+
+
+def test_an_unparseable_url_is_not_mistral_and_gets_a_prompt():
+    # A config typo must not crash the start-up lines; the request then fails cleanly.
+    url = "http://[::1/v1/audio/transcriptions"
+    assert not apiprompt.is_mistral(url)
+    assert apiprompt.fields(url, ["ONNX"]) == ({"prompt": "Glossary: ONNX."}, 1)

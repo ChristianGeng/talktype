@@ -236,7 +236,10 @@ def load_replacer(path: Path = CONFIG) -> replacements.Replacer:
     """The replacement list of the config with the profile on top, as
     TalkType writes; an empty one without either."""
     config = load_config(path, *profile_path())
-    return replacements.Replacer(replacements.parse(config.get("replacements")))
+    try:
+        return replacements.Replacer(replacements.parse(config.get("replacements")))
+    except ValueError as e:
+        raise SystemExit(str(e)) from None
 
 
 # --- record ------------------------------------------------------------------

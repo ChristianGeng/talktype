@@ -180,6 +180,13 @@ def test_a_broken_config_stops_the_bench_cleanly(tmp_path):
             ac.load_config(config)
 
 
+def test_broken_replacements_stop_the_bench_cleanly(tmp_path):
+    config = tmp_path / "config.yaml"
+    config.write_text("replacements: foo\n")
+    with pytest.raises(SystemExit, match="replacements"):
+        ac.load_replacer(config)
+
+
 def test_an_unparseable_api_url_stops_cleanly():
     with pytest.raises(SystemExit, match="not a valid URL"):
         ac.api_url(

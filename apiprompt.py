@@ -56,7 +56,10 @@ def prompt_text(terms: list[str]) -> str:
 
 
 def is_mistral(url: str) -> bool:
-    host = urllib.parse.urlsplit(url).hostname or ""
+    try:
+        host = urllib.parse.urlsplit(url).hostname or ""
+    except ValueError:  # e.g. an unclosed [: not Mistral; the request fails cleanly
+        return False
     return host == "mistral.ai" or host.endswith(".mistral.ai")
 
 
