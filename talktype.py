@@ -2695,9 +2695,12 @@ class _WindowsLock:
             self._handle = None
 
 
-def acquire_instance_lock():
+LOCK_FILE = Path.home() / ".cache" / "talktype" / "talktype.lock"
+
+
+def acquire_instance_lock(lock_file=None):
     """Ensure only one instance of TalkType runs at a time."""
-    lock_file = Path.home() / ".cache" / "talktype" / "talktype.lock"
+    lock_file = Path(lock_file or LOCK_FILE)
     lock_file.parent.mkdir(parents=True, exist_ok=True)
 
     if SYSTEM == "Windows":
@@ -2720,20 +2723,30 @@ def acquire_instance_lock():
         return _WindowsLock(handle)
     else:
         import fcntl
-        lock_fd = open(lock_file, 'w')
+        # Not 'w': that would empty the running instance's PID before the
+        # lock is even tried, and the refusal could no longer name it.
+        try:
+            lock_fd = open(lock_file, 'a+', errors='replace')
+        except OSError as e:
+            print(f"Cannot open the lock file {lock_file}: {e.strerror}")
+            sys.exit(1)
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            lock_fd.write(str(os.getpid()))
-            lock_fd.flush()
-            return lock_fd
         except BlockingIOError:
-            try:
-                with open(lock_file, 'r') as f:
-                    pid = f.read().strip()
+            lock_fd.seek(0)
+            pid = lock_fd.read().strip()
+            lock_fd.close()
+            if pid.isdigit():
                 print(f"TalkType is already running (PID {pid})")
-            except Exception:
+            else:
                 print("TalkType is already running")
             sys.exit(1)
+        # Ours now: replace what a crashed instance or anything else left.
+        lock_fd.seek(0)
+        lock_fd.truncate()
+        lock_fd.write(str(os.getpid()))
+        lock_fd.flush()
+        return lock_fd
 
 
 def create_listener_handlers(hotkey, recovery_key, retry_key, undo_key):

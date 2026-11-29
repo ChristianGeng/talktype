@@ -1,0 +1,149 @@
+"""The single-instance lock, against a second real process (#104).
+
+Every test uses a lock file under `tmp_path`, never the real
+~/.cache/talktype/talktype.lock, which a running TalkType holds.
+"""
+
+import os
+import signal
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+if not os.environ.get("DISPLAY"):
+    pytest.skip(
+        "talktype imports pynput, which needs an X display", allow_module_level=True
+    )
+
+import talktype as t  # noqa: E402
+
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32", reason="the flock lock is the POSIX one"
+)
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# Takes the lock, says so, and holds it until a line arrives on stdin.
+HOLDER = """
+import sys
+import talktype
+lock = talktype.acquire_instance_lock(sys.argv[1])
+print("locked", flush=True)
+sys.stdin.readline()
+"""
+
+
+@pytest.fixture
+def lock_file(tmp_path):
+    return tmp_path / "cache" / "talktype.lock"
+
+
+@pytest.fixture
+def holder(lock_file):
+    """Start a second TalkType process that holds the lock."""
+    started = []
+
+    def start():
+        proc = subprocess.Popen(
+            [sys.executable, "-c", HOLDER, str(lock_file)],
+            cwd=ROOT,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        started.append(proc)
+        assert proc.stdout.readline().strip() == "locked"
+        return proc
+
+    yield start
+    for proc in started:
+        if proc.poll() is None:
+            proc.kill()
+        proc.communicate()
+
+
+def test_second_instance_is_refused_naming_the_pid(lock_file, holder, capsys):
+    proc = holder()
+
+    with pytest.raises(SystemExit) as exit_info:
+        t.acquire_instance_lock(lock_file)
+
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().out.strip() == (
+        f"TalkType is already running (PID {proc.pid})"
+    )
+    # The refused attempt leaves the running instance's PID in place.
+    assert lock_file.read_text() == str(proc.pid)
+
+
+def test_lock_of_a_crashed_process_is_taken_over(lock_file, holder):
+    proc = holder()
+    proc.send_signal(signal.SIGKILL)
+    proc.wait()
+    assert lock_file.read_text() == str(proc.pid)
+
+    lock = t.acquire_instance_lock(lock_file)
+    try:
+        assert lock_file.read_text() == str(os.getpid())
+    finally:
+        lock.close()
+
+
+def test_lock_is_released_when_the_process_exits(lock_file, holder):
+    proc = holder()
+    proc.communicate("\n")
+    assert proc.returncode == 0
+
+    t.acquire_instance_lock(lock_file).close()
+
+
+def test_closing_the_lock_lets_another_process_take_it(lock_file, holder):
+    t.acquire_instance_lock(lock_file).close()
+
+    proc = holder()
+    assert lock_file.read_text() == str(proc.pid)
+
+
+def test_garbage_in_a_free_lock_file_is_replaced(lock_file):
+    lock_file.parent.mkdir(parents=True)
+    lock_file.write_bytes(b"not a pid\n\xff\x00" * 100)
+
+    lock = t.acquire_instance_lock(lock_file)
+    try:
+        assert lock_file.read_text() == str(os.getpid())
+    finally:
+        lock.close()
+
+
+def test_garbage_in_a_held_lock_file_is_not_shown_as_pid(lock_file, holder, capsys):
+    holder()
+    lock_file.write_bytes(b"not a pid\n\xff")
+
+    with pytest.raises(SystemExit) as exit_info:
+        t.acquire_instance_lock(lock_file)
+
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().out.strip() == "TalkType is already running"
+
+
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0, reason="root opens any file"
+)
+def test_unreadable_lock_file_exits_with_a_message(lock_file, capsys):
+    lock_file.parent.mkdir(parents=True)
+    lock_file.write_text("123")
+    lock_file.chmod(0)
+    try:
+        with pytest.raises(SystemExit) as exit_info:
+            t.acquire_instance_lock(lock_file)
+    finally:
+        lock_file.chmod(0o600)
+
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().out.startswith(f"Cannot open the lock file {lock_file}:")
+
+
+def test_default_lock_file_is_in_the_cache():
+    assert t.LOCK_FILE == Path.home() / ".cache" / "talktype" / "talktype.lock"
