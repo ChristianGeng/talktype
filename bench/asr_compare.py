@@ -103,7 +103,11 @@ def load_config(path: Path = CONFIG, profile: Path | None = None, named: bool = 
         raise SystemExit(str(e)) from None
     if chosen is None and profile and named:
         raise SystemExit(f"profile {profile} does not exist")
-    return profiles.merge(config, chosen.data) if chosen else config
+    merged = profiles.merge(config, chosen.data) if chosen else config
+    for section in ("transcription", "text"):
+        if not isinstance(merged.get(section) or {}, dict):
+            raise SystemExit(f"{section} must be a mapping, got {merged[section]!r}")
+    return merged
 
 
 def redacted(url: str) -> str:
@@ -116,8 +120,11 @@ def redacted(url: str) -> str:
 def api_url(config: dict) -> str:
     """transcription.api_url; stops unless it is OpenAI-compatible."""
     url = (config.get("transcription") or {}).get("api_url")
-    if not isinstance(url, str) or not apiprompt.is_openai(url):
+    try:
         shown = redacted(url) if isinstance(url, str) else repr(url)
+    except ValueError:  # urlsplit: e.g. an unclosed [ in the host
+        raise SystemExit("transcription.api_url is not a valid URL") from None
+    if not isinstance(url, str) or not apiprompt.is_openai(url):
         raise SystemExit(
             "the api engines need transcription.api_url, an OpenAI-compatible "
             f"URL such as .../v1/audio/transcriptions; got {shown}"
@@ -152,7 +159,16 @@ def api_request(config: dict, lang: str, terms: list[str]) -> tuple[str, dict]:
     return url, apiprompt.form(url, model, lang, terms)
 
 
-def api_engine(config: dict, vocab: bool):
+def api_key(config: dict):
+    """The configured API key, read on first use; shared by api and api-vocab,
+    so a key command (a password store) runs once."""
+    import apikey
+
+    trans = config.get("transcription") or {}
+    return apikey.ApiKey(trans.get("api_key_env"), trans.get("api_key_command"))
+
+
+def api_engine(config: dict, vocab: bool, key=None):
     """function(audio, lang) -> text through the configured API.
 
     Everything that can fail without an upload (URL, vocabulary, key) is
@@ -165,8 +181,8 @@ def api_engine(config: dict, vocab: bool):
 
     import apikey
 
-    trans = config.get("transcription") or {}
-    key = apikey.ApiKey(trans.get("api_key_env"), trans.get("api_key_command"))
+    if key is None:
+        key = api_key(config)
     url = api_url(config)
     terms = api_terms(config) if vocab else []
     parts = urllib.parse.urlsplit(url)
@@ -207,8 +223,9 @@ def api_engine(config: dict, vocab: bool):
 
 
 def load_replacer(path: Path = CONFIG) -> replacements.Replacer:
-    """The config's replacement list, or an empty one."""
-    config = load_config(path)
+    """The replacement list of the config with the profile on top, as
+    TalkType writes; an empty one without either."""
+    config = load_config(path, *profile_path())
     return replacements.Replacer(replacements.parse(config.get("replacements")))
 
 
@@ -309,9 +326,12 @@ def engines(names: list[str]):
                 return " ".join(seg.text.strip() for seg in segments).strip()
 
             found[f"whisper-{size}"] = whisper
-    for name, vocab in (("api", False), ("api-vocab", True)):
-        if name in names:
-            found[name] = api_engine(load_config(CONFIG, *profile_path()), vocab)
+    if {"api", "api-vocab"} & set(names):
+        config = load_config(CONFIG, *profile_path())
+        key = api_key(config)
+        for name, vocab in (("api", False), ("api-vocab", True)):
+            if name in names:
+                found[name] = api_engine(config, vocab, key)
     return found
 
 

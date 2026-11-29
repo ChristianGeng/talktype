@@ -146,3 +146,41 @@ def test_a_broken_config_stops_the_bench_cleanly(tmp_path):
     for load in (ac.load_config, ac.load_replacer):
         with pytest.raises(SystemExit, match="mapping"):
             load(config)
+    for section in ("transcription", "text"):
+        config.write_text(f"{section}: foo\n")
+        with pytest.raises(SystemExit, match=f"{section} must be a mapping"):
+            ac.load_config(config)
+
+
+def test_an_unparseable_api_url_stops_cleanly():
+    with pytest.raises(SystemExit, match="not a valid URL"):
+        ac.api_url(
+            {"transcription": {"api_url": "http://[::1/v1/audio/transcriptions"}}
+        )
+
+
+def test_the_replacements_come_with_the_profile_on_top(tmp_path, monkeypatch):
+    config = tmp_path / "config.yaml"
+    config.write_text("replacements: {}\n")
+    profile = tmp_path / "work.yaml"
+    profile.write_text("replacements:\n  onyx: onnx\n")
+    monkeypatch.setenv("TALKTYPE_PROFILE", str(profile))
+    assert ac.load_replacer(config).apply("the onyx model") == "the onnx model"
+
+
+def test_api_and_api_vocab_read_the_key_once(tmp_path, monkeypatch):
+    import apikey
+
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        "transcription:\n"
+        "  api_url: https://api.openai.com/v1/audio/transcriptions\n"
+        "  api_key_command: fake-store show key\n"
+        "text:\n"
+        "  vocabulary: [ONNX]\n"
+    )
+    monkeypatch.setattr(ac, "CONFIG", config)
+    runs = []
+    monkeypatch.setattr(apikey.ApiKey, "_run", lambda self: runs.append(1) or "k")
+    found = ac.engines(["api", "api-vocab"])
+    assert set(found) == {"api", "api-vocab"} and len(runs) == 1
