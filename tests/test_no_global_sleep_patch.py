@@ -69,15 +69,17 @@ def global_sleep_patches(source: str) -> list[int]:
             name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
             if name not in PATCHERS:
                 continue
-            # setattr(target, name, value) / patch.object(target, attribute),
-            # or setattr("a.b.name", value) / patch(target): the first two
-            # places, by position or keyword, never the value.
+            # The target (first, or target=) and, for setattr / delattr /
+            # patch.object of an object, the attribute (second, or name= /
+            # attribute=); never the value, nor patch's or patch.object's
+            # name=, which labels the mock.
             keywords = {k.arg: k.value for k in node.keywords}
             first = node.args[0] if node.args else keywords.get("target")
-            # patch.object's own name= names the mock, not the attribute.
-            second = node.args[1] if len(node.args) > 1 else keywords.get(
-                "attribute" if name == "object" else "name"
-            )
+            second = None
+            if name in ("setattr", "delattr", "object") and not isinstance(first, ast.Constant):
+                second = node.args[1] if len(node.args) > 1 else keywords.get(
+                    "attribute" if name == "object" else "name"
+                )
             if name == "multiple" and is_time(first) and set(keywords) & set(NAMES):
                 lines.append(node.lineno)  # patch.multiple(time, sleep=...)
             elif names_clock(first) or (
@@ -121,6 +123,9 @@ def test_the_check_finds_every_way_of_patching():
     assert global_sleep_patches('mock.patch.multiple("time", sleep=f)')
     assert global_sleep_patches('mock.patch.multiple("talktype.app.time", monotonic=f)')
     assert not global_sleep_patches('mock.patch.multiple("timer", sleep=f)')
+    # talktype.app's own reference to the module, not the module
+    assert not global_sleep_patches('mock.patch("talktype.app.time", name="sleep")')
+    assert not global_sleep_patches('mock.patch("talktype.app.time", "sleep")')
     assert not global_sleep_patches("mock.patch.multiple(time, strftime=f)")
     assert global_sleep_patches('mock.patch.object(target=time, attribute="sleep", name="fake")')
     assert not global_sleep_patches(
