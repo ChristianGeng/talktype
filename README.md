@@ -426,7 +426,7 @@ OpenRouter, a self-hosted OpenAI-compatible gateway) gets it as the
 `prompt` ("Glossary: ONNX, LiveKit."), the first terms up to 600
 characters (whisper-1 reads only the end of a longer prompt); Mistral
 gets it as `context_bias`, the first 100 terms. Only a server in the
-custom format, such as `whisper_server.py`'s `/transcribe`, gets nothing.
+custom format, such as `talktype/whisper_server.py`'s `/transcribe`, gets nothing.
 The start-up lines say how many terms go. Two of these are unverified
 against the live APIs: Mistral's field is named `context_bias` in its
 docs, and OpenRouter lists `prompt`, but whether it passes the field on
@@ -440,7 +440,7 @@ compares both on the recordings of the engine comparison. The bench reads
 `transcription.api_url`, `api_model` and the API key from `config.yaml`
 with the profile on top (`TALKTYPE_PROFILE` as for TalkType); it covers
 OpenAI-format endpoints only, not a custom server such as
-`whisper_server.py`, which gets no hint anyway. It uploads
+`talktype/whisper_server.py`, which gets no hint anyway. It uploads
 every recording, twice, and runs only when you name `api` or `api-vocab`
 in `--engines`. `api-vocab` needs at least one vocabulary term that fits
 the hint; without one the bench stops before it uploads anything. If a
@@ -1017,7 +1017,7 @@ loaded in memory, so TalkType connects instantly.
 | Mode | Startup | Memory | Best for |
 |------|---------|--------|----------|
 | Direct (`talktype`) | ~3-5 s (loads model) | Uses RAM while running | Occasional use |
-| Server (`whisper_server.py`) | Instant | Server keeps model loaded | Heavy use, multiple apps |
+| Server (`talktype/whisper_server.py`) | Instant | Server keeps model loaded | Heavy use, multiple apps |
 
 The server runs from a clone, with uv:
 
@@ -1025,7 +1025,7 @@ The server runs from a clone, with uv:
 git clone https://github.com/ChristianGeng/talktype.git && cd talktype
 
 # Terminal 1 — the server (defaults to CUDA; add --device cpu without a GPU)
-uv run --extra local --extra server whisper_server.py --model base
+uv run --extra local --extra server -m talktype.whisper_server --model base
 
 # Terminal 2 — TalkType against it
 talktype --api http://localhost:8002/transcribe
@@ -1034,15 +1034,15 @@ talktype --api http://localhost:8002/transcribe
 ### Server Options
 
 ```bash
-uv run --extra local --extra server whisper_server.py --help
+uv run --extra local --extra server -m talktype.whisper_server --help
 
 # Examples:
-uv run --extra local --extra server whisper_server.py --model small   # Better accuracy
-uv run --extra local --extra server whisper_server.py --port 8080     # Different port
-uv run --extra local --extra server whisper_server.py --device cpu    # Force CPU
+uv run --extra local --extra server -m talktype.whisper_server --model small   # Better accuracy
+uv run --extra local --extra server -m talktype.whisper_server --port 8080     # Different port
+uv run --extra local --extra server -m talktype.whisper_server --device cpu    # Force CPU
 
 # Environment variables also work:
-WHISPER_MODEL=large-v3 WHISPER_DEVICE=cuda uv run --extra local --extra server whisper_server.py
+WHISPER_MODEL=large-v3 WHISPER_DEVICE=cuda uv run --extra local --extra server -m talktype.whisper_server
 ```
 
 ### Running the Server as a Service (Linux)
@@ -1056,7 +1056,7 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory=%h/talktype
-ExecStart=%h/.local/bin/uv run --extra local --extra server whisper_server.py --model base
+ExecStart=%h/.local/bin/uv run --extra local --extra server -m talktype.whisper_server --model base
 Restart=on-failure
 RestartSec=5
 

@@ -21,7 +21,7 @@ if not os.environ.get("DISPLAY"):
 
 from test_auto_stop_recording import KEY, FakeStream, recorder  # noqa: F401
 
-import talktype as t
+import talktype.app as t
 
 OPENING_S = 0.6  # longer than hold_ms (500)
 

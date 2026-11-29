@@ -44,7 +44,7 @@ uv run --extra local talktype --setup         # re-run the setup wizard
 
 # Whisper API server (defaults to CUDA; add --device cpu without a GPU),
 # and TalkType against it
-uv run --extra local --extra server whisper_server.py --model base
+uv run --extra local --extra server -m talktype.whisper_server --model base
 uv run talktype --api http://localhost:8002/transcribe
 ```
 
@@ -102,11 +102,16 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
 - uv only: no other installers, virtualenv tools or bare interpreter calls,
   in code, docs or instructions. Use `uv run python -c …` for one-off
   snippets.
+- Modules go into the `talktype/` package, never the repository root
+  (`tests/test_packaging.py`). Import them as `from talktype import
+  streaming`; tests that patch the app's globals use
+  `import talktype.app as t`.
 - Commit subjects: at most 50 characters, imperative mood ("Add …",
   "Fix …"). Explain why in the body.
 - CI must stay green: both commands above pass before a PR is ready.
 - New behaviour comes with tests (pytest, and ERT for `talktype.el`).
-  Keep logic that can be tested without audio or X11 in its own module, as
+  Keep logic that can be tested without audio or X11 in its own module in
+  `talktype/`, as
   `apikey.py`, `engines.py`, `profiles.py`, `streaming.py`, `numerals.py`,
   `replacements.py`, `hotkey.py`, `autostop.py`, `undo.py` and
   `wizard_config.py` do.
@@ -119,28 +124,32 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
 
 ## Architecture
 
-Files in the repository root:
+The Python modules form the `talktype/` package. `talktype/__init__.py`
+stays empty, so importing `talktype.streaming` or `talktype.nemotron`
+loads neither pynput, sounddevice nor X11
+(`tests/test_package_imports.py`); `talktype/__main__.py` makes
+`python -m talktype` run the app like the `talktype` command.
 
-- **`talktype.py`** — the client and the `talktype` entry point
-  (`talktype:main`): argument and config parsing, hotkey listeners
+- **`talktype/app.py`** — the client and the `talktype` entry point
+  (`talktype.app:main`): argument and config parsing, hotkey listeners
   (pynput, X keysyms on Linux), recording (sounddevice), transcription
   (local faster-whisper, Parakeet, Nemotron or an HTTP API), speech and
   hallucination checks, window focus, paste and the stream routes,
   `StreamingSession` / `NemotronSession`, `TranscriptionHistory`
   (`~/.cache/talktype/history.jsonl`, pending audio in
   `~/.cache/talktype/pending.wav`), and the single-instance lock.
-- **`apikey.py`** — `ApiKey`, the [API key](README.md#api-key) the API
+- **`talktype/apikey.py`** — `ApiKey`, the [API key](README.md#api-key) the API
   mode sends as a Bearer token, from `api_key_env` or the first line of
   `api_key_command`, read on the first request (not at start), kept in
   memory, forgotten on 401/403; `ApiKeyError` messages never contain it.
-- **`profiles.py`** — the [profile](README.md#profiles) merged on top of
+- **`talktype/profiles.py`** — the [profile](README.md#profiles) merged on top of
   `config.yaml`: `merge` (mappings deep, other values replaced) and `read`
   (resolves a link once, so name and data come from one file; validates
-  it). `load_config_file()` in `talktype.py` picks the file and turns a
+  it). `load_config_file()` in `talktype/app.py` picks the file and turns a
   `ProfileError` into a config error; `tests/conftest.py` sets
   `TALKTYPE_PROFILE=none` so a developer's own profile never reaches the
   tests.
-- **`engines.py`** — which engines run (`choose`): a configured
+- **`talktype/engines.py`** — which engines run (`choose`): a configured
   `stream_engine` or `final_engine` whose extra is missing falls back to
   an installed one (stream: nemotron, else parakeet, else whisper; final:
   whisper) with a warning naming the full `uv tool install` command;
@@ -148,9 +157,9 @@ Files in the repository root:
   `importlib.util.find_spec`, without importing the engines. `final_engine`
   may also be `api` (`FINAL_ENGINES`; what it does is in the README's
   [Local streaming, the API after you stop](README.md#local-streaming-the-api-after-you-stop));
-  `uses_api_after_stop()` and `api_endpoint()` in `talktype.py` decide
+  `uses_api_after_stop()` and `api_endpoint()` in `talktype/app.py` decide
   where those requests go.
-- **`streaming.py`** — which words of a growing transcript are safe to
+- **`talktype/streaming.py`** — which words of a growing transcript are safe to
   type (stable prefix, sentence cut, remainder) and which form the
   unsettled tail (`tail`), and where the final pass after streaming starts
   (`final_pass`: from the open sentence for Whisper and Parakeet) and
@@ -159,7 +168,7 @@ Files in the repository root:
   engine-independent. Both stream engines report word start times
   (Whisper's passes ask faster-whisper for `word_timestamps`), so
   `StreamingSession` moves its offset to the open sentence for either.
-- **`numerals.py`** — `text.numbers`: spoken numbers as digits through
+- **`talktype/numerals.py`** — `text.numbers`: spoken numbers as digits through
   text2num's `alpha2digit`, in `transcription.language` (`LANGUAGES`: en,
   de, the ones whose `CONNECTORS` and `ATOMS` are listed; off otherwise).
   `Stream` holds back the number words and
@@ -167,64 +176,68 @@ Files in the repository root:
   become one, so streamed output equals converting the whole text;
   `Chain` feeds it into the replacements stream. `release()` writes what
   is held after a pause (`NemotronSession`, once `streaming.Pause` counts
-  `NUMBER_PAUSE_S` of decoded audio without words); the stream goes on. `talktype.py` writes through `written_form()` (whole texts) and
+  `NUMBER_PAUSE_S` of decoded audio without words); the stream goes on. `talktype/app.py` writes through `written_form()` (whole texts) and
   `text_stream()` (pieces): numbers first, then replacements.
-- **`replacements.py`** — the config's `replacements:` (heard → written),
+- **`talktype/replacements.py`** — the config's `replacements:` (heard → written),
   applied to streamed and final text before it is written; `Stream` holds
   back only words that may still match, and `Stream.preview` shows a tail
   with them without changing the stream. The
   [vocabulary](README.md#vocabulary) is read by `read_vocabulary` and
   turned into replacements `lower(term) → term` by `vocabulary`;
-  `build_replacer()` in `talktype.py` merges both, the replacements
+  `build_replacer()` in `talktype/app.py` merges both, the replacements
   winning, and `config.vocabulary` keeps the terms themselves. With
   `text.hotwords`, `load_hotwords()` turns them into Whisper's `hotwords`
   (`engines.whisper_hotwords()`: whole terms within the prompt budget),
   passed to every `whisper_model.transcribe` call (`tests/test_hotwords.py`
   checks the source for that).
-- **`hotkey.py`** — `PressGate` (ignores key auto-repeat) and `RecordKey`
+- **`talktype/hotkey.py`** — `PressGate` (ignores key auto-repeat) and `RecordKey`
   (the record modes); no pynput or X11 dependencies.
-- **`autostop.py`** — `AutoStop`, when a recording stops by itself
+- **`talktype/autostop.py`** — `AutoStop`, when a recording stops by itself
   (silence, maximum length, warning, held key), and `LoudnessMeter`, speech
   in the audio fed block by block; no pynput, X11 or sounddevice dependencies. A watchdog thread in
-  `talktype.py` asks it once per second and stops through the record
+  `talktype/app.py` asks it once per second and stops through the record
   key's stop path, never from the audio callback. Also `peak_level`
   (the loudest 50 ms segment, as `has_speech()` measures it) and
   `silence_reason`, the cause in every NO SPEECH line.
-- **`undo.py`** — `LastDictation`, what the undo key removes: the last
+- **`talktype/undo.py`** — `LastDictation`, what the undo key removes: the last
   dictation's routes, kitty window, the text written (after
   replacements; its length is the DEL count, a line break refuses),
   keys pressed since, and the refusals; no pynput or X11 dependencies.
-  `talktype.py` runs the whole undo under `state_lock` in a thread of its
+  `talktype/app.py` runs the whole undo under `state_lock` in a thread of its
   own, off the key listener; `emacsclient` gets the text, so
   `talktype-undo-last` refuses another dictation.
-- **`apiprompt.py`** — the form of an OpenAI-compatible API request
+- **`talktype/apiprompt.py`** — the form of an OpenAI-compatible API request
   (`is_openai`, `form`) and the [vocabulary](README.md#vocabulary) as its
   hint (`fields`: `prompt` or Mistral's `context_bias`). `transcribe_api`
-  in `talktype.py` sends `form(…, api_vocabulary_terms())`, empty unless
+  in `talktype/app.py` sends `form(…, api_vocabulary_terms())`, empty unless
   `text.api_vocabulary`; `bench/asr_compare.py` (engines `api`,
   `api-vocab`) sends the same form to measure the hint.
-- **`keynames.py`** — key names as `get_hotkey` accepts them
+- **`talktype/keynames.py`** — key names as `get_hotkey` accepts them
   (`hotkey_name`, X keysym names such as `XF86Tools`) and their labels;
-  shared by `talktype.py` and `setup_wizard.py`, so the wizard can name a
+  shared by `talktype/app.py` and `setup_wizard.py`, so the wizard can name a
   key without importing the app.
-- **`parakeet.py`** — NVIDIA Parakeet TDT through onnx-asr (extra
+- **`talktype/parakeet.py`** — NVIDIA Parakeet TDT through onnx-asr (extra
   `parakeet`); re-transcribes the recording on each streaming pass.
-- **`nemotron.py`** — NVIDIA Nemotron streaming through onnxruntime-genai
+- **`talktype/nemotron.py`** — NVIDIA Nemotron streaming through onnxruntime-genai
   (extra `nemotron`); each 560 ms chunk is decoded once, no
   re-transcription.
+- **`talktype/setup_wizard.py`** — first-run wizard (mode, hotkey by key press,
+  model, language, optional systemd user service); writes the config.
+  `wizard_config.py` (`updated`, `clashes`, `shown`) is its config logic
+  without a terminal; what a re-run keeps is in the README's
+  [First Run](README.md#first-run--setup-wizard).
+- **`talktype/whisper_server.py`** — FastAPI server (extra `server`) that
+  keeps a Whisper model loaded: `/health`, `/stats`, `/transcribe`,
+  `/docs`; run as `-m talktype.whisper_server`.
+
+In the repository root:
+
 - **`talktype.el`** — Emacs side of the emacs route: `talktype-begin`,
   `talktype-append`, `talktype-set-tail`, `talktype-replace-region`,
   `talktype-end`, called via `emacsclient --eval`. The tail is a second
   overlay at the end of the dictation overlay; append and replace work
   before it, and `talktype-end` deletes it inside the change group before
   remembering the text for `talktype-undo-last`.
-- **`setup_wizard.py`** — first-run wizard (mode, hotkey by key press,
-  model, language, optional systemd user service); writes the config.
-  `wizard_config.py` (`updated`, `clashes`, `shown`) is its config logic
-  without a terminal; what a re-run keeps is in the README's
-  [First Run](README.md#first-run--setup-wizard).
-- **`whisper_server.py`** — FastAPI server (extra `server`) that keeps a
-  Whisper model loaded: `/health`, `/stats`, `/transcribe`, `/docs`.
 - **`install.sh`** — Linux installer: system packages per distro
   (apt/dnf/pacman/zypper), uv via the official installer if missing, then
   `uv tool install --force --managed-python --python 3.13 'talktype[<extras>] @ git+…'`
@@ -330,6 +343,6 @@ development:
 
 - **Server not answering**: `curl http://localhost:8002/health`.
 - **Port 8002 in use**: `lsof -i :8002`, or
-  `uv run --extra local --extra server whisper_server.py --port 8003`.
+  `uv run --extra local --extra server -m talktype.whisper_server --port 8003`.
 - **Wayland**: pynput needs X11; use an X11 session or `GDK_BACKEND=x11`.
 - **Stale environment**: `uv sync --reinstall`.

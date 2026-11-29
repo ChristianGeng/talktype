@@ -14,7 +14,7 @@ if not os.environ.get("DISPLAY"):
 
 from rich.console import Console  # noqa: E402
 
-import setup_wizard as sw  # noqa: E402
+from talktype import setup_wizard as sw  # noqa: E402
 
 SYSTEMCTL_CALLS = [
     ["systemctl", "--user", "daemon-reload"],
@@ -92,14 +92,14 @@ def test_systemctl_reloads_reenables_and_restarts(home, systemctl, monkeypatch):
     assert systemctl.calls == SYSTEMCTL_CALLS
 
 
-def test_without_talktype_on_path_runs_talktype_py(home, systemctl, monkeypatch):
+def test_without_talktype_on_path_runs_the_package(home, systemctl, monkeypatch):
     monkeypatch.setattr(sw.shutil, "which", lambda cmd: None)
     monkeypatch.setattr(sys, "executable", "/opt/py/bin/python3")
     monkeypatch.setattr(sw, "__file__", "/src/talktype/setup_wizard.py")
     sw.install_systemd_service({})
-    assert exec_start(unit_text(home)) == (
-        "ExecStart=/opt/py/bin/python3 /src/talktype/talktype.py"
-    )
+    unit = unit_text(home)
+    assert exec_start(unit) == "ExecStart=/opt/py/bin/python3 -m talktype"
+    assert "WorkingDirectory=/src\n" in unit
 
 
 def test_paths_with_a_space_are_quoted(home, systemctl, monkeypatch):
@@ -107,9 +107,9 @@ def test_paths_with_a_space_are_quoted(home, systemctl, monkeypatch):
     monkeypatch.setattr(sys, "executable", "/home/me/My Tools/bin/python3")
     monkeypatch.setattr(sw, "__file__", "/home/me/My Code/talktype/setup_wizard.py")
     sw.install_systemd_service({})
-    assert exec_start(unit_text(home)) == (
-        'ExecStart="/home/me/My Tools/bin/python3" "/home/me/My Code/talktype/talktype.py"'
-    )
+    unit = unit_text(home)
+    assert exec_start(unit) == 'ExecStart="/home/me/My Tools/bin/python3" -m talktype'
+    assert "WorkingDirectory=/home/me/My Code\n" in unit
 
 
 def test_talktype_command_with_a_space_is_quoted(home, systemctl, monkeypatch):

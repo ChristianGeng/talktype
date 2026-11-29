@@ -1,4 +1,4 @@
-from nemotron import AUTO, lang_id, strip_tags
+from talktype.nemotron import AUTO, lang_id, strip_tags
 
 
 def test_lang_id_plain_and_regional_codes():
@@ -25,7 +25,7 @@ def test_buffered_is_the_audio_not_decoded_yet():
     # The rest of a feed shorter than a chunk waits for the next (#93).
     import numpy as np
 
-    from nemotron import Stream
+    from talktype.nemotron import Stream
 
     stream = Stream.__new__(Stream)  # no model: decoding is stubbed
     stream.chunk = 4

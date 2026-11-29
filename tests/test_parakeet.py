@@ -1,4 +1,4 @@
-from parakeet import group_words
+from talktype.parakeet import group_words
 
 
 def test_group_words_joins_subword_tokens():
