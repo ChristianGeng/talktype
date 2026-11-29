@@ -3,11 +3,11 @@
 Each test runs setup_wizard.select_option in a child process on a
 pseudo-terminal and types keys into it, so the real beaupy draws the menu
 and reads the keys. CI runs this file with beaupy 4 and again with
-``--with 'beaupy<4'``.
+``--with 'beaupy<4'``; TALKTYPE_EXPECT_BEAUPY (the major version) makes
+sure each run got the beaupy it meant to test.
 """
 
 import os
-import pty
 import select
 import subprocess
 import sys
@@ -21,6 +21,8 @@ if not os.environ.get("DISPLAY"):
         "setup_wizard imports pynput, which needs an X display",
         allow_module_level=True,
     )
+
+pty = pytest.importorskip("pty")  # Unix only
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -77,9 +79,10 @@ def pick(keys, cursor_index=0):
         out = read_until(primary, b"gamma", 30)
         assert b"gamma" in out, out.decode(errors="replace")
         time.sleep(0.3)
-        for key in keys:
-            os.write(primary, key)
-            time.sleep(0.2)
+        # One write: yakh switches the terminal to raw mode for each read,
+        # which flushes input that arrived between reads (TCSAFLUSH). Keys
+        # read together are split up and handed out one by one.
+        os.write(primary, b"".join(keys))
         out += read_until(primary, b"RESULT=", 10)
         out += read_until(primary, b"\n", 2)
         child.wait(10)
@@ -108,3 +111,20 @@ def test_ctrl_c_raises_keyboard_interrupt():
 
 def test_escape_raises_keyboard_interrupt():
     assert pick([ESC]) == "interrupt"
+
+
+def test_runs_the_expected_beaupy():
+    expected = os.environ.get("TALKTYPE_EXPECT_BEAUPY")
+    if not expected:
+        pytest.skip("TALKTYPE_EXPECT_BEAUPY not set")
+    version = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import importlib.metadata as m; print(m.version('beaupy'))",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert version.split(".")[0] == expected, version

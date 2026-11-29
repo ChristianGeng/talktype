@@ -82,7 +82,9 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
 - The wizard supports beaupy 3 and 4 (#74), so CI runs its tests once
   with each. `tests/test_wizard_select.py` drives the real beaupy menu on
   a pseudo-terminal. A local `uv.lock` keeps the beaupy it resolved
-  first; `uv lock --upgrade-package beaupy` gets beaupy 4.
+  first; `uv lock --upgrade-package beaupy` gets beaupy 4. CI sets
+  `TALKTYPE_EXPECT_BEAUPY` (3 or 4), and the tests fail if another major
+  version is installed.
 - Tests for the optional engines (`parakeet`, `nemotron`) do not need the
   models or their extras.
 
