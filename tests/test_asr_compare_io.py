@@ -84,31 +84,48 @@ def test_evaluate_scores_and_writes_the_csv(tmp_path, monkeypatch, capsys):
     assert "fake" in out and "25.0%" in out and "0.0%" in out and "1/1" in out
 
 
-def test_evaluate_keeps_the_results_when_an_engine_stops_halfway(tmp_path, monkeypatch):
-    # #99: an API failing on a later recording must not lose the paid ones.
+def two_recordings(tmp_path):
     for stem in ("01", "02"):
         wavfile.write(tmp_path / f"{stem}.wav", 16000, np.full(16000, 100, np.int16))
         (tmp_path / f"{stem}.json").write_text(
             json.dumps({"lang": "en", "text": "hello", "terms": []})
         )
+
+
+@pytest.mark.parametrize(
+    "stop", [SystemExit("API answered HTTP 500"), KeyboardInterrupt()]
+)
+def test_evaluate_keeps_the_results_when_an_engine_stops_halfway(tmp_path, monkeypatch, stop):
+    # #99: an API failing, or Ctrl+C, on a later recording must not lose the paid ones.
+    two_recordings(tmp_path)
     calls = []
 
     def flaky(audio, lang):
         calls.append(lang)
         if len(calls) == 3:  # warm-up, 01, then 02 fails
-            raise SystemExit("API answered HTTP 500")
+            raise stop
         return "hello"
 
     monkeypatch.setattr(ac, "engines", lambda names: {"api": flaky})
     monkeypatch.setattr(ac, "load_replacer", lambda: ac.replacements.Replacer({}))
     (tmp_path / "results.csv").write_text("the last complete run\n")
-    with pytest.raises(SystemExit, match="HTTP 500"):
+    with pytest.raises(type(stop)):
         ac.evaluate(tmp_path, ["api"])
     with open(tmp_path / "results.partial.csv", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     assert [r["id"] for r in rows] == ["01"]
     # the complete run stays
     assert (tmp_path / "results.csv").read_text() == "the last complete run\n"
+
+
+def test_a_complete_run_removes_an_older_partial_one(tmp_path, monkeypatch):
+    two_recordings(tmp_path)
+    (tmp_path / "results.partial.csv").write_text("an older stopped run\n")
+    monkeypatch.setattr(ac, "engines", lambda names: {"api": lambda audio, lang: "hello"})
+    monkeypatch.setattr(ac, "load_replacer", lambda: ac.replacements.Replacer({}))
+    ac.evaluate(tmp_path, ["api"])
+    assert (tmp_path / "results.csv").exists()
+    assert not (tmp_path / "results.partial.csv").exists()
 
 
 def test_the_api_engine_clips_before_it_converts(monkeypatch):
@@ -142,6 +159,9 @@ def test_a_broken_config_stops_the_bench_cleanly(tmp_path):
     for load in (ac.load_config, ac.load_replacer):  # evaluate reads both
         with pytest.raises(SystemExit, match="config.yaml"):
             load(config)
+    config.write_bytes(b"text: {vocabulary: [caf\xe9]}\n")  # Latin-1, not UTF-8
+    with pytest.raises(SystemExit, match="config.yaml"):
+        ac.load_config(config)
     config.write_text("- a list\n")
     for load in (ac.load_config, ac.load_replacer):
         with pytest.raises(SystemExit, match="mapping"):

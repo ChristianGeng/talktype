@@ -93,7 +93,7 @@ def load_config(path: Path = CONFIG, profile: Path | None = None, named: bool = 
         config = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except OSError:
         config = {}
-    except yaml.YAMLError as e:
+    except (yaml.YAMLError, UnicodeError) as e:
         raise SystemExit(f"{path}: {e}") from None
     if not isinstance(config, dict):
         raise SystemExit(f"{path} must hold a mapping")
@@ -391,14 +391,15 @@ def evaluate(directory: Path, names: list[str]):
     rows: list[dict] = []
     try:
         run_engines(engines(names), recordings, replacer, rows)
-    except SystemExit as stop:
-        # An API failing halfway: keep the rows already paid for.
+    except (SystemExit, KeyboardInterrupt):
+        # An API failing halfway, or Ctrl+C: keep the rows already paid for.
         # Beside results.csv, which keeps the last complete run.
         if rows:
             partial = write_results(directory / "results.partial.csv", rows)
             print(f"stopped; the {len(rows)} results so far are in {partial}", file=sys.stderr)
         raise
     write_results(directory / "results.csv", rows)
+    (directory / "results.partial.csv").unlink(missing_ok=True)  # an older stopped run
     print(
         f"\n{'engine':14} {'lang':4} {'WER':>6} {'WER+repl':>9} {'terms':>7} {'terms+repl':>11} {'RTF':>5}"
     )
