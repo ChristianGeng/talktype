@@ -117,7 +117,7 @@ def test_limit_zero_keeps_no_file_entries(home):
     history = t.TranscriptionHistory(max_entries=0)
     history.add("one")
     history.add("two")
-    assert lines(home) == []
+    assert not (cache(home) / "history.jsonl").exists()
     assert history.get_last() == "two"
 
 
@@ -305,3 +305,30 @@ def test_write_only_history_still_gets_entries(home):
     finally:
         path.chmod(0o600)
     assert [e["text"] for e in entries(home)] == ["one", "two"]
+
+
+def test_trim_keeps_the_entry_before_a_partial_one(home):
+    """A half-written entry takes no place: limit 1 keeps the good one."""
+    write_history(home, line("good") + '{"timestamp": "2026-01-01T00:0')
+    t.TranscriptionHistory(max_entries=1)
+    assert t.TranscriptionHistory(max_entries=1).get_last() == "good"
+    assert lines(home) == [line("good").rstrip("\n")]
+
+
+def test_trim_drops_broken_lines_and_keeps_every_good_one(home):
+    """Fewer good entries than the limit: all of them stay."""
+    write_history(
+        home, line("a") + "x\n" + line("b") + "y\n" + "z\n" + line("c") + "w\n"
+    )
+    t.TranscriptionHistory(max_entries=4)
+    assert [e["text"] for e in entries(home)] == ["a", "b", "c"]
+
+
+def test_undecodable_bytes_cost_only_their_line(home):
+    cache(home).mkdir(parents=True)
+    path = cache(home) / "history.jsonl"
+    path.write_bytes(line("good").encode() + b"\xff\xfe damaged\n")
+    assert t.TranscriptionHistory().get_last() == "good"
+    path.write_bytes(b"\xff\n" + b"".join(line(f"e{i}").encode() for i in range(6)))
+    t.TranscriptionHistory(max_entries=4)
+    assert [e["text"] for e in entries(home)] == ["e2", "e3", "e4", "e5"]

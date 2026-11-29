@@ -160,6 +160,8 @@ class TranscriptionHistory:
         if raw is not None and raw != text:
             entry["raw"] = raw
         self._last = entry
+        if self.max_entries <= 0:
+            return  # history.limit 0: the last text in memory only
         data = (json.dumps(entry) + "\n").encode("utf-8")
         # A crash in the middle of a write leaves half a line; start on a
         # new one, or this entry is glued to it and lost too. Read apart
@@ -182,26 +184,32 @@ class TranscriptionHistory:
         """Get last transcription text."""
         if self._last:
             return self._last["text"]
-        # Fallback: read from file
+        # Fallback: read from file; a damaged byte costs only its own line.
         try:
-            with open(self.history_file, "r", encoding="utf-8") as f:
+            with open(self.history_file, "r", encoding="utf-8", errors="replace") as f:
                 lines = f.readlines()
         except Exception:
             return None
         # The newest entry that parses: skip a broken or half-written line.
         for line in reversed(lines):
-            try:
-                text = json.loads(line)["text"]
-            except Exception:
-                continue
-            if isinstance(text, str):
+            text = self._entry_text(line)
+            if text is not None:
                 return text
         return None
+
+    @staticmethod
+    def _entry_text(line: str) -> str | None:
+        """The text of a history line, None for a broken one."""
+        try:
+            text = json.loads(line)["text"]
+        except Exception:
+            return None
+        return text if isinstance(text, str) else None
 
     def _maybe_trim(self):
         """Trim history file if it exceeds max_entries."""
         try:
-            with open(self.history_file, "r", encoding="utf-8") as f:
+            with open(self.history_file, "r", encoding="utf-8", errors="replace") as f:
                 lines = f.readlines()
             keep = max(self.max_entries, 0)
             if len(lines) > keep * 1.5:  # Only trim when 50% over
@@ -210,8 +218,15 @@ class TranscriptionHistory:
                 tmp = self.history_file.with_name(self.history_file.name + ".tmp")
                 try:
                     with open(tmp, "w", encoding="utf-8") as f:
-                        # Not lines[-keep:]: with keep 0 that is every line.
-                        f.writelines(lines[len(lines) - keep:])
+                        # Broken lines take no place: a half-written
+                        # entry must not push out the last good one.
+                        good = [
+                            line if line.endswith("\n") else line + "\n"
+                            for line in lines
+                            if self._entry_text(line) is not None
+                        ]
+                        # Not good[-keep:]: with keep 0 that is every line.
+                        f.writelines(good[max(len(good) - keep, 0):])
                     os.replace(tmp, self.history_file)
                 finally:
                     tmp.unlink(missing_ok=True)
