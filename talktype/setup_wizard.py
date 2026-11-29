@@ -343,18 +343,16 @@ def systemd_quote(arg: str) -> str:
     return '"' + arg.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def systemd_env(assignment: str) -> str:
-    """Quote one Environment= assignment by systemd's rules.
-
-    % is doubled so systemd takes it literally instead of as a specifier;
-    $ stays, Environment= expands no variables. An assignment with
-    whitespace, quotes or backslashes is put in double quotes with \\ and
-    \" escaped.
-    """
-    assignment = assignment.replace("%", "%%")
-    if not any(c.isspace() or c in "\"'\\" for c in assignment):
-        return assignment
-    return '"' + assignment.replace("\\", "\\\\").replace('"', '\\"') + '"'
+# What the unit runs when no `talktype` command is on PATH: talktype.app
+# from the checkout given as the first argument. Not `-m talktype` with
+# PYTHONPATH or WorkingDirectory: PYTHONPATH splits a path with ":", a
+# working directory in the checkout would move relative config paths
+# (api_key_command, vocabulary) out of home, and with home as the working
+# directory a stray ~/talktype.py would come first on sys.path.
+FALLBACK_LAUNCHER = (
+    "import sys; sys.path.insert(0, sys.argv.pop(1)); sys.argv[0] = 'talktype'; "
+    "from talktype.app import main; main()"
+)
 
 
 def install_systemd_service(config: dict):
@@ -365,17 +363,13 @@ def install_systemd_service(config: dict):
     # Find talktype command - works whether installed with `uv tool install`
     # or run from source
     talktype_cmd = shutil.which("talktype")
-    python_path = ""
     if talktype_cmd:
         cmd_parts = [talktype_cmd]
     else:
-        # Fallback: current Python runs the package of this checkout, found
-        # through PYTHONPATH. The working directory stays the default (home),
-        # where relative paths in the config (api_key_command, vocabulary)
-        # have always been resolved.
-        cmd_parts = [sys.executable, "-m", "talktype"]
+        # Fallback: current Python runs the package of this checkout, which
+        # goes first on sys.path as one argument (FALLBACK_LAUNCHER).
         checkout = str(Path(__file__).resolve().parent.parent)
-        python_path = "Environment=" + systemd_env("PYTHONPATH=" + checkout) + "\n"
+        cmd_parts = [sys.executable, "-c", FALLBACK_LAUNCHER, checkout]
     exec_start = " ".join(systemd_quote(part) for part in cmd_parts)
 
     # Settings come from the config file, so editing it and restarting the
@@ -394,7 +388,7 @@ PartOf=graphical-session.target
 [Service]
 Type=simple
 ExecStart={exec_start}
-{python_path}Restart=on-failure
+Restart=on-failure
 RestartSec=5
 Environment=PYTHONUNBUFFERED=1
 

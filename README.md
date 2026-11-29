@@ -1072,8 +1072,9 @@ Adjust `WorkingDirectory` to your clone and the `uv` path to yours
 (`command -v uv`).
 
 A unit written before TalkType became a package runs `whisper_server.py`,
-which is now `talktype/whisper_server.py`: change its `ExecStart` to the
-line above, then run `systemctl --user daemon-reload` and
+which is now `talktype/whisper_server.py`: in its `ExecStart`, replace
+`whisper_server.py` with `-m talktype.whisper_server` and keep the
+options, then run `systemctl --user daemon-reload` and
 `systemctl --user restart whisper-server`.
 
 ### API Endpoints
