@@ -23,8 +23,8 @@ import types
 import numpy as np
 import pytest
 
-import engines
-import nemotron
+from talktype import engines
+from talktype import nemotron
 
 CHUNK = 4  # samples per chunk; the real model has 8960 (560 ms)
 
