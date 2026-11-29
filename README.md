@@ -255,7 +255,10 @@ reached the window in part before something failed (retry would write
 that part twice), and a kept one expires after an hour. It lives in `~/.cache/talktype/pending.wav`,
 where you can also listen to it; that directory is readable by you only. Text
 that was transcribed but not written (Emacs refused it) is in the history
-instead, for the re-paste key.
+instead, for the re-paste key: `~/.cache/talktype/history.jsonl` keeps the
+last `history.limit` texts, cut back to them once it holds half as many
+again. A limit of 0 keeps every text; so does one that is no whole number
+(`0.5`, `.inf`), with a warning at start, so a typo never deletes any.
 
 The undo key (`hotkeys.undo`, or `--undo-hotkey`) removes the last
 dictation, for when it came out wrong and you would rather say it again.
@@ -532,7 +535,7 @@ ui:
   minimal: false           # show only the status
 
 history:
-  limit: 100               # transcriptions kept for re-paste
+  limit: 100               # transcriptions kept for re-paste; 0: no limit
 
 text:
   numbers: true            # spoken numbers as digits; needs language; see Numbers

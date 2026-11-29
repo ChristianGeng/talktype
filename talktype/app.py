@@ -28,6 +28,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -130,12 +131,35 @@ class TranscriptionHistory:
     """Persists transcriptions to ~/.cache/talktype/history.jsonl for recovery."""
 
     def __init__(self, max_entries: int = 100):
-        self.max_entries = max_entries
+        self.max_entries = self._limit(max_entries)
         self.cache_dir = Path.home() / ".cache" / "talktype"
         self.history_file = self.cache_dir / "history.jsonl"
         self.pending_audio = self.cache_dir / "pending.wav"
         self._last: dict | None = None
         self._ensure_dir()
+        # A lowered limit holds from the start, not from the first
+        # dictation: get_last() reads this file.
+        self._maybe_trim()
+
+    @staticmethod
+    def _limit(value) -> int:
+        """`history.limit` as a number of entries; 0 is no limit.
+
+        A YAML value that is no string skips argparse's int(), so None
+        (a blank `limit:`), 500.0, 0.5 or .inf can arrive here. A blank
+        one is the default; one that is no whole number trims nothing,
+        since the start-up trim would delete entries for good.
+        """
+        if value is None:
+            return 100
+        if isinstance(value, bool):
+            pass
+        elif isinstance(value, int):
+            return value
+        elif isinstance(value, float) and value.is_integer():
+            return int(value)
+        print(f"⚠️  history.limit {value!r} is no whole number; keeping every entry")
+        return 0
 
     def _ensure_dir(self):
         """Create the cache directory, readable by this user only.
@@ -143,7 +167,14 @@ class TranscriptionHistory:
         It holds the dictated text and the last failed recording; an
         existing one made with the default umask is tightened too.
         """
-        self.cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            self.cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError as e:
+            # Start anyway: the last text is kept in memory, and every
+            # write below already survives a failure.
+            print(f"⚠️  History not saved: cannot create {self.cache_dir} "
+                  f"({e.strerror or e})")
+            return
         try:
             self.cache_dir.chmod(0o700)
         except OSError:
@@ -156,34 +187,94 @@ class TranscriptionHistory:
             entry["raw"] = raw
         self._last = entry
         try:
-            with open(self.history_file, "a", encoding="utf-8") as f:
-                f.write(json.dumps(entry) + "\n")
+            data = (json.dumps(entry) + "\n").encode("utf-8")
+            if not self._ends_a_line():
+                data = b"\n" + data
+            with open(self.history_file, "ab") as f:
+                f.write(data)
             self._maybe_trim()
         except Exception:
             pass  # Don't crash on history write failure
+
+    def _ends_a_line(self) -> bool:
+        """Whether the next entry may start right at the end of the file.
+
+        A crash in the middle of a write leaves half a line; the next
+        entry must start on a new one, or it is glued to it and lost too.
+        Read apart from the append, so a file that can't be read is still
+        written; then a blank line, which costs nothing, is safer.
+        """
+        try:
+            if self.history_file.stat().st_size == 0:
+                return True
+        except OSError:
+            return True  # no file yet
+        try:
+            with open(self.history_file, "rb") as f:
+                f.seek(-1, os.SEEK_END)
+                return f.read(1) == b"\n"
+        except OSError:
+            return False
 
     def get_last(self) -> str | None:
         """Get last transcription text."""
         if self._last:
             return self._last["text"]
-        # Fallback: read from file
+        # Fallback: read from file; a damaged byte costs only its own line.
         try:
-            with open(self.history_file, "r", encoding="utf-8") as f:
+            with open(self.history_file, "r", encoding="utf-8", errors="replace") as f:
                 lines = f.readlines()
-                if lines:
-                    return json.loads(lines[-1])["text"]
         except Exception:
-            pass
+            return None
+        # The newest entry that parses: skip a broken or half-written line.
+        for line in reversed(lines):
+            text = self._entry_text(line)
+            if text is not None:
+                return text
         return None
+
+    @staticmethod
+    def _entry_text(line: str) -> str | None:
+        """The text of a history line, None for a broken one."""
+        try:
+            text = json.loads(line)["text"]
+        except Exception:
+            return None
+        return text if isinstance(text, str) else None
 
     def _maybe_trim(self):
         """Trim history file if it exceeds max_entries."""
+        keep = self.max_entries
+        # 0 (or less): no limit, as `max_s: 0` and the code before #102
+        # did; reading it as "keep none" would wipe a history at start.
+        if keep <= 0:
+            return
         try:
-            with open(self.history_file, "r", encoding="utf-8") as f:
+            with open(self.history_file, "r", encoding="utf-8", errors="replace") as f:
                 lines = f.readlines()
-            if len(lines) > self.max_entries * 1.5:  # Only trim when 50% over
-                with open(self.history_file, "w", encoding="utf-8") as f:
-                    f.writelines(lines[-self.max_entries:])
+            if len(lines) <= keep * 1.5:  # Only trim when 50% over
+                return
+            # Broken lines take no place: a half-written entry must not
+            # push out the last good one.
+            good = [
+                line if line.endswith("\n") else line + "\n"
+                for line in lines
+                if self._entry_text(line) is not None
+            ]
+            if not good:
+                return  # nothing readable: leave it for a person to look at
+            # Into a new private file (0600, unique, in the cache directory)
+            # that replaces the old one when complete: an interrupted trim
+            # must not leave the history empty.
+            fd, tmp = tempfile.mkstemp(
+                dir=self.cache_dir, prefix="history.", suffix=".tmp"
+            )
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.writelines(good[-keep:])
+                os.replace(tmp, self.history_file)
+            finally:
+                Path(tmp).unlink(missing_ok=True)
         except Exception:
             pass
 
