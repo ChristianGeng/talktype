@@ -43,6 +43,7 @@ from scipy.io import wavfile
 import yaml
 
 import apikey
+import apiprompt
 import autostop
 import engines
 import nemotron
@@ -424,6 +425,14 @@ Examples:
              "those terms better; Whisper only (default: on)"
     )
     parser.add_argument(
+        "--api-vocabulary",
+        action=argparse.BooleanOptionalAction,
+        default=text.get("api_vocabulary", False),
+        help="Send the vocabulary (text.vocabulary) with every API request, as the "
+             "prompt (OpenAI, OpenRouter) or context_bias (Mistral); the terms leave "
+             "this machine with the recording (default: off)"
+    )
+    parser.add_argument(
         "--kitty-socket",
         default=trans.get("kitty_socket", "unix:@kitty"),
         help="kitty's remote-control socket, as set by listen_on in kitty.conf; "
@@ -554,6 +563,8 @@ Examples:
         parser.error(f"text.numbers must be true or false, got {args.numbers!r}")
     if not isinstance(args.hotwords, bool):
         parser.error(f"text.hotwords must be true or false, got {args.hotwords!r}")
+    if not isinstance(args.api_vocabulary, bool):
+        parser.error(f"text.api_vocabulary must be true or false, got {args.api_vocabulary!r}")
     # bool is an int subclass, so `hold_ms: true` must be caught by name.
     if isinstance(args.hold_ms, bool) or not isinstance(args.hold_ms, int) or args.hold_ms < 0:
         parser.error(f"hotkeys.hold_ms must be a whole number of milliseconds >= 0, got {args.hold_ms!r}")
@@ -1019,8 +1030,7 @@ def has_speech(audio: np.ndarray, threshold: float = 0.01, segment_ms: int = 50)
 
 def is_openai_api(url: str) -> bool:
     """Check if URL looks like an OpenAI-compatible API."""
-    openai_patterns = ["/v1/audio/transcriptions", "/v1/audio/", "openai", "groq", "deepgram"]
-    return any(p in url.lower() for p in openai_patterns)
+    return apiprompt.is_openai(url)
 
 
 def api_endpoint() -> str | None:
@@ -1058,11 +1068,7 @@ def transcribe_api(wav_buffer: io.BytesIO) -> str:
     if is_openai_api(url):
         # OpenAI-compatible API format
         files = {"file": ("audio.wav", wav_buffer, "audio/wav")}
-        data = {
-            "model": config.api_model or "whisper-1",
-            "language": config.language,
-            "response_format": "json"
-        }
+        data = apiprompt.form(url, config.api_model, config.language, api_vocabulary_terms())
     else:
         # Custom API format (e.g., local faster-whisper server)
         files = {"file": ("audio.wav", wav_buffer, "audio/wav")}
@@ -1094,6 +1100,26 @@ def transcribe_api(wav_buffer: io.BytesIO) -> str:
         return result.get("text", "").strip()
     except:
         return resp.text.strip()
+
+
+def api_vocabulary_terms() -> list[str]:
+    """The terms that go with each API request: none unless text.api_vocabulary."""
+    if not getattr(config, "api_vocabulary", False):
+        return []
+    return list(getattr(config, "vocabulary", []))
+
+
+def api_vocabulary_line(url: str, terms: list[str]) -> str:
+    """The start-up line for text.api_vocabulary: what goes, or why nothing."""
+    if not is_openai_api(url):
+        return "API vocabulary: none sent, the custom server takes no hint"
+    sent, fit = apiprompt.fields(url, terms)
+    if not sent:
+        return "API vocabulary: none sent, " + (
+            "text.vocabulary is empty" if not terms else "the first term is too long"
+        )
+    rest = f"; the other {len(terms) - fit} don't fit" if fit < len(terms) else ""
+    return f"API vocabulary: {fit} terms as {next(iter(sent))}{rest}"
 
 
 def to_wav(audio: np.ndarray) -> io.BytesIO:
@@ -2781,6 +2807,11 @@ def print_banner(engine_warning: str | None = None):
             print(f"Retry and recordings Nemotron heard no words in: {where}")
         else:
             print(f"Final pass and retry: {where}")
+    if getattr(config, "api_vocabulary", False):
+        if uses_api_after_stop():
+            print(api_vocabulary_line(api_endpoint(), api_vocabulary_terms()))
+        else:
+            print("API vocabulary: on, but no API is in use (mode api or final_engine api)")
     if config.stream and config.stream_engine == "nemotron":
         print("Streaming: types while you speak (nemotron, each chunk decoded once)")
     elif config.stream:

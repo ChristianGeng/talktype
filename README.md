@@ -417,6 +417,39 @@ step works. A term heard as separate words ("live kit") is not matched;
 add a replacement for that (`live kit: LiveKit`). Switch the hotwords off
 with `hotwords: false` under `text:` (or `--no-hotwords`).
 
+An API (`mode: api`, or `final_engine: api`) can get the vocabulary too,
+with `api_vocabulary: true` under `text:` (or `--api-vocabulary`); it is
+off by default, since the terms then leave this machine with every
+recording. Every endpoint TalkType talks to in the OpenAI format (a URL
+with `/v1/audio/`, `openai`, `groq` or `deepgram` in it: OpenAI,
+OpenRouter, a self-hosted OpenAI-compatible gateway) gets it as the
+`prompt` ("Glossary: ONNX, LiveKit."), the first terms up to 600
+characters (whisper-1 reads only the end of a longer prompt); Mistral
+gets it as `context_bias`, the first 100 terms. Only a server in the
+custom format, such as `whisper_server.py`'s `/transcribe`, gets nothing.
+The start-up lines say how many terms go. Two of these are unverified
+against the live APIs: Mistral's field is named `context_bias` in its
+docs, and OpenRouter lists `prompt`, but whether it passes the field on
+in a multipart request is unclear. Whether it helps on your voice:
+
+```bash
+uv run bench/asr_compare.py evaluate ~/talktype-bench --engines api,api-vocab
+```
+
+compares both on the recordings of the engine comparison. The bench reads
+`transcription.api_url`, `api_model` and the API key from `config.yaml`
+with the profile on top (`TALKTYPE_PROFILE` as for TalkType); it covers
+OpenAI-format endpoints only, not a custom server such as
+`whisper_server.py`, which gets no hint anyway. It uploads
+every recording, twice, and runs only when you name `api` or `api-vocab`
+in `--engines`. `api-vocab` needs at least one vocabulary term that fits
+the hint; without one the bench stops before it uploads anything. If a
+run stops halfway (an API error, Ctrl+C, a broken recording), the
+results it has so far go to `results.partial.csv`, and `results.csv`
+keeps the last complete run. A later complete run, or a run that stops
+before its first result, leaves the partial file alone; the next run
+that stops with results replaces it, so rename it to keep it.
+
 ### Options
 
 ```bash
@@ -506,6 +539,7 @@ text:
   vocabulary: []           # terms in their spelling, e.g. [ONNX, LiveKit]; see Vocabulary
   vocabulary_files: []     # files with one term per line, e.g. [~/project/terms.txt]
   hotwords: true           # Whisper: listen for the vocabulary terms; see Vocabulary
+  api_vocabulary: false    # send the vocabulary to the API as its prompt; see Vocabulary
 
 replacements: {}           # heard -> written, e.g. onyx: onnx; see Replacements
 ```
@@ -960,7 +994,8 @@ live typing itself runs locally either way. If the API fails in the final pass, 
 instead, so the end of the dictation isn't lost; an empty answer to a loud
 recording keeps it for the retry key. The key goes only over https (or plain
 http to this machine), and the start-up lines show the URL without
-credentials.
+credentials. With `text.api_vocabulary`, the vocabulary goes along with
+each recording ([Vocabulary](#vocabulary)).
 
 ### Model Sizes
 

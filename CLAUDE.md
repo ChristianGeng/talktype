@@ -197,6 +197,12 @@ Files in the repository root:
   `talktype.py` runs the whole undo under `state_lock` in a thread of its
   own, off the key listener; `emacsclient` gets the text, so
   `talktype-undo-last` refuses another dictation.
+- **`apiprompt.py`** — the form of an OpenAI-compatible API request
+  (`is_openai`, `form`) and the [vocabulary](README.md#vocabulary) as its
+  hint (`fields`: `prompt` or Mistral's `context_bias`). `transcribe_api`
+  in `talktype.py` sends `form(…, api_vocabulary_terms())`, empty unless
+  `text.api_vocabulary`; `bench/asr_compare.py` (engines `api`,
+  `api-vocab`) sends the same form to measure the hint.
 - **`keynames.py`** — key names as `get_hotkey` accepts them
   (`hotkey_name`, X keysym names such as `XF86Tools`) and their labels;
   shared by `talktype.py` and `setup_wizard.py`, so the wizard can name a

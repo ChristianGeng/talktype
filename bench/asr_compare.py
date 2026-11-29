@@ -11,14 +11,24 @@ recording through Nemotron as TalkType streams it, Parakeet over the whole
 recording and faster-whisper base and small, and prints word error rate,
 vocabulary terms right and real-time factor, with and without the config's
 replacements. Recordings stay where you put them, outside the repository.
+
+The engines `api` and `api-vocab` (#86 step 3) send every recording to the
+API in the config's transcription.api_url (with the profile on top, as
+TalkType reads it), the second with the vocabulary as its prompt or
+context_bias. They upload your recordings and cost money; ask for them
+explicitly:
+
+    uv run bench/asr_compare.py evaluate ~/talktype-bench --engines api,api-vocab
 """
 
 import argparse
 import csv
 import json
+import os
 import re
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 
 import numpy as np
@@ -27,11 +37,14 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import apiprompt  # noqa: E402
+import profiles  # noqa: E402
 import replacements  # noqa: E402
 
 SAMPLE_RATE = 16000
 SENTENCES = Path(__file__).with_name("sentences.yaml")
 CONFIG = Path.home() / ".config" / "talktype" / "config.yaml"
+PROFILE = CONFIG.with_name("profile.yaml")
 
 # Words, keeping inner hyphens and apostrophes: "onnx-asr", "let's".
 _WORD = re.compile(r"\w+(?:['’-]\w+)*")
@@ -62,13 +75,171 @@ def load_sentences(path: Path = SENTENCES) -> list[dict]:
     return yaml.safe_load(path.read_text(encoding="utf-8"))["sentences"]
 
 
-def load_replacer(path: Path = CONFIG) -> replacements.Replacer:
-    """The config's replacement list, or an empty one."""
+def profile_path() -> tuple[Path | None, bool]:
+    """The profile TalkType would read, and whether it was named:
+    $TALKTYPE_PROFILE ('none' for none), else profile.yaml next to the config."""
+    chosen = os.environ.get("TALKTYPE_PROFILE")
+    if chosen is None:
+        return PROFILE, False
+    if chosen.strip().lower() in ("", "none"):
+        return None, True
+    return Path(chosen).expanduser(), True
+
+
+def load_config(
+    path: Path = CONFIG, profile: Path | None = None, named: bool = False
+) -> dict:
+    """config.yaml with the profile on top, as TalkType reads them; a named
+    profile that doesn't exist stops, as in TalkType."""
     try:
         config = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except OSError:
         config = {}
-    return replacements.Replacer(replacements.parse(config.get("replacements")))
+    except (yaml.YAMLError, UnicodeError) as e:
+        raise SystemExit(f"{path}: {e}") from None
+    if not isinstance(config, dict):
+        raise SystemExit(f"{path} must hold a mapping")
+    try:
+        chosen = profiles.read(profile) if profile else None
+    except profiles.ProfileError as e:
+        raise SystemExit(str(e)) from None
+    if chosen is None and profile and named:
+        raise SystemExit(f"profile {profile} does not exist")
+    merged = profiles.merge(config, chosen.data) if chosen else config
+    for section in ("transcription", "text"):
+        if not isinstance(merged.get(section) or {}, dict):
+            raise SystemExit(f"{section} must be a mapping, got {merged[section]!r}")
+    return merged
+
+
+def redacted(url: str) -> str:
+    """The URL without user, password and query, for messages."""
+    parts = urllib.parse.urlsplit(url)
+    host = parts.netloc.rpartition("@")[2]
+    return urllib.parse.urlunsplit((parts.scheme, host, parts.path, "", ""))
+
+
+def api_url(config: dict) -> str:
+    """transcription.api_url; stops unless it is OpenAI-compatible."""
+    url = (config.get("transcription") or {}).get("api_url")
+    try:
+        shown = redacted(url) if isinstance(url, str) else repr(url)
+    except ValueError:  # urlsplit: e.g. an unclosed [ in the host
+        raise SystemExit("transcription.api_url is not a valid URL") from None
+    if not isinstance(url, str) or not apiprompt.is_openai(url):
+        raise SystemExit(
+            "the api engines need transcription.api_url, an OpenAI-compatible "
+            f"URL such as .../v1/audio/transcriptions; got {shown}"
+        )
+    return url
+
+
+def api_terms(config: dict) -> list[str]:
+    """The vocabulary for api-vocab; stops if no term would reach the API,
+    so no paid pass repeats the plain api one."""
+    text = config.get("text") or {}
+    try:
+        terms, warnings = replacements.read_vocabulary(
+            text.get("vocabulary"), text.get("vocabulary_files")
+        )
+    except ValueError as e:
+        raise SystemExit(str(e)) from None
+    for warning in warnings:
+        print(f"Warning: {warning}", file=sys.stderr)
+    if not apiprompt.fields(api_url(config), terms)[0]:
+        raise SystemExit(
+            "api-vocab would send no hint (empty vocabulary, or its first term "
+            "too long), so it would only repeat the api engine; nothing sent"
+        )
+    return terms
+
+
+def api_request(config: dict, lang: str, terms: list[str]) -> tuple[str, dict]:
+    """The URL and form fields TalkType's API mode sends, for one recording."""
+    url = api_url(config)
+    model = (config.get("transcription") or {}).get("api_model")
+    return url, apiprompt.form(url, model, lang, terms)
+
+
+def api_key(config: dict):
+    """The configured API key, read on first use; shared by api and api-vocab,
+    so a key command (a password store) runs once."""
+    import apikey
+
+    trans = config.get("transcription") or {}
+    return apikey.ApiKey(trans.get("api_key_env"), trans.get("api_key_command"))
+
+
+def api_engine(config: dict, vocab: bool, key=None):
+    """function(audio, lang) -> text through the configured API.
+
+    Everything that can fail without an upload (URL, vocabulary, key) is
+    checked here, before the first recording is sent or timed.
+    """
+    import io
+
+    import requests
+    from scipy.io import wavfile
+
+    import apikey
+
+    if key is None:
+        key = api_key(config)
+    url = api_url(config)
+    terms = api_terms(config) if vocab else []
+    parts = urllib.parse.urlsplit(url)
+    if (
+        key
+        and parts.scheme != "https"
+        and parts.hostname not in ("localhost", "127.0.0.1", "::1")
+    ):
+        raise SystemExit("refusing to send the API key over plain http; use https")
+    try:
+        auth = key.auth()  # read once, so no pass times a password store
+    except apikey.ApiKeyError as e:
+        raise SystemExit(f"API key: {e}") from None
+
+    def transcribe(audio, lang):
+        if not audio.any():
+            return ""  # the warm-up: no upload, no cost
+        wav = io.BytesIO()
+        wavfile.write(
+            wav, SAMPLE_RATE, (np.clip(audio, -1, 1) * 32767).astype(np.int16)
+        )
+        wav.seek(0)
+        url, data = api_request(config, lang, terms)
+        # requests' messages carry the full URL; name it without credentials.
+        try:
+            resp = requests.post(
+                url,
+                files={"file": ("audio.wav", wav, "audio/wav")},
+                data=data,
+                auth=auth,
+                timeout=240,
+            )
+        except requests.RequestException as e:
+            raise SystemExit(
+                f"API request to {redacted(url)} failed: {type(e).__name__}"
+            ) from None
+        if resp.status_code >= 400:
+            raise SystemExit(f"API at {redacted(url)} answered HTTP {resp.status_code}")
+        # As transcribe_api: {"text": ...}, else the body as plain text.
+        try:
+            return resp.json().get("text", "").strip()
+        except (ValueError, AttributeError):
+            return resp.text.strip()
+
+    return transcribe
+
+
+def load_replacer(path: Path = CONFIG) -> replacements.Replacer:
+    """The replacement list of the config with the profile on top, as
+    TalkType writes; an empty one without either."""
+    config = load_config(path, *profile_path())
+    try:
+        return replacements.Replacer(replacements.parse(config.get("replacements")))
+    except ValueError as e:
+        raise SystemExit(str(e)) from None
 
 
 # --- record ------------------------------------------------------------------
@@ -168,10 +339,21 @@ def engines(names: list[str]):
                 return " ".join(seg.text.strip() for seg in segments).strip()
 
             found[f"whisper-{size}"] = whisper
+    if {"api", "api-vocab"} & set(names):
+        config = load_config(CONFIG, *profile_path())
+        key = api_key(config)
+        for name, vocab in (("api", False), ("api-vocab", True)):
+            if name in names:
+                found[name] = api_engine(config, vocab, key)
+        # Where the recordings go, before the first one does.
+        model = (config.get("transcription") or {}).get("api_model") or "whisper-1"
+        print(f"api engines: {model} at {redacted(api_url(config))}", flush=True)
     return found
 
 
-ENGINES = ("nemotron", "parakeet", "whisper-base", "whisper-small")
+ENGINES = ("nemotron", "parakeet", "whisper-base", "whisper-small", "api", "api-vocab")
+# The api engines upload the recordings: only when named in --engines.
+DEFAULT_ENGINES = "nemotron,parakeet,whisper-base,whisper-small"
 
 
 def engine_names(value: str) -> list[str]:
@@ -222,8 +404,47 @@ def evaluate(directory: Path, names: list[str]):
     recordings = sorted(directory.glob("*.wav"))
     if not recordings:
         raise SystemExit(f"no recordings in {directory}")
-    rows = []
-    for name, transcribe in engines(names).items():
+    rows: list[dict] = []
+    try:
+        run_engines(engines(names), recordings, replacer, rows)
+    except BaseException:
+        # An API failing halfway, Ctrl+C or any error: keep the rows already paid for.
+        # Beside results.csv, which keeps the last complete run.
+        if rows:
+            partial = write_results(directory / "results.partial.csv", rows)
+            print(
+                f"stopped; the {len(rows)} results so far are in {partial}",
+                file=sys.stderr,
+            )
+        raise
+    write_results(directory / "results.csv", rows)
+    # results.partial.csv of an older stopped run stays: it may hold paid API
+    # rows this run, with other engines, doesn't repeat.
+    print(
+        f"\n{'engine':14} {'lang':4} {'WER':>6} {'WER+repl':>9} {'terms':>7} {'terms+repl':>11} {'RTF':>5}"
+    )
+    for name in dict.fromkeys(r["engine"] for r in rows):
+        for lang in sorted({r["lang"] for r in rows}):
+            sel = [r for r in rows if r["engine"] == name and r["lang"] == lang]
+            plain, repl = score(sel, ""), score(sel, "_replaced")
+            print(
+                f"{name:14} {lang:4} {plain['wer']:6.1%} {repl['wer']:9.1%} "
+                f"{plain['terms']:>7} {repl['terms']:>11} {plain['rtf']:5.2f}"
+            )
+    print(f"\nhypotheses: {directory / 'results.csv'}")
+
+
+def write_results(path: Path, rows: list[dict]) -> Path:
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    return path
+
+
+def run_engines(found: dict, recordings: list[Path], replacer, rows: list[dict]):
+    """Every recording through every engine; each result is appended to `rows`."""
+    for name, transcribe in found.items():
         # Warm up once, so the first recording does not carry the start-up cost.
         transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32), "en")
         for wav in recordings:
@@ -250,22 +471,6 @@ def evaluate(directory: Path, names: list[str]):
                 row[f"terms_right{key}"] = sum(term_found(t, w) for t in meta["terms"])
             rows.append(row)
             print(f"  {name:14} {wav.stem} {hyp}", flush=True)
-    with open(directory / "results.csv", "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
-        writer.writeheader()
-        writer.writerows(rows)
-    print(
-        f"\n{'engine':14} {'lang':4} {'WER':>6} {'WER+repl':>9} {'terms':>7} {'terms+repl':>11} {'RTF':>5}"
-    )
-    for name in dict.fromkeys(r["engine"] for r in rows):
-        for lang in sorted({r["lang"] for r in rows}):
-            sel = [r for r in rows if r["engine"] == name and r["lang"] == lang]
-            plain, repl = score(sel, ""), score(sel, "_replaced")
-            print(
-                f"{name:14} {lang:4} {plain['wer']:6.1%} {repl['wer']:9.1%} "
-                f"{plain['terms']:>7} {repl['terms']:>11} {plain['rtf']:5.2f}"
-            )
-    print(f"\nhypotheses: {directory / 'results.csv'}")
 
 
 def main():
@@ -275,7 +480,7 @@ def main():
     rec.add_argument("directory", type=Path)
     ev = sub.add_parser("evaluate", help="score every engine on the recordings")
     ev.add_argument("directory", type=Path)
-    ev.add_argument("--engines", default="nemotron,parakeet,whisper-base,whisper-small")
+    ev.add_argument("--engines", default=DEFAULT_ENGINES)
     args = parser.parse_args()
     if args.command == "record":
         record(args.directory.expanduser())
