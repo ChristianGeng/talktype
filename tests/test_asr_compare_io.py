@@ -101,11 +101,14 @@ def test_evaluate_keeps_the_results_when_an_engine_stops_halfway(tmp_path, monke
 
     monkeypatch.setattr(ac, "engines", lambda names: {"api": flaky})
     monkeypatch.setattr(ac, "load_replacer", lambda: ac.replacements.Replacer({}))
+    (tmp_path / "results.csv").write_text("the last complete run\n")
     with pytest.raises(SystemExit, match="HTTP 500"):
         ac.evaluate(tmp_path, ["api"])
-    with open(tmp_path / "results.csv", encoding="utf-8") as f:
+    with open(tmp_path / "results.partial.csv", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     assert [r["id"] for r in rows] == ["01"]
+    # the complete run stays
+    assert (tmp_path / "results.csv").read_text() == "the last complete run\n"
 
 
 def test_the_api_engine_clips_before_it_converts(monkeypatch):
@@ -136,8 +139,10 @@ def test_the_api_engine_clips_before_it_converts(monkeypatch):
 def test_a_broken_config_stops_the_bench_cleanly(tmp_path):
     config = tmp_path / "config.yaml"
     config.write_text("transcription: [unclosed\n")
-    with pytest.raises(SystemExit, match="config.yaml"):
-        ac.load_config(config)
+    for load in (ac.load_config, ac.load_replacer):  # evaluate reads both
+        with pytest.raises(SystemExit, match="config.yaml"):
+            load(config)
     config.write_text("- a list\n")
-    with pytest.raises(SystemExit, match="mapping"):
-        ac.load_config(config)
+    for load in (ac.load_config, ac.load_replacer):
+        with pytest.raises(SystemExit, match="mapping"):
+            load(config)

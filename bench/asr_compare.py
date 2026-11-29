@@ -208,10 +208,7 @@ def api_engine(config: dict, vocab: bool):
 
 def load_replacer(path: Path = CONFIG) -> replacements.Replacer:
     """The config's replacement list, or an empty one."""
-    try:
-        config = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except OSError:
-        config = {}
+    config = load_config(path)
     return replacements.Replacer(replacements.parse(config.get("replacements")))
 
 
@@ -376,14 +373,12 @@ def evaluate(directory: Path, names: list[str]):
         run_engines(engines(names), recordings, replacer, rows)
     except SystemExit as stop:
         # An API failing halfway: keep the rows already paid for.
+        # Beside results.csv, which keeps the last complete run.
         if rows:
-            write_results(directory, rows)
-            print(
-                f"stopped; the {len(rows)} results so far are in {directory / 'results.csv'}",
-                file=sys.stderr,
-            )
+            partial = write_results(directory / "results.partial.csv", rows)
+            print(f"stopped; the {len(rows)} results so far are in {partial}", file=sys.stderr)
         raise
-    write_results(directory, rows)
+    write_results(directory / "results.csv", rows)
     print(
         f"\n{'engine':14} {'lang':4} {'WER':>6} {'WER+repl':>9} {'terms':>7} {'terms+repl':>11} {'RTF':>5}"
     )
@@ -398,11 +393,12 @@ def evaluate(directory: Path, names: list[str]):
     print(f"\nhypotheses: {directory / 'results.csv'}")
 
 
-def write_results(directory: Path, rows: list[dict]):
-    with open(directory / "results.csv", "w", newline="", encoding="utf-8") as f:
+def write_results(path: Path, rows: list[dict]) -> Path:
+    with open(path, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
+    return path
 
 
 def run_engines(found: dict, recordings: list[Path], replacer, rows: list[dict]):
