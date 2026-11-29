@@ -595,7 +595,8 @@ that installs what the config needs, keeping the extras already installed,
 for example
 `uv tool install --force 'talktype[local,parakeet] @ git+https://github.com/ChristianGeng/talktype'`.
 An engine whose extra is there but fails to load (a dependency missing
-after an interrupted install) falls back the same way. Only without
+after an interrupted install, or a Nemotron model that fails to download
+or is broken) falls back the same way. Only without
 faster-whisper (the `local` extra) does TalkType stop.
 
 ### Whisper (default engine)
@@ -1175,7 +1176,9 @@ TalkType works in any browser text field:
 
 Outside kitty it uses the clipboard and the standard paste shortcut
 (Ctrl+V / Cmd+V), or keystrokes while streaming, so it works anywhere that
-accepts text.
+accepts text. After a paste of the whole text, what the clipboard held
+before (even nothing) comes back one to three seconds later, unless you
+copied or cut other text in the meantime; that stays.
 
 ## Troubleshooting
 
