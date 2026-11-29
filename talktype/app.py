@@ -67,7 +67,8 @@ TERMINALS = {
     "Linux": [
         "gnome-terminal", "xterm", "konsole", "alacritty", "kitty",
         "terminator", "tilix", "xfce4-terminal", "urxvt", "st",
-        "sakura", "guake", "tilda", "hyper", "wezterm"
+        "sakura", "guake", "tilda", "hyper", "wezterm",
+        "ghostty", "ptyxis", "qterminal",
     ],
     "Windows": [
         "WindowsTerminal", "cmd.exe", "powershell", "pwsh",
@@ -967,14 +968,24 @@ def focus_window(window_id):
 
 
 def is_terminal_window(window_id) -> bool:
-    """Check if the window is a terminal."""
+    """Check if the window is a terminal.
+
+    On Linux, true if a name of TERMINALS is part of the WM_CLASS instance
+    or class ("gnome-terminal" in "gnome-terminal-server"), or if one of
+    them is in PASTE_TERMINALS. Only the quoted names count: the whole
+    xprop line, "WM_CLASS(STRING) = ...", contains "st", which made every
+    window a terminal. "st" itself only counts exactly, through
+    PASTE_TERMINALS ("st", "st-256color"), not in "steam" or "postman".
+    """
     try:
         if SYSTEM == "Linux":
-            wm_class = subprocess.check_output(
-                ["xprop", "-id", window_id, "WM_CLASS"],
-                stderr=subprocess.DEVNULL
-            ).decode().lower()
-            return any(t in wm_class for t in TERMINALS.get("Linux", []))
+            names = window_classes(window_id)
+            return bool(PASTE_TERMINALS.intersection(names)) or any(
+                t in name
+                for name in names
+                for t in TERMINALS.get("Linux", [])
+                if t != "st"
+            )
 
         elif SYSTEM == "Windows":
             import ctypes
@@ -1285,7 +1296,7 @@ def paste_text(text: str, restore_clipboard: bool = True, debounce: bool = True)
         if DEBUG_PASTE:
             print(f"[DEBUG] paste_text BLOCKED by debounce (delta={now - _last_paste_time:.0f}ms)")
         return  # Skip duplicate paste
-    _last_paste_time = now
+    previous, _last_paste_time = _last_paste_time, now
 
     if DEBUG_PASTE:
         import traceback
@@ -1293,6 +1304,17 @@ def paste_text(text: str, restore_clipboard: bool = True, debounce: bool = True)
         print(f"[DEBUG] text length: {len(text)}, preview: {text[:50]!r}")
         print(f"[DEBUG] call stack:\n{''.join(traceback.format_stack()[-4:-1])}")
 
+    try:
+        paste_now(text, restore_clipboard)
+    except BaseException:
+        # Nothing was pasted: a retry right after must not be dropped as a
+        # duplicate, or its caller would take the text as written.
+        _last_paste_time = previous
+        raise
+
+
+def paste_now(text: str, restore_clipboard: bool):
+    """paste_text without the debounce."""
     # Save old clipboard
     try:
         old_clipboard = pyperclip.paste()
@@ -1333,13 +1355,15 @@ def paste_text(text: str, restore_clipboard: bool = True, debounce: bool = True)
         pyautogui.hotkey('command', 'v', interval=0.05)  # 50ms between keys for cold start reliability
 
     # Restore old clipboard (scale delay by text length to avoid race condition)
-    if restore_clipboard and old_clipboard:
+    if restore_clipboard and old_clipboard is not None:  # an empty one too
         def restore():
             # Base 1.0s + 10ms per 100 chars, capped at 3.0s
             delay = min(3.0, max(1.0, 1.0 + len(text) * 0.0001))
             time.sleep(delay)
             try:
-                pyperclip.copy(old_clipboard)
+                # Copied or cut since: that is the user's now, keep it.
+                if pyperclip.paste() == text:
+                    pyperclip.copy(old_clipboard)
             except:
                 pass
         threading.Thread(target=restore, daemon=True).start()
@@ -1391,6 +1415,8 @@ def window_is_kitty(window_id) -> bool:
 
 def window_pid(window_id) -> int | None:
     """The process ID behind a window (_NET_WM_PID), if the window has one."""
+    if not window_id:
+        return None
     try:
         out = subprocess.check_output(
             ["xprop", "-id", window_id, "_NET_WM_PID"], stderr=subprocess.DEVNULL

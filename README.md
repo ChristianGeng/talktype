@@ -598,7 +598,8 @@ that installs what the config needs, keeping the extras already installed,
 for example
 `uv tool install --force 'talktype[local,parakeet] @ git+https://github.com/ChristianGeng/talktype'`.
 An engine whose extra is there but fails to load (a dependency missing
-after an interrupted install) falls back the same way. Only without
+after an interrupted install, or a Nemotron model that fails to download
+or is broken) falls back the same way. Only without
 faster-whisper (the `local` extra) does TalkType stop.
 
 ### Whisper (default engine)
@@ -744,7 +745,8 @@ recording:
 - `type`: `xdotool type` keystrokes, as nerd-dictation does. xdotool makes
   missing characters by remapping a spare key, which kitty misses, so German
   umlauts get lost there.
-- `paste`: the clipboard and Ctrl+V per chunk. Each chunk hands the
+- `paste`: the clipboard and Ctrl+V per chunk (Ctrl+Shift+V in terminals,
+  as for the final text). Each chunk hands the
   clipboard to a new xclip, re-activates the window, and makes kitty read
   the clipboard synchronously (up to 2 s, stalling all its windows); on a
   GNOME desktop the terminal stayed blocked until recording stopped.
@@ -1177,7 +1179,9 @@ TalkType works in any browser text field:
 
 Outside kitty it uses the clipboard and the standard paste shortcut
 (Ctrl+V / Cmd+V), or keystrokes while streaming, so it works anywhere that
-accepts text.
+accepts text. After a paste of the whole text, what the clipboard held
+before (even nothing) comes back one to three seconds later, unless you
+copied or cut other text in the meantime; that stays.
 
 ## Troubleshooting
 
