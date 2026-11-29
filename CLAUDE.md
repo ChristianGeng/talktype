@@ -64,7 +64,8 @@ the README ([Running as a Service](README.md#running-as-a-service-linux),
 Run exactly what CI runs (`.github/workflows/tests.yml`):
 
 ```bash
-xvfb-run -a uv run --python 3.13 pytest -q
+TALKTYPE_EXPECT_BEAUPY=4 xvfb-run -a uv run --python 3.13 pytest -q
+TALKTYPE_EXPECT_BEAUPY=3 xvfb-run -a uv run --python 3.13 --with 'beaupy<4' pytest -q tests/test_wizard_select.py tests/test_setup_wizard.py tests/test_systemd_service.py
 emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
 ```
 
@@ -87,6 +88,12 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
   `TALKTYPE_REQUIRE_E2E=1`, which makes them fail instead; set it locally
   to make sure they ran.
 - `tests/talktype-test.el` holds the ERT tests for `talktype.el`.
+- The wizard supports beaupy 3 and 4 (#74), so CI runs its tests once
+  with each. `tests/test_wizard_select.py` drives the real beaupy menu on
+  a pseudo-terminal. A local `uv.lock` keeps the beaupy it resolved
+  first; `uv lock --upgrade-package beaupy` gets beaupy 4.
+  `TALKTYPE_EXPECT_BEAUPY` (3 or 4) makes the tests fail if another major
+  version is installed; without it that check skips.
 - Tests for the optional engines (`parakeet`, `nemotron`) do not need the
   models or their extras.
 
