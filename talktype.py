@@ -2807,8 +2807,11 @@ def print_banner(engine_warning: str | None = None):
             print(f"Retry and recordings Nemotron heard no words in: {where}")
         else:
             print(f"Final pass and retry: {where}")
-    if uses_api_after_stop() and getattr(config, "api_vocabulary", False):
-        print(api_vocabulary_line(api_endpoint(), api_vocabulary_terms()))
+    if getattr(config, "api_vocabulary", False):
+        if uses_api_after_stop():
+            print(api_vocabulary_line(api_endpoint(), api_vocabulary_terms()))
+        else:
+            print("API vocabulary: on, but no API is in use (mode api or final_engine api)")
     if config.stream and config.stream_engine == "nemotron":
         print("Streaming: types while you speak (nemotron, each chunk decoded once)")
     elif config.stream:

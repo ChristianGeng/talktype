@@ -82,3 +82,62 @@ def test_evaluate_scores_and_writes_the_csv(tmp_path, monkeypatch, capsys):
     assert (rows[0]["edits"], rows[0]["edits_replaced"]) == ("1", "0")
     out = capsys.readouterr().out
     assert "fake" in out and "25.0%" in out and "0.0%" in out and "1/1" in out
+
+
+def test_evaluate_keeps_the_results_when_an_engine_stops_halfway(tmp_path, monkeypatch):
+    # #99: an API failing on a later recording must not lose the paid ones.
+    for stem in ("01", "02"):
+        wavfile.write(tmp_path / f"{stem}.wav", 16000, np.full(16000, 100, np.int16))
+        (tmp_path / f"{stem}.json").write_text(
+            json.dumps({"lang": "en", "text": "hello", "terms": []})
+        )
+    calls = []
+
+    def flaky(audio, lang):
+        calls.append(lang)
+        if len(calls) == 3:  # warm-up, 01, then 02 fails
+            raise SystemExit("API answered HTTP 500")
+        return "hello"
+
+    monkeypatch.setattr(ac, "engines", lambda names: {"api": flaky})
+    monkeypatch.setattr(ac, "load_replacer", lambda: ac.replacements.Replacer({}))
+    with pytest.raises(SystemExit, match="HTTP 500"):
+        ac.evaluate(tmp_path, ["api"])
+    with open(tmp_path / "results.csv", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    assert [r["id"] for r in rows] == ["01"]
+
+
+def test_the_api_engine_clips_before_it_converts(monkeypatch):
+    import io
+
+    import requests
+
+    sent = []
+
+    class Answer:
+        status_code = 200
+
+        def json(self):
+            return {"text": "ok"}
+
+    def post(url, files, **kwargs):
+        sent.append(wavfile.read(io.BytesIO(files["file"][1].getvalue()))[1])
+        return Answer()
+
+    monkeypatch.setattr(requests, "post", post)
+    config = {
+        "transcription": {"api_url": "https://api.openai.com/v1/audio/transcriptions"}
+    }
+    ac.api_engine(config, vocab=False)(np.array([1.5, -1.5, 0.5], np.float32), "en")
+    assert list(sent[0]) == [32767, -32767, 16383]
+
+
+def test_a_broken_config_stops_the_bench_cleanly(tmp_path):
+    config = tmp_path / "config.yaml"
+    config.write_text("transcription: [unclosed\n")
+    with pytest.raises(SystemExit, match="config.yaml"):
+        ac.load_config(config)
+    config.write_text("- a list\n")
+    with pytest.raises(SystemExit, match="mapping"):
+        ac.load_config(config)

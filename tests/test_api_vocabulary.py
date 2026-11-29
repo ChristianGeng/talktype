@@ -94,6 +94,15 @@ def test_the_start_up_line_counts_terms_that_dont_fit():
     assert line.endswith(f"the other {200 - fit} don't fit")
 
 
+def test_the_start_up_lines_say_when_no_api_is_in_use(api, env, capsys):  # noqa: F811
+    env.config.stream = False
+    env.config.final_engine = "whisper"
+    env.config.api_vocabulary = True
+    env.config.vocabulary = ["ONNX"]
+    t.print_banner()
+    assert "API vocabulary: on, but no API is in use" in capsys.readouterr().out
+
+
 def test_api_vocabulary_must_be_true_or_false(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["talktype"])
     monkeypatch.setattr(

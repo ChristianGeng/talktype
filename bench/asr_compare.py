@@ -93,6 +93,10 @@ def load_config(path: Path = CONFIG, profile: Path | None = None, named: bool = 
         config = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except OSError:
         config = {}
+    except yaml.YAMLError as e:
+        raise SystemExit(f"{path}: {e}") from None
+    if not isinstance(config, dict):
+        raise SystemExit(f"{path} must hold a mapping")
     try:
         chosen = profiles.read(profile) if profile else None
     except profiles.ProfileError as e:
@@ -177,7 +181,7 @@ def api_engine(config: dict, vocab: bool):
         if not audio.any():
             return ""  # the warm-up: no upload, no cost
         wav = io.BytesIO()
-        wavfile.write(wav, SAMPLE_RATE, (audio * 32767).astype(np.int16))
+        wavfile.write(wav, SAMPLE_RATE, (np.clip(audio, -1, 1) * 32767).astype(np.int16))
         wav.seek(0)
         url, data = api_request(config, lang, terms)
         # requests' messages carry the full URL; name it without credentials.
@@ -367,8 +371,43 @@ def evaluate(directory: Path, names: list[str]):
     recordings = sorted(directory.glob("*.wav"))
     if not recordings:
         raise SystemExit(f"no recordings in {directory}")
-    rows = []
-    for name, transcribe in engines(names).items():
+    rows: list[dict] = []
+    try:
+        run_engines(engines(names), recordings, replacer, rows)
+    except SystemExit as stop:
+        # An API failing halfway: keep the rows already paid for.
+        if rows:
+            write_results(directory, rows)
+            print(
+                f"stopped; the {len(rows)} results so far are in {directory / 'results.csv'}",
+                file=sys.stderr,
+            )
+        raise
+    write_results(directory, rows)
+    print(
+        f"\n{'engine':14} {'lang':4} {'WER':>6} {'WER+repl':>9} {'terms':>7} {'terms+repl':>11} {'RTF':>5}"
+    )
+    for name in dict.fromkeys(r["engine"] for r in rows):
+        for lang in sorted({r["lang"] for r in rows}):
+            sel = [r for r in rows if r["engine"] == name and r["lang"] == lang]
+            plain, repl = score(sel, ""), score(sel, "_replaced")
+            print(
+                f"{name:14} {lang:4} {plain['wer']:6.1%} {repl['wer']:9.1%} "
+                f"{plain['terms']:>7} {repl['terms']:>11} {plain['rtf']:5.2f}"
+            )
+    print(f"\nhypotheses: {directory / 'results.csv'}")
+
+
+def write_results(directory: Path, rows: list[dict]):
+    with open(directory / "results.csv", "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def run_engines(found: dict, recordings: list[Path], replacer, rows: list[dict]):
+    """Every recording through every engine; each result is appended to `rows`."""
+    for name, transcribe in found.items():
         # Warm up once, so the first recording does not carry the start-up cost.
         transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32), "en")
         for wav in recordings:
@@ -395,22 +434,6 @@ def evaluate(directory: Path, names: list[str]):
                 row[f"terms_right{key}"] = sum(term_found(t, w) for t in meta["terms"])
             rows.append(row)
             print(f"  {name:14} {wav.stem} {hyp}", flush=True)
-    with open(directory / "results.csv", "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
-        writer.writeheader()
-        writer.writerows(rows)
-    print(
-        f"\n{'engine':14} {'lang':4} {'WER':>6} {'WER+repl':>9} {'terms':>7} {'terms+repl':>11} {'RTF':>5}"
-    )
-    for name in dict.fromkeys(r["engine"] for r in rows):
-        for lang in sorted({r["lang"] for r in rows}):
-            sel = [r for r in rows if r["engine"] == name and r["lang"] == lang]
-            plain, repl = score(sel, ""), score(sel, "_replaced")
-            print(
-                f"{name:14} {lang:4} {plain['wer']:6.1%} {repl['wer']:9.1%} "
-                f"{plain['terms']:>7} {repl['terms']:>11} {plain['rtf']:5.2f}"
-            )
-    print(f"\nhypotheses: {directory / 'results.csv'}")
 
 
 def main():

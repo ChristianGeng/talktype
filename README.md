@@ -420,11 +420,14 @@ with `hotwords: false` under `text:` (or `--no-hotwords`).
 An API (`mode: api`, or `final_engine: api`) can get the vocabulary too,
 with `api_vocabulary: true` under `text:` (or `--api-vocabulary`); it is
 off by default, since the terms then leave this machine with every
-recording. OpenAI and OpenRouter get it as the `prompt` ("Glossary: ONNX,
-LiveKit."), the first terms up to 600 characters (whisper-1 reads only
-the end of a longer prompt); Mistral gets it as `context_bias`, the first
-100 terms; a custom server such as `whisper_server.py` gets nothing. The
-start-up lines say how many terms go. Two of these are unverified
+recording. Every endpoint TalkType talks to in the OpenAI format (a URL
+with `/v1/audio/`, `openai`, `groq` or `deepgram` in it: OpenAI,
+OpenRouter, a self-hosted OpenAI-compatible gateway) gets it as the
+`prompt` ("Glossary: ONNX, LiveKit."), the first terms up to 600
+characters (whisper-1 reads only the end of a longer prompt); Mistral
+gets it as `context_bias`, the first 100 terms. Only a server in the
+custom format, such as `whisper_server.py`'s `/transcribe`, gets nothing.
+The start-up lines say how many terms go. Two of these are unverified
 against the live APIs: Mistral's field is named `context_bias` in its
 docs, and OpenRouter lists `prompt`, but whether it passes the field on
 in a multipart request is unclear. Whether it helps on your voice:
@@ -437,7 +440,8 @@ compares both on the recordings of the engine comparison. The bench reads
 `transcription.api_url`, `api_model` and the API key from `config.yaml`
 with the profile on top (`TALKTYPE_PROFILE` as for TalkType). It uploads
 every recording, twice, and runs only when you name `api` or `api-vocab`
-in `--engines`.
+in `--engines`. `api-vocab` needs at least one vocabulary term that fits
+the hint; without one the bench stops before it uploads anything.
 
 ### Options
 
