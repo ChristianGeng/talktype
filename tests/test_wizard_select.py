@@ -36,7 +36,7 @@ ESC = b"\x1b"
 
 CHILD = """
 import sys
-import setup_wizard as sw
+from talktype import setup_wizard as sw
 try:
     choice = sw.select_option("Pick one:", ["alpha", "beta", "gamma"], int(sys.argv[1]))
     print(f"RESULT={choice}", flush=True)

@@ -1,6 +1,6 @@
 """The vocabulary as an API hint (#86, step 3); no X11 needed."""
 
-import apiprompt
+from talktype import apiprompt
 
 OPENAI = "https://api.openai.com/v1/audio/transcriptions"
 MISTRAL = "https://api.mistral.ai/v1/audio/transcriptions"

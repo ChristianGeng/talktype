@@ -1,4 +1,4 @@
-from hotkey import PressGate
+from talktype.hotkey import PressGate
 
 F10, F11 = "f10", "f11"
 

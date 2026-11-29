@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-import autostop
+from talktype import autostop
 
 RATE = 16000
 
