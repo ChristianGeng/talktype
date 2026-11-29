@@ -399,7 +399,8 @@ def evaluate(directory: Path, names: list[str]):
             print(f"stopped; the {len(rows)} results so far are in {partial}", file=sys.stderr)
         raise
     write_results(directory / "results.csv", rows)
-    (directory / "results.partial.csv").unlink(missing_ok=True)  # an older stopped run
+    # results.partial.csv of an older stopped run stays: it may hold paid API
+    # rows this run, with other engines, doesn't repeat.
     print(
         f"\n{'engine':14} {'lang':4} {'WER':>6} {'WER+repl':>9} {'terms':>7} {'terms+repl':>11} {'RTF':>5}"
     )

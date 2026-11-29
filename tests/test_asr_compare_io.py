@@ -118,14 +118,15 @@ def test_evaluate_keeps_the_results_when_an_engine_stops_halfway(tmp_path, monke
     assert (tmp_path / "results.csv").read_text() == "the last complete run\n"
 
 
-def test_a_complete_run_removes_an_older_partial_one(tmp_path, monkeypatch):
+def test_a_complete_run_keeps_an_older_partial_one(tmp_path, monkeypatch):
+    # The stopped run may hold paid api rows; a later whisper-only run doesn't repeat them.
     two_recordings(tmp_path)
-    (tmp_path / "results.partial.csv").write_text("an older stopped run\n")
-    monkeypatch.setattr(ac, "engines", lambda names: {"api": lambda audio, lang: "hello"})
+    (tmp_path / "results.partial.csv").write_text("an older stopped api run\n")
+    monkeypatch.setattr(ac, "engines", lambda names: {"whisper-base": lambda audio, lang: "hello"})
     monkeypatch.setattr(ac, "load_replacer", lambda: ac.replacements.Replacer({}))
-    ac.evaluate(tmp_path, ["api"])
+    ac.evaluate(tmp_path, ["whisper-base"])
     assert (tmp_path / "results.csv").exists()
-    assert not (tmp_path / "results.partial.csv").exists()
+    assert (tmp_path / "results.partial.csv").read_text() == "an older stopped api run\n"
 
 
 def test_the_api_engine_clips_before_it_converts(monkeypatch):
