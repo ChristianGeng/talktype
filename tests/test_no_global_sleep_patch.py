@@ -8,37 +8,88 @@ CLIPBOARD_RESTORE_S, EMACS_END_RETRY_S, START_PAUSE_S), and give
 talktype.app a clock of its own (test_final_paste, test_stream_output).
 """
 
-import re
+import ast
 from pathlib import Path
 
 TESTS = Path(__file__).parent
-# setattr(<...>time, "sleep", ...) or patch.object, over several lines too;
-# a statement assigning to <...>time.sleep, alone or in a tuple; setattr or
-# patch of a target named as a string, as in mock.patch("time.sleep").
-# Reads such as getattr(time, "sleep") or sleep=time.sleep pass.
-NAMES = r"(?:sleep|monotonic)"
-PATCHES = re.compile(
-    rf"""(?:setattr|patch\.object)\(\s*[\w.]*\btime\s*,\s*["']{NAMES}["']"""
-    rf"""|^[ \t]*[\w., \t]*\btime\.{NAMES}\b[\w., \t]*=(?!=)"""
-    rf"""|(?:setattr|patch)\(\s*["'][\w.]*\btime\.{NAMES}["']""",
-    re.MULTILINE,
-)
+NAMES = ("sleep", "monotonic")
+PATCHERS = ("setattr", "delattr", "patch", "object")  # monkeypatch, mock.patch(.object)
+
+
+def is_time(node) -> bool:
+    """time, t.time, talktype.app.time: an expression naming the module."""
+    return (isinstance(node, ast.Name) and node.id == "time") or (
+        isinstance(node, ast.Attribute) and node.attr == "time"
+    )
+
+
+def is_clock(node) -> bool:
+    """<...>time.sleep or <...>time.monotonic."""
+    return isinstance(node, ast.Attribute) and node.attr in NAMES and is_time(node.value)
+
+
+def names_clock(node) -> bool:
+    """A string target such as "time.sleep" or "talktype.app.time.monotonic"."""
+    return (
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and node.value.rsplit(".", 2)[-2:] in [["time", name] for name in NAMES]
+    )
+
+
+def assigned(target):
+    """Every expression an assignment target writes, tuples unpacked."""
+    if isinstance(target, (ast.Tuple, ast.List)):
+        for element in target.elts:
+            yield from assigned(element)
+    elif isinstance(target, ast.Starred):
+        yield from assigned(target.value)
+    else:
+        yield target
 
 
 def global_sleep_patches(source: str) -> list[int]:
-    """Line numbers where source patches time.sleep or time.monotonic."""
-    return [source.count("\n", 0, m.start()) + 1 for m in PATCHES.finditer(source)]
+    """Line numbers where source replaces time.sleep or time.monotonic.
+
+    setattr / delattr / patch / patch.object of time and "sleep", or of a
+    string target ending in time.sleep, keyword arguments too; and any
+    assignment to <...>time.sleep. Reads (getattr, sleep=time.sleep,
+    a string in an assertion) pass.
+    """
+    lines = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Call):
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+            if name not in PATCHERS:
+                continue
+            args = list(node.args) + [k.value for k in node.keywords]
+            if any(names_clock(a) for a in args) or (
+                len(node.args) >= 2
+                and is_time(node.args[0])
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value in NAMES
+            ):
+                lines.append(node.lineno)
+        elif isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(is_clock(t) for target in targets for t in assigned(target)):
+                lines.append(node.lineno)
+    return sorted(lines)
 
 
-def test_the_pattern_finds_every_way_of_patching():
+def test_the_check_finds_every_way_of_patching():
     assert global_sleep_patches('monkeypatch.setattr(t.time, "sleep", lambda s: None)')
     assert global_sleep_patches('monkeypatch.setattr(\n    t.time,\n    "sleep",\n    f,\n)')
-    assert global_sleep_patches("x = 1\n    t.time.sleep = lambda s: None") == [2]
+    assert global_sleep_patches("x = 1\nt.time.sleep = lambda s: None") == [2]
     assert global_sleep_patches("t.time.sleep, sleep = (lambda s: None), t.time.sleep")
+    assert global_sleep_patches("(time.sleep, saved) = fake, time.sleep")
     assert global_sleep_patches('monkeypatch.setattr(t.time, "monotonic", f)')
     assert global_sleep_patches('mock.patch("time.sleep")')
+    assert global_sleep_patches('mock.patch(target="time.sleep")')
     assert global_sleep_patches('monkeypatch.setattr("talktype.app.time.monotonic", f)')
     assert global_sleep_patches('mock.patch.object(time, "sleep")')
+    assert global_sleep_patches('monkeypatch.delattr(time, "sleep")')
     assert not global_sleep_patches("time.sleep(0.01)")
     assert not global_sleep_patches("deadline = time.monotonic() + 5")
     assert not global_sleep_patches("sleep = t.time.sleep")
