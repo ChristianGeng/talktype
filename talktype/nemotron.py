@@ -106,10 +106,11 @@ class Engine:
             # Stream.feed() loops until less than a chunk is left.
             if type(self.chunk_samples) is not int or self.chunk_samples <= 0:
                 raise ValueError(f"chunk_samples is {self.chunk_samples!r}")
-        except (RuntimeError, OSError, KeyError, TypeError, ValueError) as error:
+        except Exception as error:
             # onnxruntime-genai raises RuntimeError for a missing or broken
-            # model file. As SystemExit, like a missing extra, talktype falls
-            # back to another engine with a warning instead of a traceback.
+            # model file; a half-installed one may lack an attribute. As
+            # SystemExit, like a missing extra, talktype falls back to
+            # another engine with a warning instead of a traceback.
             raise SystemExit(
                 f"Could not load the Nemotron model in {model_dir}: {error}"
             ) from error

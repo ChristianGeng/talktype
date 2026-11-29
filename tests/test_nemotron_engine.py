@@ -234,6 +234,13 @@ def test_a_broken_model_exits_naming_the_model_and_the_error(engine, model_dir):
     assert len(message.splitlines()) == 1  # load_engines() shows the first line
 
 
+def test_an_incomplete_onnxruntime_genai_exits_too(monkeypatch, model_dir):
+    # Importable, but without the API nemotron.py calls (a partial install).
+    monkeypatch.setitem(sys.modules, "onnxruntime_genai", types.ModuleType("onnxruntime_genai"))
+    with pytest.raises(SystemExit, match="Could not load the Nemotron model.*Config"):
+        nemotron.Engine(model_dir, 4)
+
+
 @pytest.mark.parametrize(
     "config",
     [
