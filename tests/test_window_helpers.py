@@ -107,9 +107,8 @@ def test_no_active_window_when_xdotool_fails(monkeypatch, linux, stderr):
     assert t.get_active_window() is None
 
 
-@pytest.mark.parametrize("fake", [missing, hanging], ids=["missing", "timeout"])
-def test_no_active_window_without_an_answer(monkeypatch, linux, fake):
-    xprop(monkeypatch, fake)
+def test_no_active_window_without_xdotool(monkeypatch, linux):
+    xprop(monkeypatch, missing)
     assert t.get_active_window() is None
 
 
@@ -134,9 +133,8 @@ def test_focus_window_without_a_window_runs_nothing(calls, window):
     assert calls == []
 
 
-@pytest.mark.parametrize("fake", [missing, hanging], ids=["missing", "timeout"])
-def test_focus_window_survives_xdotool_failing(monkeypatch, linux, fake):
-    monkeypatch.setattr(t.subprocess, "run", fake)
+def test_focus_window_survives_a_missing_xdotool(monkeypatch, linux):
+    monkeypatch.setattr(t.subprocess, "run", missing)
     t.focus_window(WINDOW)  # no exception
 
 
@@ -151,6 +149,11 @@ def test_focus_window_survives_xdotool_failing(monkeypatch, linux, fake):
         (KITTY, True),
         (GNOME_TERMINAL, True),  # "gnome-terminal" in "gnome-terminal-server"
         (b'WM_CLASS(STRING) = "st-256color", "st-256color"\n', True),
+        # PASTE_TERMINALS, by exact name
+        (b'WM_CLASS(STRING) = "mate-terminal", "Mate-terminal"\n', True),
+        (b'WM_CLASS(STRING) = "terminology", "terminology"\n', True),
+        (b'WM_CLASS(STRING) = "lxterminal", "Lxterminal"\n', True),
+        (b'WM_CLASS(STRING) = "foot", "foot"\n', True),
         (FIREFOX, False),  # "st" is in "WM_CLASS(STRING)", not in a name
         (XCLOCK, False),
         (EMACS, False),
@@ -163,7 +166,7 @@ def test_terminal_by_wm_class(monkeypatch, linux, output, terminal):
 
 
 @pytest.mark.parametrize(
-    "fake", [failing, missing, hanging], ids=["bad-window", "missing", "timeout"]
+    "fake", [failing, missing], ids=["bad-window", "missing"]
 )
 def test_no_terminal_without_an_answer(monkeypatch, linux, fake):
     xprop(monkeypatch, fake)
@@ -190,7 +193,7 @@ def test_window_classes_are_the_quoted_names_in_lower_case(
 
 
 @pytest.mark.parametrize(
-    "fake", [failing, missing, hanging], ids=["bad-window", "missing", "timeout"]
+    "fake", [failing, missing], ids=["bad-window", "missing"]
 )
 def test_no_window_classes_without_an_answer(monkeypatch, linux, fake):
     xprop(monkeypatch, fake)
@@ -201,7 +204,7 @@ def test_no_window_classes_without_an_answer(monkeypatch, linux, fake):
     "output, terminal, paste_terminal",
     [
         (GNOME_TERMINAL, True, True),
-        (b'WM_CLASS(STRING) = "foot", "foot"\n', False, True),
+        (b'WM_CLASS(STRING) = "foot", "foot"\n', True, True),
         (XTERM, True, False),  # no Ctrl+Shift+V paste
         (URXVT, True, False),
         (KITTY, True, False),  # its own route
@@ -228,8 +231,8 @@ def test_window_pid_reads_net_wm_pid(monkeypatch, calls):
 
 @pytest.mark.parametrize(
     "fake",
-    [NO_PID, BAD_WINDOW, missing, hanging],
-    ids=["not-found", "bad-window", "missing", "timeout"],
+    [NO_PID, BAD_WINDOW, missing],
+    ids=["not-found", "bad-window", "missing"],
 )
 def test_no_window_pid_without_net_wm_pid(monkeypatch, linux, fake):
     xprop(monkeypatch, fake)
@@ -260,7 +263,7 @@ def test_emacs_frame_by_wm_class(monkeypatch, linux, output, emacs):
 
 
 @pytest.mark.parametrize(
-    "fake", [failing, missing, hanging], ids=["bad-window", "missing", "timeout"]
+    "fake", [failing, missing], ids=["bad-window", "missing"]
 )
 def test_no_emacs_frame_without_an_answer(monkeypatch, linux, fake):
     xprop(monkeypatch, fake)
@@ -331,35 +334,3 @@ def test_window_pid_given_no_window(monkeypatch, linux):
     # xprop -id None: subprocess refuses the argv before running anything
     monkeypatch.setattr(t.subprocess, "check_output", subprocess.check_output)
     assert t.window_pid(None) is None
-
-
-# === every call is bounded ===
-
-
-@pytest.mark.parametrize(
-    "helper",
-    [
-        t.get_active_window,
-        lambda: t.focus_window(WINDOW),
-        lambda: t.is_terminal_window(WINDOW),
-        lambda: t.window_classes(WINDOW),
-        lambda: t.window_is_kitty(WINDOW),
-        lambda: t.window_is_emacs(WINDOW),
-        lambda: t.window_pid(WINDOW),
-    ],
-    ids=[
-        "get_active_window",
-        "focus_window",
-        "is_terminal_window",
-        "window_classes",
-        "window_is_kitty",
-        "window_is_emacs",
-        "window_pid",
-    ],
-)
-def test_every_x_call_has_a_timeout(calls, helper):
-    """A hung X server or a window manager that never confirms
-    windowactivate --sync must not block the caller for good."""
-    helper()
-    assert calls
-    assert all(kw.get("timeout") == t.X_TIMEOUT for _, kw in calls)

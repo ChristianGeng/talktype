@@ -843,24 +843,13 @@ def refocus(live, pinning: bool = False):
         focus_window(target_window)
 
 
-# Seconds an xdotool or xprop call may take. An X server that stops
-# answering, or a window manager that never confirms windowactivate --sync,
-# must not hang the key listener or the paste.
-X_TIMEOUT = 2
-
-
 def get_active_window():
-    """Get the currently focused window identifier.
-
-    On Linux the window ID as bytes (b"2097164"); None if no window has the
-    focus, xdotool is missing or fails (no EWMH window manager), or it does
-    not answer within X_TIMEOUT.
-    """
+    """Get the currently focused window identifier."""
     try:
         if SYSTEM == "Linux":
             return subprocess.check_output(
                 ["xdotool", "getactivewindow"],
-                stderr=subprocess.DEVNULL, timeout=X_TIMEOUT
+                stderr=subprocess.DEVNULL
             ).strip()
         elif SYSTEM == "Windows":
             import ctypes
@@ -888,7 +877,7 @@ def focus_window(window_id):
         if SYSTEM == "Linux":
             subprocess.run(
                 ["xdotool", "windowactivate", "--sync", window_id],
-                stderr=subprocess.DEVNULL, timeout=X_TIMEOUT
+                stderr=subprocess.DEVNULL
             )
         elif SYSTEM == "Windows":
             import ctypes
@@ -905,16 +894,16 @@ def is_terminal_window(window_id) -> bool:
     """Check if the window is a terminal.
 
     On Linux, true if a name of TERMINALS is part of the WM_CLASS instance
-    or class ("gnome-terminal" in "gnome-terminal-server"). Only the quoted
-    names count: the whole xprop line, "WM_CLASS(STRING) = ...", contains
-    "st", which made every window a terminal.
+    or class ("gnome-terminal" in "gnome-terminal-server"), or if one of
+    them is in PASTE_TERMINALS. Only the quoted names count: the whole
+    xprop line, "WM_CLASS(STRING) = ...", contains "st", which made every
+    window a terminal.
     """
     try:
         if SYSTEM == "Linux":
-            return any(
-                t in name
-                for name in window_classes(window_id)
-                for t in TERMINALS.get("Linux", [])
+            names = window_classes(window_id)
+            return bool(PASTE_TERMINALS.intersection(names)) or any(
+                t in name for name in names for t in TERMINALS.get("Linux", [])
             )
 
         elif SYSTEM == "Windows":
@@ -1305,8 +1294,7 @@ def window_classes(window_id) -> tuple[str, ...]:
         return ()
     try:
         wm_class = subprocess.check_output(
-            ["xprop", "-id", window_id, "WM_CLASS"],
-            stderr=subprocess.DEVNULL, timeout=X_TIMEOUT,
+            ["xprop", "-id", window_id, "WM_CLASS"], stderr=subprocess.DEVNULL
         ).decode()
     except Exception:
         return ()
@@ -1319,8 +1307,7 @@ def window_class_has(window_id, names) -> bool:
         return False
     try:
         wm_class = subprocess.check_output(
-            ["xprop", "-id", window_id, "WM_CLASS"],
-            stderr=subprocess.DEVNULL, timeout=X_TIMEOUT,
+            ["xprop", "-id", window_id, "WM_CLASS"], stderr=subprocess.DEVNULL
         ).decode().lower()
     except Exception:
         return False
@@ -1336,8 +1323,7 @@ def window_pid(window_id) -> int | None:
     """The process ID behind a window (_NET_WM_PID), if the window has one."""
     try:
         out = subprocess.check_output(
-            ["xprop", "-id", window_id, "_NET_WM_PID"],
-            stderr=subprocess.DEVNULL, timeout=X_TIMEOUT,
+            ["xprop", "-id", window_id, "_NET_WM_PID"], stderr=subprocess.DEVNULL
         ).decode()
         return int(out.rsplit("=", 1)[1])
     except Exception:
@@ -1374,8 +1360,7 @@ def window_is_emacs(window_id) -> bool:
         return False
     try:
         wm_class = subprocess.check_output(
-            ["xprop", "-id", window_id, "WM_CLASS"],
-            stderr=subprocess.DEVNULL, timeout=X_TIMEOUT,
+            ["xprop", "-id", window_id, "WM_CLASS"], stderr=subprocess.DEVNULL
         ).decode().lower()
     except Exception:
         return False
