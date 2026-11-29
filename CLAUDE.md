@@ -112,12 +112,18 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
   ```bash
   xvfb-run -a uv run --with mutmut==3.9.0 mutmut run
   uv run --with mutmut==3.9.0 mutmut results            # the survivors
-  uv run --with mutmut==3.9.0 mutmut show <mutant>      # one survivor's diff
+  uv run --with mutmut==3.9.0 mutmut show talktype.streaming.x_remainder__mutmut_10
   ```
 
+  The last line shows one survivor's diff, by a name from `results`. The
+  selected tests include ones that import `talktype.app`, so the run
+  needs the display and the PulseAudio server the suite needs (above).
+
   A survivor gets a test that fails on it, or is recorded as equivalent
-  (no input tells it apart); the 65 survivors left after #107 are
-  equivalent, each with its reason in that PR. Delete `mutants/` after
+  (no input tells it apart). Of the 63 survivors left after #107, 62 are
+  equivalent, each with its reason in that PR; the other (profiles'
+  `read_text` encoding) is killed by a test that runs a subprocess, which
+  mutmut doesn't mutate. Delete `mutants/` after
   changing tests, so the next run starts afresh. A new pure module or test
   file goes into both lists.
 

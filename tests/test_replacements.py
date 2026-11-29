@@ -353,3 +353,9 @@ def test_a_flushed_stream_starts_afresh(r):
     assert stream.feed("hello", word_end=True) == "hello"
     assert stream.flush() == ""
     assert stream.feed("onyx", word_end=True) == "onnx"
+
+
+def test_the_longest_phrase_wins_against_a_case_variant():
+    # Longest first by length, not by reverse sort: "ſql" (long s) sorts
+    # after "sql server" but, under re.IGNORECASE, matches its "sql".
+    assert Replacer({"ſql": "x", "sql server": "SQL Server"}).apply("sql server") == "SQL Server"

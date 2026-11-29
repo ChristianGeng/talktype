@@ -5,12 +5,15 @@ the wizard's tests, which use these functions only along the way.
 """
 
 import os
+import sys
 
 import pytest
 
-if not os.environ.get("DISPLAY"):
+if sys.platform != "linux" or not os.environ.get("DISPLAY"):
+    # X keysyms exist on Linux only; the other systems' paths are tested
+    # here by setting keynames.SYSTEM.
     pytest.skip(
-        "keynames imports pynput, which needs an X display", allow_module_level=True
+        "keynames needs Linux and an X display for pynput", allow_module_level=True
     )
 
 from pynput import keyboard  # noqa: E402
