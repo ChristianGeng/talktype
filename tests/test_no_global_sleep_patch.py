@@ -63,12 +63,18 @@ def global_sleep_patches(source: str) -> list[int]:
             name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
             if name not in PATCHERS:
                 continue
-            args = list(node.args) + [k.value for k in node.keywords]
-            if any(names_clock(a) for a in args) or (
-                len(node.args) >= 2
-                and is_time(node.args[0])
-                and isinstance(node.args[1], ast.Constant)
-                and node.args[1].value in NAMES
+            # setattr(target, name, value) / patch.object(target, attribute),
+            # or setattr("a.b.name", value) / patch(target): the first two
+            # places, by position or keyword, never the value.
+            keywords = {k.arg: k.value for k in node.keywords}
+            first = node.args[0] if node.args else keywords.get("target")
+            second = node.args[1] if len(node.args) > 1 else (
+                keywords.get("name") or keywords.get("attribute")
+            )
+            if names_clock(first) or (
+                is_time(first)
+                and isinstance(second, ast.Constant)
+                and second.value in NAMES
             ):
                 lines.append(node.lineno)
         elif isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
@@ -90,6 +96,8 @@ def test_the_check_finds_every_way_of_patching():
     assert global_sleep_patches('monkeypatch.setattr("talktype.app.time.monotonic", f)')
     assert global_sleep_patches('mock.patch.object(time, "sleep")')
     assert global_sleep_patches('monkeypatch.delattr(time, "sleep")')
+    assert global_sleep_patches('mock.patch.object(target=time, attribute="sleep", new=f)')
+    assert global_sleep_patches('monkeypatch.setattr(target=t.time, name="sleep", value=f)')
     assert not global_sleep_patches("time.sleep(0.01)")
     assert not global_sleep_patches("deadline = time.monotonic() + 5")
     assert not global_sleep_patches("sleep = t.time.sleep")
@@ -98,6 +106,7 @@ def test_the_check_finds_every_way_of_patching():
     assert not global_sleep_patches('real = getattr(t.time, "sleep")')
     assert not global_sleep_patches("clock = SimpleNamespace(monotonic=time.monotonic, sleep=time.sleep)")
     assert not global_sleep_patches('assert "time.monotonic" in source')
+    assert not global_sleep_patches('monkeypatch.setattr(settings, "label", "time.sleep")')
 
 
 def test_no_test_patches_time_sleep():
