@@ -26,9 +26,14 @@ def apt_packages(path, command):
 
 def ci_packages():
     """Every package any `apt-get install` line of the workflow installs."""
-    command = "apt-get install -y"
+    command = "apt-get install"
     lines = (ROOT / ".github/workflows/tests.yml").read_text().splitlines()
     return set().union(*(packages(line, command) for line in lines if command in line))
+
+
+def test_ci_packages_finds_the_main_install_line():
+    # Without it the check below would compare an empty set and pass.
+    assert {"libportaudio2", "xvfb", "sakura"} <= ci_packages()
 
 
 def test_claude_md_installs_what_ci_installs():
@@ -39,6 +44,12 @@ def test_claude_md_installs_what_ci_installs():
 
 def test_ci_still_installs_what_the_docs_leave_out():
     assert CI_ONLY <= ci_packages(), CI_ONLY - ci_packages()
+
+
+def test_the_docs_leave_out_what_only_ci_installs():
+    # Otherwise CI_ONLY could hide a package the docs need from the check.
+    documented = apt_packages("CLAUDE.md", "sudo apt install")
+    assert CI_ONLY.isdisjoint(documented), CI_ONLY & documented
 
 
 def test_the_install_lines_have_what_terminal_paste_needs():
