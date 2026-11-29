@@ -19,7 +19,7 @@ if not os.environ.get("DISPLAY"):
         "talktype imports pynput, which needs an X display", allow_module_level=True
     )
 
-import talktype as t  # noqa: E402
+import talktype.app as t  # noqa: E402
 
 XTERM = b'WM_CLASS(STRING) = "xterm", "XTerm"\n'
 XCLOCK = b'WM_CLASS(STRING) = "xclock", "XClock"\n'
