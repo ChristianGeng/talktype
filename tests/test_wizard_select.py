@@ -67,6 +67,9 @@ def pick(keys, cursor_index=0):
         stderr=secondary,
         cwd=ROOT,
         close_fds=True,
+        # The pseudo-terminal understands cursor moves whatever TERM the
+        # tests run with; with TERM=dumb rich would not draw the menu.
+        env={**os.environ, "TERM": "xterm-256color"},
     )
     os.close(secondary)
     try:
