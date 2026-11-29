@@ -182,7 +182,7 @@ def test_the_final_paste_reaches_a_vte_terminal_and_restores_the_clipboard(
     monkeypatch.setattr(t, "_last_paste_time", 0.0)
     t.pyperclip.copy("from before the recording")
 
-    assert t.is_terminal_window(window)
+    assert "sakura" in t.window_classes(window)  # real xprop reads the window
     t.paste_text(" Grüße aus Köln")
 
     # Ctrl+Shift+V pasted the text, not the clipboard from before, and the

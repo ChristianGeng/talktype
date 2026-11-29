@@ -1274,7 +1274,9 @@ def paste_now(text: str, restore_clipboard: bool):
             delay = min(3.0, max(1.0, 1.0 + len(text) * 0.0001))
             time.sleep(delay)
             try:
-                pyperclip.copy(old_clipboard)
+                # Copied or cut since: that is the user's now, keep it.
+                if pyperclip.paste() == text:
+                    pyperclip.copy(old_clipboard)
             except:
                 pass
         threading.Thread(target=restore, daemon=True).start()

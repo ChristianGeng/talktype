@@ -125,8 +125,20 @@ def test_saves_the_clipboard_pastes_and_restores_it_later(desktop):
     ]
     # The restore waits in its own thread, so the window can read the text first.
     assert desktop.clipboard == TEXT
-    assert desktop.restore() == [("sleep", pytest.approx(1.0012)), ("copy", BEFORE)]
+    assert desktop.restore() == [
+        ("sleep", pytest.approx(1.0012)),
+        ("save",),  # still the pasted text?
+        ("copy", BEFORE),
+    ]
     assert desktop.clipboard == BEFORE
+
+
+def test_a_clipboard_changed_before_the_restore_is_kept(desktop):
+    t.paste_text(TEXT)
+    desktop.clipboard = "cut by the user meanwhile"
+
+    assert ("copy", BEFORE) not in desktop.restore()
+    assert desktop.clipboard == "cut by the user meanwhile"
 
 
 @pytest.mark.parametrize("length, delay", [(10, 1.001), (15_000, 2.5), (100_000, 3.0)])
