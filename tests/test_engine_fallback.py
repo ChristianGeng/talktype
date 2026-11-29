@@ -202,3 +202,26 @@ def test_nemotron_streaming_loads_no_final_engine(start, monkeypatch, capsys):
     t.load_whisper_model()
     assert loaded == ["nemotron"]
     assert beeps == [] and "Warning" not in capsys.readouterr().out
+
+
+def test_a_failed_nemotron_download_starts_on_whisper(start, monkeypatch, capsys):
+    # The real load_nemotron() and nemotron.load(), offline on first use.
+    beeps = start(installed=("local", "nemotron"), stream_engine="nemotron", cpu_threads=1,
+                  model="tiny", nemotron_model="someone/model", nemotron_threads=4)
+    t.print_banner(t.resolve_engines())
+    fake_whisper(monkeypatch)
+    hub = types.ModuleType("huggingface_hub")
+
+    def snapshot_download(repo, allow_patterns):
+        raise OSError("Cannot reach huggingface.co")
+
+    hub.snapshot_download = snapshot_download
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    t.load_whisper_model()
+    out = capsys.readouterr().out
+    assert (
+        "stream_engine nemotron failed to load (Could not download the Nemotron model "
+        "someone/model: Cannot reach huggingface.co); streaming with whisper instead." in out
+    )
+    assert (t.config.stream_engine, t.config.final_engine) == ("whisper", "whisper")
+    assert beeps == ["error"]
