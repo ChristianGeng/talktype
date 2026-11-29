@@ -125,11 +125,13 @@ class TranscriptionHistory:
     """Persists transcriptions to ~/.cache/talktype/history.jsonl for recovery."""
 
     def __init__(self, max_entries: int = 100):
-        # A blank `history.limit:` in YAML reaches here as None: argparse
-        # converts string defaults only. Fall back to the default then.
-        try:
-            self.max_entries = int(max_entries)
-        except (TypeError, ValueError):
+        # A YAML `history.limit` that is no string skips argparse's int():
+        # blank (None), 0.5 or .inf would reach here. Only a whole number
+        # is a limit; 0.5 must not become 0, which empties the file.
+        if isinstance(max_entries, int) and not isinstance(max_entries, bool):
+            self.max_entries = max_entries
+        else:
+            print(f"⚠️  history.limit {max_entries!r} is no whole number; using 100")
             self.max_entries = 100
         self.cache_dir = Path.home() / ".cache" / "talktype"
         self.history_file = self.cache_dir / "history.jsonl"

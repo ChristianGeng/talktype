@@ -334,10 +334,14 @@ def test_undecodable_bytes_cost_only_their_line(home):
     assert [e["text"] for e in entries(home)] == ["e2", "e3", "e4", "e5"]
 
 
-@pytest.mark.parametrize("limit", [None, "many", [3]])
-def test_limit_that_is_no_number_falls_back_to_100(home, limit):
-    """A blank `history.limit:` in the YAML arrives as None."""
+@pytest.mark.parametrize(
+    "limit", [None, 0.5, 3.0, float("inf"), float("-inf"), True, [3]]
+)
+def test_limit_that_is_no_whole_number_falls_back_to_100(home, capsys, limit):
+    """YAML values argparse doesn't convert: blank is None, .inf a float."""
+    write_history(home, line("from before"))
     history = t.TranscriptionHistory(max_entries=limit)
     assert history.max_entries == 100
+    assert "history.limit" in capsys.readouterr().out
     history.add("kept")
-    assert [e["text"] for e in entries(home)] == ["kept"]
+    assert [e["text"] for e in entries(home)] == ["from before", "kept"]
