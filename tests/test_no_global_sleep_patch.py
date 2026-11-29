@@ -88,8 +88,8 @@ def global_sleep_patches(source: str) -> list[int]:
                 and second.value in NAMES
             ):
                 lines.append(node.lineno)
-        elif isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        elif isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Delete)):
+            targets = node.targets if isinstance(node, (ast.Assign, ast.Delete)) else [node.target]
             if any(is_clock(t) for target in targets for t in assigned(target)):
                 lines.append(node.lineno)
     return sorted(lines)
@@ -107,6 +107,7 @@ def test_the_check_finds_every_way_of_patching():
     assert global_sleep_patches('monkeypatch.setattr("talktype.app.time.monotonic", f)')
     assert global_sleep_patches('mock.patch.object(time, "sleep")')
     assert global_sleep_patches('monkeypatch.delattr(time, "sleep")')
+    assert global_sleep_patches("del t.time.sleep")
     assert global_sleep_patches('mock.patch.object(target=time, attribute="sleep", new=f)')
     assert global_sleep_patches('monkeypatch.setattr(target=t.time, name="sleep", value=f)')
     assert not global_sleep_patches("time.sleep(0.01)")
