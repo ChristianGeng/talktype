@@ -30,7 +30,7 @@ if not os.environ.get("DISPLAY"):
 if not (shutil.which("emacs") and shutil.which("emacsclient")):
     unavailable("needs emacs and emacsclient")
 
-import talktype as t  # noqa: E402
+import talktype.app as t  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 BUFFER = "dictation"

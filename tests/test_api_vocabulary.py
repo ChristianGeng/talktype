@@ -14,8 +14,8 @@ from test_final_api import URL, api  # noqa: E402,F401
 from test_nemotron_pending import LOUD  # noqa: E402
 from test_replacements_session import env  # noqa: E402,F401
 
-import apikey  # noqa: E402
-import talktype as t  # noqa: E402
+from talktype import apikey  # noqa: E402
+import talktype.app as t  # noqa: E402
 
 MISTRAL = "https://api.mistral.ai/v1/audio/transcriptions"
 

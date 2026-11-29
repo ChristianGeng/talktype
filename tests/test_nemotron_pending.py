@@ -13,7 +13,7 @@ if not os.environ.get("DISPLAY"):
 
 from test_replacements_session import ChunkStream, add_audio, env, wait_for  # noqa: E402,F401
 
-import talktype as t  # noqa: E402
+import talktype.app as t  # noqa: E402
 
 LOUD = np.full(t.SAMPLE_RATE * 2, 0.05, np.float32)
 QUIET = np.full(t.SAMPLE_RATE * 2, 0.0004, np.float32)

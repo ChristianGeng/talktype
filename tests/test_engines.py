@@ -6,7 +6,7 @@ import types
 
 import pytest
 
-import engines
+from talktype import engines
 
 SOURCE = "@ git+https://github.com/ChristianGeng/talktype'"
 
@@ -137,7 +137,7 @@ def test_an_imported_module_without_a_spec_counts_as_installed(monkeypatch):
 
 @pytest.mark.parametrize("engine", ["parakeet", "nemotron"])
 def test_loading_without_the_extra_names_the_full_command(monkeypatch, engine):
-    module = __import__(engine)
+    module = importlib.import_module(f"talktype.{engine}")
     monkeypatch.setitem(sys.modules, engines.EXTRA_MODULE[engine], None)
     with pytest.raises(SystemExit) as stopped:
         module.Engine("/nowhere", 1) if engine == "nemotron" else module.load()

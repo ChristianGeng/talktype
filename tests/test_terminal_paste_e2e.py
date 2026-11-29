@@ -38,8 +38,8 @@ missing = [c for c in ("sakura", "xdotool", "xclip", "xprop") if not shutil.whic
 if missing:
     unavailable(f"needs {', '.join(missing)}")
 
-import replacements  # noqa: E402
-import talktype as t  # noqa: E402
+from talktype import replacements  # noqa: E402
+import talktype.app as t  # noqa: E402
 
 CHUNKS = [" Grüße aus", " Köln, wie", " geht's dir", " heute?"]
 CHUNK_SECONDS = 0.56
