@@ -6,11 +6,13 @@ waits for the real restore delay; tests/test_terminal_paste_e2e.py pastes
 into a real VTE terminal.
 """
 
+import argparse
 import os
 import subprocess
 import sys
 from types import SimpleNamespace
 
+import numpy as np
 import pyperclip
 import pytest
 
@@ -19,6 +21,7 @@ if not os.environ.get("DISPLAY"):
         "talktype imports pynput, which needs an X display", allow_module_level=True
     )
 
+import replacements  # noqa: E402
 import talktype as t  # noqa: E402
 
 BEFORE = "from before the recording"
@@ -98,7 +101,8 @@ def desktop(monkeypatch):
     monkeypatch.setattr(t.pyperclip, "paste", d.paste)
     monkeypatch.setattr(t.subprocess, "run", d.run)
     monkeypatch.setattr(t.subprocess, "check_output", d.check_output)
-    monkeypatch.setattr(t, "time", SimpleNamespace(time=lambda: d.now, sleep=d.sleep))
+    clock = SimpleNamespace(time=lambda: d.now, monotonic=lambda: d.now, sleep=d.sleep)
+    monkeypatch.setattr(t, "time", clock)
     monkeypatch.setattr(t, "threading", SimpleNamespace(Thread=d.thread))
     monkeypatch.setattr(t, "SYSTEM", "Linux")
     monkeypatch.setattr(t, "target_window", WINDOW)
@@ -141,6 +145,7 @@ def test_a_terminal_gets_ctrl_shift_v(desktop):
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,  # a crash is not the known bug
     reason="is_terminal_window matches 'st' in 'WM_CLASS(STRING)' (#110)",
 )
 def test_a_browser_gets_ctrl_v(desktop):
@@ -226,9 +231,15 @@ def test_an_unreadable_clipboard_still_pastes_and_restores_nothing(
     assert desktop.threads == []
 
 
-def test_without_xclip_the_paste_raises_before_any_key(desktop, monkeypatch):
-    """transcribe_and_paste shows FAILED and keeps the audio for retry."""
+def test_an_empty_clipboard_is_restored_empty(desktop):
+    desktop.clipboard = ""
+    t.paste_text(TEXT)
 
+    assert desktop.restore()[-1] == ("copy", "")
+    assert desktop.clipboard == ""
+
+
+def test_without_xclip_the_paste_raises_before_any_key(desktop, monkeypatch):
     def no_xclip(text):
         raise pyperclip.PyperclipException("no xclip, xsel or wl-copy")
 
@@ -245,8 +256,7 @@ def test_without_xdotool_the_paste_raises_and_leaves_the_text_to_paste_by_hand(
 ):
     """The focus failure is ignored; the missing key command is not.
 
-    transcribe_and_paste shows FAILED. The clipboard is not restored, so the
-    text is still there for Ctrl+V.
+    The clipboard is not restored, so the text is still there for Ctrl+V.
     """
     desktop.run_error = FileNotFoundError("xdotool")
     with pytest.raises(FileNotFoundError):
@@ -286,3 +296,71 @@ def test_macos_and_windows_paste_through_pyautogui(
     assert pressed == [hotkey]
     assert desktop.keys() == []
     assert desktop.restore()[-1] == ("copy", BEFORE)
+
+
+def fail(desktop, monkeypatch, tool):
+    """Make the next paste fail as it does without xclip or without xdotool."""
+    if tool == "xdotool":
+        desktop.run_error = FileNotFoundError("xdotool")
+        return
+
+    def no_xclip(text):
+        raise pyperclip.PyperclipException("xclip")
+
+    monkeypatch.setattr(t.pyperclip, "copy", no_xclip)
+
+
+@pytest.mark.parametrize("tool", ["xclip", "xdotool"])
+def test_a_paste_that_failed_does_not_block_the_next_one(desktop, monkeypatch, tool):
+    fail(desktop, monkeypatch, tool)
+    with pytest.raises((pyperclip.PyperclipException, FileNotFoundError)):
+        t.paste_text(TEXT)
+    monkeypatch.setattr(t.pyperclip, "copy", desktop.copy)  # the tool is back
+    desktop.run_error = None
+    desktop.log.clear()
+    desktop.now += 0.1  # within the debounce of the failed paste
+    t.paste_text(TEXT)
+
+    assert desktop.keys() == [paste_key("ctrl+shift+v")]
+    assert ("copy", TEXT) in desktop.log
+
+
+class History:
+    """TranscriptionHistory with a recording kept for the retry key."""
+
+    def __init__(self):
+        self.pending = b"RIFF"
+        self.entries = []
+
+    def clear_pending_audio(self):
+        self.pending = None
+
+    def add(self, text, raw=None):
+        self.entries.append(text)
+
+
+@pytest.mark.parametrize("tool", ["xclip", "xdotool"])
+def test_a_failed_final_paste_shows_failed_and_keeps_the_audio_for_retry(
+    desktop, monkeypatch, tool
+):
+    fail(desktop, monkeypatch, tool)
+    history, shown = History(), []
+    config = argparse.Namespace(
+        api=None, final_engine="whisper", language="en", hotkey="f9"
+    )
+    monkeypatch.setattr(t, "config", config, raising=False)
+    monkeypatch.setattr(t, "history", history)
+    monkeypatch.setattr(t, "state", t.State.TRANSCRIBING)
+    monkeypatch.setattr(t, "replacer", replacements.Replacer({}))
+    monkeypatch.setattr(t, "transcribe", lambda audio, **kw: "hello world")
+    monkeypatch.setattr(
+        t, "show_status", lambda status, detail="": shown.append((status, detail))
+    )
+    for name in ("set_terminal_title", "beep_success", "beep_error"):
+        monkeypatch.setattr(t, name, lambda *a, **k: None)
+    t.transcribe_and_paste(np.zeros(t.SAMPLE_RATE, np.float32))
+
+    assert shown[0] == ("❌ FAILED", tool)  # the paste's error, not another
+    assert history.pending == b"RIFF"  # the retry key can paste it again
+    assert history.entries == []
+    assert t.state == t.State.IDLE
