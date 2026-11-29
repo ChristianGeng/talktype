@@ -86,7 +86,9 @@ def profile_path() -> tuple[Path | None, bool]:
     return Path(chosen).expanduser(), True
 
 
-def load_config(path: Path = CONFIG, profile: Path | None = None, named: bool = False) -> dict:
+def load_config(
+    path: Path = CONFIG, profile: Path | None = None, named: bool = False
+) -> dict:
     """config.yaml with the profile on top, as TalkType reads them; a named
     profile that doesn't exist stops, as in TalkType."""
     try:
@@ -186,7 +188,11 @@ def api_engine(config: dict, vocab: bool, key=None):
     url = api_url(config)
     terms = api_terms(config) if vocab else []
     parts = urllib.parse.urlsplit(url)
-    if key and parts.scheme != "https" and parts.hostname not in ("localhost", "127.0.0.1", "::1"):
+    if (
+        key
+        and parts.scheme != "https"
+        and parts.hostname not in ("localhost", "127.0.0.1", "::1")
+    ):
         raise SystemExit("refusing to send the API key over plain http; use https")
     try:
         auth = key.auth()  # read once, so no pass times a password store
@@ -197,7 +203,9 @@ def api_engine(config: dict, vocab: bool, key=None):
         if not audio.any():
             return ""  # the warm-up: no upload, no cost
         wav = io.BytesIO()
-        wavfile.write(wav, SAMPLE_RATE, (np.clip(audio, -1, 1) * 32767).astype(np.int16))
+        wavfile.write(
+            wav, SAMPLE_RATE, (np.clip(audio, -1, 1) * 32767).astype(np.int16)
+        )
         wav.seek(0)
         url, data = api_request(config, lang, terms)
         # requests' messages carry the full URL; name it without credentials.
@@ -210,7 +218,9 @@ def api_engine(config: dict, vocab: bool, key=None):
                 timeout=240,
             )
         except requests.RequestException as e:
-            raise SystemExit(f"API request to {redacted(url)} failed: {type(e).__name__}") from None
+            raise SystemExit(
+                f"API request to {redacted(url)} failed: {type(e).__name__}"
+            ) from None
         if resp.status_code >= 400:
             raise SystemExit(f"API at {redacted(url)} answered HTTP {resp.status_code}")
         # As transcribe_api: {"text": ...}, else the body as plain text.
@@ -332,6 +342,9 @@ def engines(names: list[str]):
         for name, vocab in (("api", False), ("api-vocab", True)):
             if name in names:
                 found[name] = api_engine(config, vocab, key)
+        # Where the recordings go, before the first one does.
+        model = (config.get("transcription") or {}).get("api_model") or "whisper-1"
+        print(f"api engines: {model} at {redacted(api_url(config))}", flush=True)
     return found
 
 
@@ -396,7 +409,10 @@ def evaluate(directory: Path, names: list[str]):
         # Beside results.csv, which keeps the last complete run.
         if rows:
             partial = write_results(directory / "results.partial.csv", rows)
-            print(f"stopped; the {len(rows)} results so far are in {partial}", file=sys.stderr)
+            print(
+                f"stopped; the {len(rows)} results so far are in {partial}",
+                file=sys.stderr,
+            )
         raise
     write_results(directory / "results.csv", rows)
     # results.partial.csv of an older stopped run stays: it may hold paid API

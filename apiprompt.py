@@ -22,7 +22,13 @@ CONTEXT_BIAS_TERMS = 100
 
 
 # What makes talktype.py send the OpenAI form (model, language, json).
-OPENAI_PATTERNS = ("/v1/audio/transcriptions", "/v1/audio/", "openai", "groq", "deepgram")
+OPENAI_PATTERNS = (
+    "/v1/audio/transcriptions",
+    "/v1/audio/",
+    "openai",
+    "groq",
+    "deepgram",
+)
 
 
 def is_openai(url: str) -> bool:
@@ -30,12 +36,16 @@ def is_openai(url: str) -> bool:
     return any(p in url.lower() for p in OPENAI_PATTERNS)
 
 
-def form(url: str, model: str | None, language: str, terms: list[str]) -> dict:
+def form(url: str, model: str | None, language: str | None, terms: list[str]) -> dict:
     """The form fields beside the audio for an OpenAI-compatible endpoint.
 
     `terms` empty (text.api_vocabulary off) sends no hint.
     """
-    data = {"model": model or "whisper-1", "language": language, "response_format": "json"}
+    data = {
+        "model": model or "whisper-1",
+        "language": language,
+        "response_format": "json",
+    }
     data.update(fields(url, terms)[0])
     return data
 

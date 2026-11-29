@@ -441,11 +441,12 @@ compares both on the recordings of the engine comparison. The bench reads
 with the profile on top (`TALKTYPE_PROFILE` as for TalkType). It uploads
 every recording, twice, and runs only when you name `api` or `api-vocab`
 in `--engines`. `api-vocab` needs at least one vocabulary term that fits
-the hint; without one the bench stops before it uploads anything. If
-the API fails halfway, or you press Ctrl+C, the results so far go to
-`results.partial.csv`, and `results.csv` keeps the last complete run. A
-later complete run leaves the partial file alone; the next stopped run
-replaces it, so rename it to keep it.
+the hint; without one the bench stops before it uploads anything. If a
+run stops halfway (an API error, Ctrl+C, a broken recording), the
+results it has so far go to `results.partial.csv`, and `results.csv`
+keeps the last complete run. A later complete run, or a run that stops
+before its first result, leaves the partial file alone; the next run
+that stops with results replaces it, so rename it to keep it.
 
 ### Options
 

@@ -93,9 +93,12 @@ def two_recordings(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "stop", [SystemExit("API answered HTTP 500"), KeyboardInterrupt(), ValueError("bad WAV")]
+    "stop",
+    [SystemExit("API answered HTTP 500"), KeyboardInterrupt(), ValueError("bad WAV")],
 )
-def test_evaluate_keeps_the_results_when_an_engine_stops_halfway(tmp_path, monkeypatch, stop):
+def test_evaluate_keeps_the_results_when_an_engine_stops_halfway(
+    tmp_path, monkeypatch, stop
+):
     # #99: an API failing, or Ctrl+C, on a later recording must not lose the paid ones.
     two_recordings(tmp_path)
     calls = []
@@ -122,11 +125,15 @@ def test_a_complete_run_keeps_an_older_partial_one(tmp_path, monkeypatch):
     # The stopped run may hold paid api rows; a later whisper-only run doesn't repeat them.
     two_recordings(tmp_path)
     (tmp_path / "results.partial.csv").write_text("an older stopped api run\n")
-    monkeypatch.setattr(ac, "engines", lambda names: {"whisper-base": lambda audio, lang: "hello"})
+    monkeypatch.setattr(
+        ac, "engines", lambda names: {"whisper-base": lambda audio, lang: "hello"}
+    )
     monkeypatch.setattr(ac, "load_replacer", lambda: ac.replacements.Replacer({}))
     ac.evaluate(tmp_path, ["whisper-base"])
     assert (tmp_path / "results.csv").exists()
-    assert (tmp_path / "results.partial.csv").read_text() == "an older stopped api run\n"
+    assert (
+        tmp_path / "results.partial.csv"
+    ).read_text() == "an older stopped api run\n"
 
 
 def test_the_api_engine_clips_before_it_converts(monkeypatch):
@@ -189,7 +196,7 @@ def test_the_replacements_come_with_the_profile_on_top(tmp_path, monkeypatch):
     assert ac.load_replacer(config).apply("the onyx model") == "the onnx model"
 
 
-def test_api_and_api_vocab_read_the_key_once(tmp_path, monkeypatch):
+def test_api_and_api_vocab_read_the_key_once(tmp_path, monkeypatch, capsys):
     import apikey
 
     config = tmp_path / "config.yaml"
@@ -205,3 +212,8 @@ def test_api_and_api_vocab_read_the_key_once(tmp_path, monkeypatch):
     monkeypatch.setattr(apikey.ApiKey, "_run", lambda self: runs.append(1) or "k")
     found = ac.engines(["api", "api-vocab"])
     assert set(found) == {"api", "api-vocab"} and len(runs) == 1
+    # and say where the recordings will go, before any is sent
+    assert (
+        "api engines: whisper-1 at https://api.openai.com/v1/audio/transcriptions"
+        in capsys.readouterr().out
+    )
