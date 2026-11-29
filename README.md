@@ -257,7 +257,8 @@ where you can also listen to it; that directory is readable by you only. Text
 that was transcribed but not written (Emacs refused it) is in the history
 instead, for the re-paste key: `~/.cache/talktype/history.jsonl` keeps the
 last `history.limit` texts, cut back to them once it holds half as many
-again.
+again. A limit of 0 keeps every text; so does one that is no whole number
+(`0.5`, `.inf`), with a warning at start, so a typo never deletes any.
 
 The undo key (`hotkeys.undo`, or `--undo-hotkey`) removes the last
 dictation, for when it came out wrong and you would rather say it again.

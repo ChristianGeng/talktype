@@ -334,14 +334,62 @@ def test_undecodable_bytes_cost_only_their_line(home):
     assert [e["text"] for e in entries(home)] == ["e2", "e3", "e4", "e5"]
 
 
-@pytest.mark.parametrize(
-    "limit", [None, 0.5, 3.0, float("inf"), float("-inf"), True, [3]]
-)
-def test_limit_that_is_no_whole_number_falls_back_to_100(home, capsys, limit):
-    """YAML values argparse doesn't convert: blank is None, .inf a float."""
-    write_history(home, line("from before"))
+def test_blank_limit_is_the_default(home):
+    """A blank `history.limit:` in the YAML arrives as None."""
+    assert t.TranscriptionHistory(max_entries=None).max_entries == 100
+
+
+def test_whole_float_limit_is_taken(home):
+    """`limit: 500.0` is 500, not a reason to trim 200 entries to 100."""
+    write_history(home, "".join(line(f"e{i}") for i in range(200)))
+    assert t.TranscriptionHistory(max_entries=500.0).max_entries == 500
+    assert len(lines(home)) == 200
+
+
+@pytest.mark.parametrize("limit", [0.5, float("inf"), float("-inf"), True, [3]])
+def test_limit_that_is_no_whole_number_trims_nothing(home, capsys, limit):
+    """YAML values argparse doesn't convert; none of them may delete entries."""
+    write_history(home, "".join(line(f"e{i}") for i in range(200)))
     history = t.TranscriptionHistory(max_entries=limit)
-    assert history.max_entries == 100
+    assert history.max_entries == 0
     assert "history.limit" in capsys.readouterr().out
     history.add("kept")
-    assert [e["text"] for e in entries(home)] == ["from before", "kept"]
+    assert len(lines(home)) == 201
+    assert history.get_last() == "kept"
+
+
+def test_no_limit_does_not_read_the_file(home, monkeypatch):
+    write_history(home, line("one"))
+    history = t.TranscriptionHistory(max_entries=0)
+    read = []
+    real_open = open
+
+    def watching_open(path, mode="r", *args, **kwargs):
+        if mode == "r":
+            read.append(path)
+        return real_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", watching_open)
+    history.add("two")
+    assert read == []
+
+
+def test_trim_keeps_the_file_mode(home):
+    write_history(home, "".join(line(f"e{i}") for i in range(7)))
+    path = cache(home) / "history.jsonl"
+    path.chmod(0o600)
+    t.TranscriptionHistory(max_entries=4)
+    assert mode(path) == 0o600
+    assert len(lines(home)) == 4
+
+
+def test_trim_writes_through_a_link(home):
+    """A history.jsonl linked elsewhere stays a link to the trimmed file."""
+    elsewhere = home / "elsewhere.jsonl"
+    elsewhere.write_text("".join(line(f"e{i}") for i in range(7)))
+    cache(home).mkdir(parents=True)
+    (cache(home) / "history.jsonl").symlink_to(elsewhere)
+    t.TranscriptionHistory(max_entries=4)
+    assert (cache(home) / "history.jsonl").is_symlink()
+    assert [e["text"] for e in entries(home)] == ["e3", "e4", "e5", "e6"]
+    assert not (home / "elsewhere.jsonl.tmp").exists()

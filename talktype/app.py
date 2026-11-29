@@ -26,6 +26,7 @@ import platform
 import queue
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -125,22 +126,35 @@ class TranscriptionHistory:
     """Persists transcriptions to ~/.cache/talktype/history.jsonl for recovery."""
 
     def __init__(self, max_entries: int = 100):
-        # A YAML `history.limit` that is no string skips argparse's int():
-        # blank (None), 0.5 or .inf would reach here. Only a whole number
-        # is a limit; 0.5 must not become 0, which empties the file.
-        if isinstance(max_entries, int) and not isinstance(max_entries, bool):
-            self.max_entries = max_entries
-        else:
-            print(f"⚠️  history.limit {max_entries!r} is no whole number; using 100")
-            self.max_entries = 100
+        self.max_entries = self._limit(max_entries)
         self.cache_dir = Path.home() / ".cache" / "talktype"
         self.history_file = self.cache_dir / "history.jsonl"
         self.pending_audio = self.cache_dir / "pending.wav"
         self._last: dict | None = None
         self._ensure_dir()
-        # A lowered limit (0 above all) holds from the start, not from the
-        # first dictation: get_last() reads this file.
+        # A lowered limit holds from the start, not from the first
+        # dictation: get_last() reads this file.
         self._maybe_trim()
+
+    @staticmethod
+    def _limit(value) -> int:
+        """`history.limit` as a number of entries; 0 is no limit.
+
+        A YAML value that is no string skips argparse's int(), so None
+        (a blank `limit:`), 500.0, 0.5 or .inf can arrive here. A blank
+        one is the default; one that is no whole number trims nothing,
+        since the start-up trim would delete entries for good.
+        """
+        if value is None:
+            return 100
+        if isinstance(value, bool):
+            pass
+        elif isinstance(value, int):
+            return value
+        elif isinstance(value, float) and value.is_integer():
+            return int(value)
+        print(f"⚠️  history.limit {value!r} is no whole number; keeping every entry")
+        return 0
 
     def _ensure_dir(self):
         """Create the cache directory, readable by this user only.
@@ -213,16 +227,20 @@ class TranscriptionHistory:
 
     def _maybe_trim(self):
         """Trim history file if it exceeds max_entries."""
+        keep = self.max_entries
+        # 0 (or less): no limit, as `max_s: 0` and the code before #102
+        # did; reading it as "keep none" would wipe a history at start.
+        if keep <= 0:
+            return
         try:
             with open(self.history_file, "r", encoding="utf-8", errors="replace") as f:
                 lines = f.readlines()
-            keep = self.max_entries
-            # 0 (or less): no limit, as `max_s: 0` and the code before #102
-            # did; reading it as "keep none" would wipe a history at start.
-            if keep > 0 and len(lines) > keep * 1.5:  # Only trim when 50% over
+            if len(lines) > keep * 1.5:  # Only trim when 50% over
                 # Into a new file that replaces the old one when complete:
                 # an interrupted trim must not leave the history empty.
-                tmp = self.history_file.with_name(self.history_file.name + ".tmp")
+                # Through a link to its target, with the file's mode.
+                target = self.history_file.resolve()
+                tmp = target.with_name(target.name + ".tmp")
                 try:
                     with open(tmp, "w", encoding="utf-8") as f:
                         # Broken lines take no place: a half-written
@@ -232,10 +250,9 @@ class TranscriptionHistory:
                             for line in lines
                             if self._entry_text(line) is not None
                         ]
-                        # Not good[-keep:]: fewer good lines than keep
-                        # would wrap around.
-                        f.writelines(good[max(len(good) - keep, 0):])
-                    os.replace(tmp, self.history_file)
+                        f.writelines(good[-keep:])
+                    tmp.chmod(stat.S_IMODE(target.stat().st_mode))
+                    os.replace(tmp, target)
                 finally:
                     tmp.unlink(missing_ok=True)
         except Exception:
