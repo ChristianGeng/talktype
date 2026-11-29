@@ -23,6 +23,7 @@ import types
 import numpy as np
 import pytest
 
+import engines
 import nemotron
 
 CHUNK = 4  # samples per chunk; the real model has 8960 (560 ms)
@@ -216,10 +217,10 @@ def test_a_missing_extra_exits_with_the_install_command(monkeypatch, model_dir):
         nemotron.Engine(model_dir, 4)
     message = str(stopped.value)
     assert "needs the 'nemotron' extra" in message
-    assert (
-        "uv tool install" in message
-        and "nemotron" in message.split("uv tool install")[1]
-    )
+    command = message.split(": ", 1)[1]
+    assert command == engines.install_command(engines.extras(["nemotron"]))
+    assert command.startswith("uv tool install --force 'talktype[")
+    assert "nemotron" in command.split("[")[1].split("]")[0].split(",")
 
 
 def test_a_broken_model_exits_naming_the_model_and_the_error(engine, model_dir):
@@ -233,10 +234,38 @@ def test_a_broken_model_exits_naming_the_model_and_the_error(engine, model_dir):
     assert len(message.splitlines()) == 1  # load_engines() shows the first line
 
 
-def test_a_model_without_chunk_size_exits_too(engine, model_dir, tmp_path):
-    (tmp_path / "genai_config.json").write_text(json.dumps({"model": {}}))
-    with pytest.raises(SystemExit, match="chunk_samples"):
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"model": {}},
+        {"model": {"chunk_samples": 0}},  # feed() would never finish
+        {"model": {"chunk_samples": -1}},
+        {"model": {"chunk_samples": 1.5}},
+        {"model": {"chunk_samples": "8960"}},
+        {"model": []},  # TypeError, not KeyError
+        [],
+    ],
+)
+def test_a_model_without_a_usable_chunk_size_exits_too(engine, model_dir, tmp_path, config):
+    (tmp_path / "genai_config.json").write_text(json.dumps(config))
+    with pytest.raises(SystemExit, match="Could not load the Nemotron model"):
         engine()
+
+
+def test_a_failed_download_exits_naming_the_model(monkeypatch):
+    # Offline on first use: talktype falls back instead of a traceback.
+    hub = types.ModuleType("huggingface_hub")
+
+    def snapshot_download(repo, allow_patterns):
+        raise OSError("Cannot reach huggingface.co")
+
+    hub.snapshot_download = snapshot_download
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    with pytest.raises(SystemExit) as stopped:
+        nemotron.load("someone/model")
+    assert str(stopped.value) == (
+        "Could not download the Nemotron model someone/model: Cannot reach huggingface.co"
+    )
 
 
 # --- the stream ------------------------------------------------------------

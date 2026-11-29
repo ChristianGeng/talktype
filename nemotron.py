@@ -103,7 +103,10 @@ class Engine:
             self.tokenizer = og.Tokenizer(self.model)
             with open(f"{model_dir}/genai_config.json") as f:
                 self.chunk_samples = json.load(f)["model"]["chunk_samples"]
-        except (RuntimeError, OSError, KeyError, ValueError) as error:
+            # Stream.feed() loops until less than a chunk is left.
+            if type(self.chunk_samples) is not int or self.chunk_samples <= 0:
+                raise ValueError(f"chunk_samples is {self.chunk_samples!r}")
+        except (RuntimeError, OSError, KeyError, TypeError, ValueError) as error:
             # onnxruntime-genai raises RuntimeError for a missing or broken
             # model file. As SystemExit, like a missing extra, talktype falls
             # back to another engine with a warning instead of a traceback.
@@ -121,9 +124,13 @@ def load(model: str = DEFAULT_MODEL, cpu_threads: int = 4) -> Engine:
     """
     from huggingface_hub import snapshot_download
 
-    model_dir = snapshot_download(
-        model, allow_patterns=["*.json", "*.onnx", "*.onnx.data", "vocab.txt"]
-    )
+    try:
+        model_dir = snapshot_download(
+            model, allow_patterns=["*.json", "*.onnx", "*.onnx.data", "vocab.txt"]
+        )
+    except Exception as error:  # offline, unknown repo, disk full, ...
+        # SystemExit: talktype falls back to another engine, as Engine does.
+        raise SystemExit(f"Could not download the Nemotron model {model}: {error}") from error
     return Engine(model_dir, cpu_threads)
 
 
