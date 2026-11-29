@@ -36,10 +36,10 @@ server = ["fastapi>=0.100.0", "uvicorn>=0.22.0", "python-multipart>=0.0.6"]
 all = ["talktype[local,server,parakeet,nemotron]"]
 
 [project.scripts]
-talktype = "talktype:main"
+talktype = "talktype.app:main"
 
 [tool.setuptools]
-py-modules = ["talktype", "apikey", "engines", "profiles", "streaming", "numerals", "replacements", "hotkey", "keynames", "autostop", "undo", "parakeet", "nemotron", "whisper_server", "setup_wizard", "wizard_config"]
+packages = ["talktype"]
 
 [dependency-groups]
 dev = ["pytest>=8"]

@@ -13,8 +13,8 @@ if not os.environ.get("DISPLAY"):
         "talktype imports pynput, which needs an X display", allow_module_level=True
     )
 
-import setup_wizard as sw  # noqa: E402
-import talktype as t  # noqa: E402
+from talktype import setup_wizard as sw  # noqa: E402
+import talktype.app as t  # noqa: E402
 import yaml  # noqa: E402
 from pynput import keyboard  # noqa: E402
 from rich.console import Console  # noqa: E402
@@ -310,7 +310,7 @@ def test_talktype_reads_the_wizards_utf8_under_any_locale(tmp_path):
         "replacements:\n  grüsse: Grüße\nhotkeys:\n  record: f10\n".encode("utf-8")
     )
     code = (
-        "import pathlib, talktype as t; "
+        "import pathlib, talktype.app as t; "
         f"t.CONFIG_PATH = pathlib.Path({str(path)!r}); "
         "print(ascii(t.load_config_file()))"
     )
@@ -374,7 +374,7 @@ def test_the_key_hint_shows_for_a_new_provider(wizard, monkeypatch):
 )
 def test_same_key_compares_as_get_hotkey_resolves(a, b, same):
     # Local Devin review on #95: names alone miss aliases and invent clashes.
-    from keynames import same_key
+    from talktype.keynames import same_key
 
     assert same_key(a, b) is same
 

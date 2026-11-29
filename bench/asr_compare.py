@@ -25,9 +25,9 @@ import numpy as np
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT))  # the talktype package
 
-import replacements  # noqa: E402
+from talktype import replacements  # noqa: E402
 
 SAMPLE_RATE = 16000
 SENTENCES = Path(__file__).with_name("sentences.yaml")
@@ -135,7 +135,7 @@ def engines(names: list[str]):
     """name -> function(audio, lang) -> text, loading only what is asked for."""
     found = {}
     if "nemotron" in names:
-        import nemotron
+        from talktype import nemotron
 
         engine = nemotron.load(cpu_threads=4)
 
@@ -150,7 +150,7 @@ def engines(names: list[str]):
 
         found["nemotron"] = stream
     if "parakeet" in names:
-        import parakeet
+        from talktype import parakeet
 
         model = parakeet.load(cpu_threads=8)
         # model=model binds now: the whisper loop below reuses the name

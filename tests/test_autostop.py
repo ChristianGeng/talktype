@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from autostop import AutoStop, LoudnessMeter
+from talktype.autostop import AutoStop, LoudnessMeter
 
 RATE = 16000
 

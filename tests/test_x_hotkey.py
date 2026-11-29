@@ -12,7 +12,7 @@ if not os.environ.get("DISPLAY"):
         "talktype imports pynput, which needs an X display", allow_module_level=True
     )
 
-import talktype as t  # noqa: E402
+import talktype.app as t  # noqa: E402
 from pynput import keyboard  # noqa: E402
 
 XF86_TOOLS = 0x1008FF81

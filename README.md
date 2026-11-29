@@ -982,7 +982,7 @@ loaded in memory, so TalkType connects instantly.
 | Mode | Startup | Memory | Best for |
 |------|---------|--------|----------|
 | Direct (`talktype`) | ~3-5 s (loads model) | Uses RAM while running | Occasional use |
-| Server (`whisper_server.py`) | Instant | Server keeps model loaded | Heavy use, multiple apps |
+| Server (`talktype/whisper_server.py`) | Instant | Server keeps model loaded | Heavy use, multiple apps |
 
 The server runs from a clone, with uv:
 
@@ -990,7 +990,7 @@ The server runs from a clone, with uv:
 git clone https://github.com/ChristianGeng/talktype.git && cd talktype
 
 # Terminal 1 — the server (defaults to CUDA; add --device cpu without a GPU)
-uv run --extra local --extra server whisper_server.py --model base
+uv run --extra local --extra server -m talktype.whisper_server --model base
 
 # Terminal 2 — TalkType against it
 talktype --api http://localhost:8002/transcribe
@@ -999,15 +999,15 @@ talktype --api http://localhost:8002/transcribe
 ### Server Options
 
 ```bash
-uv run --extra local --extra server whisper_server.py --help
+uv run --extra local --extra server -m talktype.whisper_server --help
 
 # Examples:
-uv run --extra local --extra server whisper_server.py --model small   # Better accuracy
-uv run --extra local --extra server whisper_server.py --port 8080     # Different port
-uv run --extra local --extra server whisper_server.py --device cpu    # Force CPU
+uv run --extra local --extra server -m talktype.whisper_server --model small   # Better accuracy
+uv run --extra local --extra server -m talktype.whisper_server --port 8080     # Different port
+uv run --extra local --extra server -m talktype.whisper_server --device cpu    # Force CPU
 
 # Environment variables also work:
-WHISPER_MODEL=large-v3 WHISPER_DEVICE=cuda uv run --extra local --extra server whisper_server.py
+WHISPER_MODEL=large-v3 WHISPER_DEVICE=cuda uv run --extra local --extra server -m talktype.whisper_server
 ```
 
 ### Running the Server as a Service (Linux)
@@ -1021,7 +1021,7 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory=%h/talktype
-ExecStart=%h/.local/bin/uv run --extra local --extra server whisper_server.py --model base
+ExecStart=%h/.local/bin/uv run --extra local --extra server -m talktype.whisper_server --model base
 Restart=on-failure
 RestartSec=5
 

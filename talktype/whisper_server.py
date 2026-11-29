@@ -13,14 +13,14 @@ Features:
 - Never crashes - isolated request handling
 
 Usage:
-    python whisper_server.py                    # Default: base model, auto device
-    python whisper_server.py --model medium     # Use medium model
-    python whisper_server.py --timeout 60       # 60 second timeout
-    python whisper_server.py --no-vad           # Disable VAD filtering
-    python whisper_server.py --log-level DEBUG  # Verbose logging
+    uv run --extra local --extra server -m talktype.whisper_server                    # Default: base model, auto device
+    uv run --extra local --extra server -m talktype.whisper_server --model medium     # Use medium model
+    uv run --extra local --extra server -m talktype.whisper_server --timeout 60       # 60 second timeout
+    uv run --extra local --extra server -m talktype.whisper_server --no-vad           # Disable VAD filtering
+    uv run --extra local --extra server -m talktype.whisper_server --log-level DEBUG  # Verbose logging
 
 Then run TalkType with:
-    python talktype.py --api http://localhost:8002/transcribe
+    talktype --api http://localhost:8002/transcribe
 """
 
 import argparse
@@ -349,10 +349,10 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  python whisper_server.py                    # Default: base model, CUDA
-  python whisper_server.py --model medium     # Better accuracy
-  python whisper_server.py --device cpu       # CPU only
-  python whisper_server.py --no-vad           # Disable VAD
+  uv run --extra local --extra server -m talktype.whisper_server                    # Default: base model, CUDA
+  uv run --extra local --extra server -m talktype.whisper_server --model medium     # Better accuracy
+  uv run --extra local --extra server -m talktype.whisper_server --device cpu       # CPU only
+  uv run --extra local --extra server -m talktype.whisper_server --no-vad           # Disable VAD
         """
     )
     parser.add_argument("--model", "-m", default=DEFAULT_MODEL,

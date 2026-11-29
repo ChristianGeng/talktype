@@ -2,7 +2,7 @@
 
 import copy
 
-from wizard_config import updated
+from talktype.wizard_config import updated
 
 EXISTING = {
     "hotkeys": {
@@ -141,7 +141,7 @@ def test_neither_argument_is_changed():
 def test_a_kept_hotkey_equal_to_the_record_key_is_unbound():
     # Devin Review on #95: an undo key equal to the record key stops
     # TalkType from starting; a retry key would take its presses.
-    from wizard_config import clashes
+    from talktype.wizard_config import clashes
 
     existing = {
         "hotkeys": {"record": "f9", "undo": "F10", "retry": "f10", "recovery": "f11"}
@@ -158,7 +158,7 @@ def test_a_kept_hotkey_equal_to_the_record_key_is_unbound():
 
 
 def test_shown_urls_hide_credentials():
-    from wizard_config import shown
+    from talktype.wizard_config import shown
 
     assert shown("https://user:secret@api.example.com:8443/v1/x?key=abc") == (
         "https://api.example.com:8443/v1/x"
@@ -171,7 +171,7 @@ def test_empty_default_sections_get_the_defaults():
 
 
 def test_the_result_shares_nothing_with_defaults_or_answers():
-    import wizard_config
+    from talktype import wizard_config
 
     given = answers()
     config = updated({}, given)
@@ -235,7 +235,7 @@ def test_non_mapping_sections_are_dropped():
 
 
 def test_clashes_use_the_given_comparison():
-    from wizard_config import clashes
+    from talktype.wizard_config import clashes
 
     existing = {"hotkeys": {"undo": "XF86_Tools", "retry": "A"}}
     same = lambda a, b: a.lower().replace("_", "") == b.lower().replace("_", "")  # noqa: E731
@@ -244,7 +244,7 @@ def test_clashes_use_the_given_comparison():
         updated(existing, answers(), same)["hotkeys"]["undo"] == "XF86_Tools"
     )  # f10 clashes with nothing
 def test_dropped_names_the_sections_that_are_not_mappings():
-    from wizard_config import dropped
+    from talktype.wizard_config import dropped
 
     assert dropped({"recording": 60, "ui": None, "text": {}, "sounds": 1}) == [
         "ui",

@@ -16,8 +16,8 @@ from beaupy.spinners import Spinner, DOTS
 import yaml
 import time
 
-import wizard_config
-from keynames import hotkey_label, hotkey_name, same_key
+from talktype import wizard_config
+from talktype.keynames import hotkey_label, hotkey_name, same_key
 
 console = Console()
 CONFIG_PATH = Path.home() / ".config" / "talktype" / "config.yaml"
@@ -290,7 +290,7 @@ def run_wizard() -> dict:
 
     # PATH tip
     if not shutil.which("talktype"):
-        venv_bin = Path(__file__).parent / "venv" / "bin"
+        venv_bin = Path(__file__).parent.parent / "venv" / "bin"
         console.print()
         console.print(Panel(
             f"[yellow]Tip:[/yellow] To run [bold]talktype[/bold] from anywhere:\n\n"
@@ -348,12 +348,15 @@ def install_systemd_service(config: dict):
     # Find talktype command - works whether installed with `uv tool install`
     # or run from source
     talktype_cmd = shutil.which("talktype")
+    working_directory = ""
     if talktype_cmd:
         cmd_parts = [talktype_cmd]
     else:
-        # Fallback: use current Python + talktype.py
-        talktype_path = Path(__file__).parent / "talktype.py"
-        cmd_parts = [sys.executable, str(talktype_path)]
+        # Fallback: current Python runs the package of this checkout;
+        # -m finds it in the working directory.
+        cmd_parts = [sys.executable, "-m", "talktype"]
+        checkout = str(Path(__file__).resolve().parent.parent)
+        working_directory = "WorkingDirectory=" + checkout.replace("%", "%%") + "\n"
     exec_start = " ".join(systemd_quote(part) for part in cmd_parts)
 
     # Settings come from the config file, so editing it and restarting the
@@ -372,7 +375,7 @@ PartOf=graphical-session.target
 [Service]
 Type=simple
 ExecStart={exec_start}
-Restart=on-failure
+{working_directory}Restart=on-failure
 RestartSec=5
 Environment=PYTHONUNBUFFERED=1
 
