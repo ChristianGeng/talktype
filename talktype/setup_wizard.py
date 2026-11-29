@@ -116,7 +116,7 @@ def run_wizard() -> dict:
     console.rule("[cyan]Step 1 of 4: Mode[/cyan]", style="dim")
 
     mode_options = [
-        "Local Server    \u2192 Your whisper_server.py",
+        "Local Server    \u2192 Your Whisper server",
         "Cloud API       \u2192 Groq, OpenAI, etc.",
         "Local Model     \u2192 Standalone (slower startup)",
     ]
