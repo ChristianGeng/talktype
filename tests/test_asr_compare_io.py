@@ -93,7 +93,7 @@ def two_recordings(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "stop", [SystemExit("API answered HTTP 500"), KeyboardInterrupt()]
+    "stop", [SystemExit("API answered HTTP 500"), KeyboardInterrupt(), ValueError("bad WAV")]
 )
 def test_evaluate_keeps_the_results_when_an_engine_stops_halfway(tmp_path, monkeypatch, stop):
     # #99: an API failing, or Ctrl+C, on a later recording must not lose the paid ones.

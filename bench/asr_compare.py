@@ -391,8 +391,8 @@ def evaluate(directory: Path, names: list[str]):
     rows: list[dict] = []
     try:
         run_engines(engines(names), recordings, replacer, rows)
-    except (SystemExit, KeyboardInterrupt):
-        # An API failing halfway, or Ctrl+C: keep the rows already paid for.
+    except BaseException:
+        # An API failing halfway, Ctrl+C or any error: keep the rows already paid for.
         # Beside results.csv, which keeps the last complete run.
         if rows:
             partial = write_results(directory / "results.partial.csv", rows)
