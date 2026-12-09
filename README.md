@@ -598,7 +598,8 @@ The listing shows each folder as a heading with its profiles below, the
 JSON's `groups` maps each folder (`""` for `profiles/` itself) to its
 names, and the start-up line says `Profile: api/mistral`. Folders may
 nest (`a/b/name`) and may be links to folders elsewhere (a dotfiles
-repository, say). A name can't leave `profiles/`: an absolute path, an
+repository, say; a link to a folder holding `profiles/`, such as `..` or
+`~`, is skipped). A name can't leave `profiles/`: an absolute path, an
 empty part (`api//x`) or a part that starts with `.` (`..` included) or
 `-` is refused and not listed.
 

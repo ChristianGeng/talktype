@@ -507,3 +507,19 @@ def test_dot_dot_after_a_linked_folder_marks_no_listed_profile(grouped, tmp_path
     # Shown as written, not collapsed to profiles/api.yaml (round 4).
     assert (name, state) == (str(grouped / "profiles/work/../api.yaml"), "link")
     assert "* api" not in profile_cli.show(grouped, as_json=False)
+
+
+def test_links_to_folders_holding_profiles_are_not_walked(grouped, tmp_path):
+    # Local review on #131: profiles/up -> .. would list config.yaml and
+    # profile.yaml as up/config and up/profile; a link to home, all of it.
+    (grouped / "config.yaml").write_text("{}\n")
+    os.symlink("..", grouped / "profiles" / "up")
+    os.symlink(tmp_path, grouped / "profiles" / "home")
+    assert profile_cli.listing(grouped)["profiles"] == GROUPED
+
+
+def test_a_dangling_folder_link_lists_nothing_and_use_says_so(grouped, capsys):
+    os.symlink("gone", grouped / "profiles" / "lost")
+    assert profile_cli.listing(grouped)["profiles"] == GROUPED
+    assert profile_cli.main(["use", "lost/x"], run=Systemctl()) == 1
+    assert "no profile 'lost/x'" in capsys.readouterr().err

@@ -83,7 +83,9 @@ def available(directory: Path) -> list[str]:
 
     Folders are followed at any depth, links to folders too (a link is the
     user's own choice, like a profile file that links elsewhere); a link
-    back to a folder above is skipped, so a loop ends. A folder that can't
+    back to a folder above is skipped, so a loop ends, and so is one to
+    profiles/ or a folder holding it (`..`, the config directory, `~`),
+    which would list config.yaml or a whole home directory. A folder that can't
     be read is left out, as a missing profiles/ lists nothing (#125); `use`
     on a profile in it says why. `.yaml` is matched in the system's case
     (any case on Windows, where `use` finds `X.YAML` as `X.yaml` too).
@@ -91,7 +93,8 @@ def available(directory: Path) -> list[str]:
     names: list[str] = []
     # Folders still to read, without recursion: (path, name prefix, the
     # folders above it as (device, inode)).
-    folders = [(str(directory / "profiles"), "", frozenset())]
+    root = directory / "profiles"
+    folders = [(str(root), "", holding(root))]
     while folders:
         folder, prefix, above = folders.pop()
         try:
@@ -118,6 +121,18 @@ def available(directory: Path) -> list[str]:
         except OSError:
             continue
     return sorted(names, key=lambda name: (group(name), name))
+
+
+def holding(folder: Path) -> frozenset:
+    """The folders that hold `folder`, as (device, inode)."""
+    keys = set()
+    try:
+        for parent in folder.resolve().parents:
+            info = os.stat(parent)
+            keys.add((info.st_dev, info.st_ino))
+    except (OSError, RuntimeError):
+        pass
+    return frozenset(keys)
 
 
 def groups(names: list[str]) -> dict[str, list[str]]:

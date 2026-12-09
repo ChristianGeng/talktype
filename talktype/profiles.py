@@ -36,8 +36,9 @@ class ProfileError(Exception):
 
 class Profile(NamedTuple):
     # The path below profiles/ without .yaml (`api/openai`), when `read` was
-    # given that directory and the profile is in it; else the file's name
-    # without .yaml, the link target's for a link.
+    # given that directory and the profile is in it (a link there keeps its
+    # own name); else the file's name without .yaml, the link target's for
+    # a link.
     name: str
     data: dict
 
