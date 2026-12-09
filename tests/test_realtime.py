@@ -484,6 +484,17 @@ def test_connect_sends_the_key_as_bearer_and_exchanges_json(server):
     assert seen["path"] == "/v1/realtime?intent=transcription"
 
 
+def test_a_server_that_says_nothing_is_a_realtime_error_after_the_timeout(server):
+    gate = threading.Event()
+    url, _ = server(lambda socket: gate.wait(5))
+    conn = realtime.connect(url, "sk-test")
+    with pytest.raises(realtime.RealtimeError, match=r"^no answer within 0.2 s$") as error:
+        conn.recv(timeout=0.2)
+    assert error.value.timeout and not error.value.refused
+    gate.set()
+    conn.close()
+
+
 @pytest.mark.parametrize("status,refused", [(401, True), (403, True), (500, False)])
 def test_a_refused_handshake_names_the_status_without_the_key_or_query(
     server, status, refused
@@ -585,3 +596,15 @@ def test_a_refusal_when_entering_the_connection_still_counts_as_refused(monkeypa
         realtime.connect("wss://api.openai.com/v1/realtime?intent=transcription", "sk-x")
     assert error.value.refused
     assert str(error.value) == "wss://api.openai.com/v1/realtime answered HTTP 401"
+
+
+def test_control_characters_in_an_error_become_spaces():
+    tr = realtime.Transcript()
+    tr.feed({"type": "error", "error": {"message": "bad\x1b[2Jthing", "code": "c\n"}})
+    assert tr.error == "bad [2Jthing (c )"
+
+
+def test_a_key_in_the_error_code_is_cut_too():
+    tr = realtime.Transcript()
+    tr.feed({"type": "error", "error": {"message": "bad", "code": "sk-abc123"}})
+    assert "abc123" not in tr.error

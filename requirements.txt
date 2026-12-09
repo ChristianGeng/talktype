@@ -13,7 +13,8 @@ beaupy>=3.7.2,<5
 # Local transcription (optional - can use --api instead)
 faster-whisper>=1.0.2
 
-# Streaming through OpenAI's Realtime API (optional - --stream-engine openai-realtime)
+# Streaming through OpenAI's Realtime API or Mistral's Voxtral Realtime
+# (optional - --stream-engine openai-realtime or mistral-realtime)
 websockets>=14
 
 # Whisper API server (optional - for running talktype/whisper_server.py)

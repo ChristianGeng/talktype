@@ -278,9 +278,10 @@ def _reason(error) -> str:
     if not isinstance(error, dict):
         return "unknown error"
     message = str(error.get("message") or error.get("type") or "unknown error")
-    message = _KEY_LIKE.sub("sk-[redacted]", message)
     code = error.get("code")
-    return f"{message} ({code})" if code else message
+    text = f"{message} ({code})" if code else message
+    # Control characters as spaces: the message goes to the terminal.
+    return clean(_KEY_LIKE.sub("sk-[redacted]", text))  # the code too
 
 
 def redacted(url: str) -> str:
@@ -295,11 +296,13 @@ class RealtimeError(Exception):
     """The connection failed; the message never holds the key.
 
     `refused`: the server refused the key (HTTP 401 or 403).
+    `timeout`: recv(timeout) got nothing in time; the connection is fine.
     """
 
-    def __init__(self, message: str, refused: bool = False):
+    def __init__(self, message: str, refused: bool = False, timeout: bool = False):
         super().__init__(message)
         self.refused = refused
+        self.timeout = timeout
 
 
 class Connection:
@@ -318,13 +321,15 @@ class Connection:
         except Exception as e:
             raise RealtimeError(f"sending failed: {type(e).__name__}") from None
 
-    def recv(self) -> dict | None:
+    def recv(self, timeout: float | None = None) -> dict | None:
         from websockets.exceptions import ConnectionClosedOK
 
         try:
-            message = self._socket.recv()
+            message = self._socket.recv(timeout)
         except ConnectionClosedOK:
             return None
+        except TimeoutError:
+            raise RealtimeError(f"no answer within {timeout:g} s", timeout=True) from None
         except Exception as e:
             raise RealtimeError(f"connection lost: {type(e).__name__}") from None
         # A garbled frame may have been the answer finish() waits for:

@@ -47,6 +47,7 @@ from talktype import apikey
 from talktype import apiprompt
 from talktype import autostop
 from talktype import engines
+from talktype import mistral_realtime
 from talktype import nemotron
 from talktype import numerals
 from talktype import parakeet
@@ -486,9 +487,10 @@ Examples:
         "--stream-engine",
         choices=engines.ENGINES,
         default=trans.get("stream_engine", "whisper"),
-        help="Engine for streaming (default: whisper). parakeet, nemotron and openai-realtime "
-             "need their extras; nemotron streams natively, each chunk decoded once; "
-             "openai-realtime sends the audio to OpenAI's Realtime API while you speak"
+        help="Engine for streaming (default: whisper). parakeet, nemotron, openai-realtime "
+             "and mistral-realtime need their extras; nemotron streams natively, each chunk "
+             "decoded once; openai-realtime and mistral-realtime send the audio to OpenAI's "
+             "Realtime API or Mistral's Voxtral Realtime while you speak"
     )
     parser.add_argument(
         "--stream-output",
@@ -589,6 +591,38 @@ Examples:
         help=f"WebSocket URL for --stream-engine openai-realtime (default: {realtime.DEFAULT_URL})"
     )
     parser.add_argument(
+        "--mistral-realtime-model",
+        default=(
+            mistral_realtime.DEFAULT_MODEL
+            if trans.get("mistral_realtime_model") is None
+            else trans.get("mistral_realtime_model")
+        ),
+        help="Transcription model for --stream-engine mistral-realtime "
+             f"(default: {mistral_realtime.DEFAULT_MODEL})"
+    )
+    parser.add_argument(
+        "--mistral-realtime-url",
+        default=(
+            mistral_realtime.DEFAULT_URL
+            if trans.get("mistral_realtime_url") is None
+            else trans.get("mistral_realtime_url")
+        ),
+        help="WebSocket URL for --stream-engine mistral-realtime, without the model "
+             f"(default: {mistral_realtime.DEFAULT_URL})"
+    )
+    parser.add_argument(
+        "--mistral-realtime-delay-ms",
+        type=int,
+        default=(
+            mistral_realtime.DEFAULT_DELAY_MS
+            if trans.get("mistral_realtime_delay_ms") is None
+            else trans.get("mistral_realtime_delay_ms")
+        ),
+        help="How far mistral-realtime's text may lag the speech, in ms: lower types "
+             "sooner, higher is more accurate; 80 to 1200 in steps of 80, or 2400 "
+             f"(default: {mistral_realtime.DEFAULT_DELAY_MS})"
+    )
+    parser.add_argument(
         "--stream-interval",
         type=float,
         default=trans.get("stream_interval", 1.0),
@@ -668,19 +702,31 @@ Examples:
         value = getattr(args, key)
         if value is not None and not (isinstance(value, str) and value.strip()):
             parser.error(f"transcription.{key} must be text, got {value!r}")
-    for key in ("realtime_model", "realtime_url"):
+    for key in ("realtime_model", "realtime_url", "mistral_realtime_model", "mistral_realtime_url"):
         value = getattr(args, key)
         if not (isinstance(value, str) and value.strip()):
             parser.error(f"transcription.{key} must be text, got {value!r}")
-    if args.stream_engine == "openai-realtime":
+    url_key = {"openai-realtime": "realtime_url", "mistral-realtime": "mistral_realtime_url"}
+    if args.stream_engine in url_key:
+        key = url_key[args.stream_engine]
+        url = getattr(args, key)
         try:
-            parts = urllib.parse.urlsplit(args.realtime_url)
-            safe = safe_for_key(args.realtime_url) and parts.scheme in ("wss", "ws") and bool(parts.hostname)
+            parts = urllib.parse.urlsplit(url)
+            safe = safe_for_key(url) and parts.scheme in ("wss", "ws") and bool(parts.hostname)
         except ValueError:
             safe = False
         if not safe:
             # The key goes with the connection: wss, or ws to this machine.
-            parser.error("transcription.realtime_url must be a wss:// URL (ws:// only to this machine)")
+            parser.error(f"transcription.{key} must be a wss:// URL (ws:// only to this machine)")
+    # Checked only when used, like the URL: a profile with another engine
+    # must not fail on it.
+    if args.stream_engine == "mistral-realtime" and not mistral_realtime.valid_delay(
+        args.mistral_realtime_delay_ms
+    ):
+        parser.error(
+            "transcription.mistral_realtime_delay_ms must be 80 to 1200 in steps of 80, "
+            f"or 2400, got {args.mistral_realtime_delay_ms!r}"
+        )
     if not isinstance(args.numbers, bool):
         parser.error(f"text.numbers must be true or false, got {args.numbers!r}")
     if not isinstance(args.hotwords, bool):
@@ -737,8 +783,8 @@ def check_dependencies():
 def load_whisper_model():
     """Load local Whisper model if not using API.
 
-    Not either while openai-realtime streams and the API retries: nothing
-    runs locally then (#126).
+    Not either while openai-realtime or mistral-realtime streams and the
+    API retries: nothing runs locally then (#126, #132).
     """
     global whisper_model
     if not config.api:
@@ -753,7 +799,7 @@ def load_whisper_model():
         except:
             print(f"Using Whisper API: {config.api}")
     elif not needs_local_model():
-        print("No local model: openai-realtime streams, the API retries")
+        print(f"No local model: {config.stream_engine} streams, the API retries")
     else:
         try:
             from faster_whisper import WhisperModel
@@ -794,20 +840,21 @@ def check_realtime():
     import falls back like a local engine that fails to load, instead of
     failing every dictation.
     """
-    if not (config.stream and config.stream_engine == "openai-realtime"):
+    if not (config.stream and config.stream_engine in engines.CLOUD):
         return
     try:
         import websockets.sync.client  # noqa: F401
     except Exception as error:  # ImportError, or a module failing as it loads
         reason = str(error).splitlines()[0] if str(error) else type(error).__name__
-        warn_engines(resolve_engines({"openai-realtime": reason}))
+        warn_engines(resolve_engines({config.stream_engine: reason}))
 
 
 def needs_local_model() -> bool:
-    """Whether Whisper loads (with mode local): not if openai-realtime streams
-    and final_engine is api, as then nothing transcribes locally (#126)."""
+    """Whether Whisper loads (with mode local): not if a cloud engine
+    (openai-realtime, mistral-realtime) streams and final_engine is api, as
+    then nothing transcribes locally (#126, #132)."""
     return not (
-        config.stream and config.stream_engine == "openai-realtime" and config.final_engine == "api"
+        config.stream and config.stream_engine in engines.CLOUD and config.final_engine == "api"
     )
 
 
@@ -1112,9 +1159,11 @@ def start_recording():
     )
     stream.start()
     if config.stream:
-        session = {"nemotron": NemotronSession, "openai-realtime": RealtimeSession}.get(
-            config.stream_engine, StreamingSession
-        )()
+        session = {
+            "nemotron": NemotronSession,
+            "openai-realtime": RealtimeSession,
+            "mistral-realtime": MistralRealtimeSession,
+        }.get(config.stream_engine, StreamingSession)()
     beep_start()
     set_terminal_title("🎤 RECORDING...")
     show_status("🎤 RECORDING", "Press hotkey to stop")
@@ -1303,6 +1352,16 @@ def realtime_vocabulary_line(terms: list[str]) -> str:
         )
     rest = f"; the other {len(terms) - fit} don't fit" if fit < len(terms) else ""
     return f"Realtime vocabulary: {fit} terms as the prompt{rest}"
+
+
+def mistral_vocabulary_line(terms: list[str]) -> str:
+    """The start-up line for text.api_vocabulary with mistral-realtime: the
+    terms MistralRealtimeSession sends as context_bias."""
+    if not terms:
+        return "Realtime vocabulary: none sent, text.vocabulary is empty"
+    fit = min(len(terms), apiprompt.CONTEXT_BIAS_TERMS)
+    rest = f"; the other {len(terms) - fit} don't fit" if fit < len(terms) else ""
+    return f"Realtime vocabulary: {fit} terms as context_bias{rest}"
 
 
 def to_wav(audio: np.ndarray) -> io.BytesIO:
@@ -2308,14 +2367,15 @@ class RealtimeSession:
     """
 
     ENGINE = "openai-realtime"
+    RATE = realtime.RATE  # the API's sample rate
 
     def __init__(self):
         self.raw = ""  # everything transcribed in this recording
         self.text = ""  # the same with the replacements, as written
         self.failure: str | None = None  # why the stream stopped, if it did
         self._replacing = text_stream()
-        self._transcript = realtime.Transcript()
-        self._resampler = realtime.Resampler(SAMPLE_RATE, realtime.RATE)
+        self._transcript = self._new_transcript()
+        self._resampler = realtime.Resampler(SAMPLE_RATE, self.RATE)
         self._fed = 0  # entries of audio_chunks already sent
         self._conn = None
         self._closing = False  # finish() closes the socket: no failure then
@@ -2339,7 +2399,7 @@ class RealtimeSession:
     def _run(self):
         # Reading the key (a command may wait for a passphrase) and
         # connecting take a while; audio keeps collecting in audio_chunks.
-        url = config.realtime_url
+        url = self._url()
         try:
             if not api_key:
                 raise realtime.RealtimeError("no API key (transcription.api_key_env or api_key_command)")
@@ -2357,7 +2417,8 @@ class RealtimeSession:
                     conn.close()
                     return
                 self._conn = conn
-            conn.send(realtime.session_update(config.realtime_model, config.language, self._prompt()))
+            self._ready(conn)
+            conn.send(self._setup())
             self._receiver = threading.Thread(target=self._receive, daemon=True)
             self._receiver.start()
             while not self._stop.wait(REALTIME_SEND_S) and self.failure is None:
@@ -2370,13 +2431,41 @@ class RealtimeSession:
                     if self.failure is not None:
                         return
                     self._transcript.committing()
-                conn.send(realtime.commit())
+                conn.send(self._last())
         except realtime.RealtimeError as e:
             if e.refused:
                 api_key.forget()  # read it again next time
             self._fail(str(e))
         except Exception as e:  # a bug must not leave finish() waiting
             self._fail(f"unexpected {type(e).__name__}")
+
+    # What differs between the APIs; MistralRealtimeSession overrides it.
+    def _url(self) -> str:
+        return config.realtime_url
+
+    def _new_transcript(self):
+        return realtime.Transcript()
+
+    def _setup(self) -> dict:
+        """The first event: the session's set-up."""
+        return realtime.session_update(config.realtime_model, config.language, self._prompt())
+
+    def _appends(self, pcm: bytes) -> list[dict]:
+        """The events that send the audio (PCM16 at RATE)."""
+        return [realtime.append(pcm)]
+
+    def _last(self) -> dict:
+        """The event after the last audio, whose answer finish() waits for."""
+        return realtime.commit()
+
+    def _ready(self, conn):
+        """Wait, if the API wants it, until the session may be set up."""
+
+    def _sent(self, seconds: float):
+        """`seconds` more audio went out (in the sending thread)."""
+
+    def _heard(self, text: str):
+        """A piece of text arrived (under self._changed)."""
 
     def _prompt(self) -> str | None:
         """The vocabulary as the model's prompt, with text.api_vocabulary."""
@@ -2388,7 +2477,11 @@ class RealtimeSession:
         if chunks:
             audio = self._resampler.feed(np.concatenate(chunks).flatten())
             if len(audio):
-                self._conn.send(realtime.append(realtime.pcm16(audio)))
+                for event in self._appends(realtime.pcm16(audio)):
+                    if self.failure is not None:  # the rest of a backlog stays here
+                        return
+                    self._conn.send(event)
+                self._sent(len(audio) / self.RATE)
 
     def _receive(self):
         while True:
@@ -2416,6 +2509,7 @@ class RealtimeSession:
             if self._ended:  # finish() wrote the rest already
                 return
             for text, turn_ends in self._transcript.feed(event):
+                self._heard(text)
                 self._emit(text)
                 if turn_ends and self._replacing.holds_number:
                     # A turn ends at a pause in speech: a number before
@@ -2433,7 +2527,7 @@ class RealtimeSession:
                 return
             self.failure = reason
             self._changed.notify_all()
-        log_stream_safely(f"openai-realtime failed: {reason}")  # the beep must still come
+        log_stream_safely(f"{self.ENGINE} failed: {reason}")  # the beep must still come
         beep_error()
         self.error_beeped = True
         detail = "Kept for the retry key" if self._stop.is_set() else "Recording goes on, for the retry key"
@@ -2489,6 +2583,99 @@ class RealtimeSession:
     restore_clipboard = StreamingSession.restore_clipboard
     write = StreamingSession.write
     end = StreamingSession.end
+
+
+MISTRAL_SESSION_S = 10.0  # from the connection to session.created
+
+
+class MistralRealtimeSession(RealtimeSession):
+    """Types what Mistral's Voxtral Realtime transcribes while you speak (#132).
+
+    RealtimeSession (threads, key, failures, the deadline after the stop)
+    with Mistral's protocol: 16 kHz PCM16 as recorded, text deltas word by
+    word that are never corrected, and input_audio.end at the stop,
+    answered by transcription.done. There are no turns, so a held number
+    is released after NUMBER_PAUSE_S of audio sent without words, as
+    Nemotron does (#93): the words lag the audio sent by about the
+    streaming delay either way, so that much audio sent since the last
+    words is that much the model heard none in.
+    """
+
+    ENGINE = "mistral-realtime"
+    RATE = mistral_realtime.RATE
+
+    def __init__(self):
+        self._pause = streaming.Pause(NUMBER_PAUSE_S)  # audio sent without words
+        self._sent_at = 0.0  # when audio last went out, or the session was set up
+        super().__init__()
+
+    def _url(self) -> str:
+        return mistral_realtime.url(config.mistral_realtime_url, config.mistral_realtime_model)
+
+    def _new_transcript(self):
+        return mistral_realtime.Transcript()
+
+    def _ready(self, conn):
+        """Wait for session.created: Mistral wants nothing sent before it.
+
+        A server that doesn't send it within MISTRAL_SESSION_S fails the
+        stream, while the recording goes on, as a lost connection does.
+        """
+        deadline = time.monotonic() + MISTRAL_SESSION_S  # for all events together
+        while True:
+            if time.monotonic() >= deadline:  # also with events still buffered
+                raise realtime.RealtimeError(
+                    f"no session from the server within {MISTRAL_SESSION_S:g} s"
+                )
+            try:
+                event = conn.recv(timeout=max(0.0, deadline - time.monotonic()))
+            except realtime.RealtimeError as e:
+                if not e.timeout:
+                    raise  # the connection, not the wait
+                raise realtime.RealtimeError(
+                    f"no session from the server within {MISTRAL_SESSION_S:g} s"
+                ) from None
+            if event is None:
+                raise realtime.RealtimeError("the server closed the connection")
+            if event.get("type") == "session.created":
+                return
+            self._handle(event)  # an error, say; text is written as usual
+            if self.failure is not None:
+                raise realtime.RealtimeError(self.failure)
+
+    def _setup(self) -> dict:
+        self._sent_at = time.monotonic()
+        return mistral_realtime.session_update(
+            config.mistral_realtime_delay_ms, config.language, self._prompt()
+        )
+
+    def _appends(self, pcm: bytes) -> list[dict]:
+        return mistral_realtime.append(pcm)
+
+    def _last(self) -> dict:
+        return mistral_realtime.end()
+
+    def _prompt(self) -> list[str]:
+        """The vocabulary as context_bias, with text.api_vocabulary."""
+        return api_vocabulary_terms()[: apiprompt.CONTEXT_BIAS_TERMS]
+
+    def _heard(self, text: str):
+        if text.strip():
+            self._pause.heard(0.0, words=True)
+            self._sent_at = time.monotonic()  # the pause starts now
+
+    def _sent(self, seconds: float):
+        # Audio recorded while connecting goes out at once, faster than the
+        # model hears it: it counts only as long as sending took, and only
+        # since the last words (_heard, under the same lock).
+        with self._changed:
+            now = time.monotonic()
+            seconds, self._sent_at = min(seconds, now - self._sent_at), now
+            if self._ended or not self._pause.heard(seconds, words=False):
+                return
+            if self._replacing.holds_number:
+                # A pause after a number: it is likely complete (#93).
+                self._put(self._replacing.release())
 
 
 # === Main Logic ===
@@ -2547,9 +2734,9 @@ def transcribe_and_paste(
                 # So does a recording the Realtime stream failed on before
                 # it wrote anything (#126).
                 if failure:
-                    log_stream("openai-realtime wrote nothing; asking the API")
+                    log_stream(f"{live.ENGINE} wrote nothing; asking the API")
                 elif isinstance(live, RealtimeSession):
-                    log_stream("openai-realtime heard no words; asking the API")
+                    log_stream(f"{live.ENGINE} heard no words; asking the API")
                 else:
                     log_stream("nemotron heard no words; asking the API")
                 # No line breaks into a terminal route, as for the stream.
@@ -3268,13 +3455,15 @@ def print_banner(engine_warning: str | None = None):
         if config.stream and config.stream_engine == "nemotron":
             # Nemotron's finish stays the final pass; the API doesn't correct it.
             print(f"Retry and recordings Nemotron heard no words in: {where}")
-        elif config.stream and config.stream_engine == "openai-realtime":
+        elif config.stream and config.stream_engine in engines.CLOUD:
             print(f"Retry and recordings the stream wrote nothing for: {where}")
         else:
             print(f"Final pass and retry: {where}")
     if getattr(config, "api_vocabulary", False):
-        realtime_streams = config.stream and config.stream_engine == "openai-realtime"
-        if realtime_streams:
+        realtime_streams = config.stream and config.stream_engine in engines.CLOUD
+        if realtime_streams and config.stream_engine == "mistral-realtime":
+            print(mistral_vocabulary_line(api_vocabulary_terms()))
+        elif realtime_streams:
             print(realtime_vocabulary_line(api_vocabulary_terms()))
         if uses_api_after_stop():
             print(api_vocabulary_line(api_endpoint(), api_vocabulary_terms()))
@@ -3286,6 +3475,11 @@ def print_banner(engine_warning: str | None = None):
         print(
             f"Streaming: types while you speak (openai-realtime, {config.realtime_model} "
             f"at {redacted(config.realtime_url)})"
+        )
+    elif config.stream and config.stream_engine == "mistral-realtime":
+        print(
+            f"Streaming: types while you speak (mistral-realtime, {config.mistral_realtime_model} "
+            f"at {redacted(config.mistral_realtime_url)}, delay {config.mistral_realtime_delay_ms} ms)"
         )
     elif config.stream:
         print(f"Streaming: types while you speak, every {config.stream_interval:g} s ({config.stream_engine})")

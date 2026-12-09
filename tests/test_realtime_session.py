@@ -89,8 +89,11 @@ class FakeConnection:
         for event in events:
             self.inbox.put(event)
 
-    def recv(self):
-        event = self.inbox.get()
+    def recv(self, timeout=None):
+        try:
+            event = self.inbox.get(timeout=timeout)
+        except queue.Empty:
+            raise realtime.RealtimeError(f"no answer within {timeout:g} s", timeout=True) from None
         if isinstance(event, Exception):
             raise event
         return event
