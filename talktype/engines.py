@@ -6,6 +6,11 @@ installed engine instead (stream: nemotron, else parakeet, else whisper;
 final: whisper; nemotron streams only when the final engine is unset or
 nemotron, as it runs no final pass of another engine) and words the install command for the missing extras. No
 pynput, X11 or audio dependencies; the engines' modules are not imported.
+
+openai-realtime (#126) streams through OpenAI's Realtime API: it needs the
+`realtime` extra and an API key, and like nemotron its session finishes
+without a final pass. With final_engine api it is the one setup that needs
+no local model, so no faster-whisper either.
 """
 
 import importlib.util
@@ -19,12 +24,21 @@ EXTRA_MODULE = {
     "local": "faster_whisper",
     "parakeet": "onnx_asr",
     "nemotron": "onnxruntime_genai",
+    "realtime": "websockets",
     "server": "fastapi",
 }
-ENGINE_EXTRA = {"whisper": "local", "parakeet": "parakeet", "nemotron": "nemotron"}
-ENGINES = tuple(ENGINE_EXTRA)
+ENGINE_EXTRA = {
+    "whisper": "local",
+    "parakeet": "parakeet",
+    "nemotron": "nemotron",
+    "openai-realtime": "realtime",
+}
+LOCAL_ENGINES = ("whisper", "parakeet", "nemotron")
+ENGINES = tuple(ENGINE_EXTRA)  # stream_engine
 # The final pass, retry and Nemotron's rescue can also go to the API (#91).
-FINAL_ENGINES = ENGINES + ("api",)
+FINAL_ENGINES = LOCAL_ENGINES + ("api",)
+# Their session's finish is the final pass: no final pass of another engine.
+NATIVE = ("nemotron", "openai-realtime")
 STREAM_FALLBACK = ("nemotron", "parakeet", "whisper")
 
 
@@ -37,14 +51,17 @@ def installed(extra: str) -> bool:
 
 
 def extras(
-    engines: Iterable[str], installed: Callable[[str], bool] = installed
+    engines: Iterable[str], installed: Callable[[str], bool] = installed, local: bool = True
 ) -> list[str]:
     """The extras the engines need plus those installed already.
 
-    `local` is always among them: Whisper is loaded whatever the engines.
+    `local` is among them unless local=False: Whisper is loaded whatever
+    the engines, except with openai-realtime and final_engine api.
     """
     # `api` (final_engine api, #91) needs no extra.
-    needed = {"local"} | {ENGINE_EXTRA[engine] for engine in engines if engine in ENGINE_EXTRA}
+    needed = ({"local"} if local else set()) | {
+        ENGINE_EXTRA[engine] for engine in engines if engine in ENGINE_EXTRA
+    }
     return [extra for extra in EXTRA_MODULE if extra in needed or installed(extra)]
 
 
@@ -75,6 +92,7 @@ def choose(
     installed: Callable[[str], bool] = installed,
     failed: Mapping[str, str] | None = None,
     api_url: str | None = None,
+    api_key: bool = False,
 ) -> Choice:
     """The engines to run with and what to tell the user about them.
 
@@ -82,7 +100,8 @@ def choose(
     The streaming engine matters only with stream on. `failed` maps engines
     whose extra imports but that failed to load to the reason; they fall
     back like a missing extra. final_engine `api` needs `api_url` and no
-    extra; without one it falls back to whisper.
+    extra; without one it falls back to whisper. stream_engine
+    openai-realtime needs `api_key` (api_key_env or api_key_command set).
     """
     failed = failed or {}
     present = {extra for extra in EXTRA_MODULE if installed(extra)}
@@ -90,6 +109,8 @@ def choose(
     def usable(engine):
         if engine == "api":
             return bool(api_url)
+        if engine == "openai-realtime" and not api_key:
+            return False
         return ENGINE_EXTRA[engine] in present and engine not in failed
 
     def why(engine):
@@ -97,6 +118,11 @@ def choose(
             return "needs transcription.api_url"
         if engine in failed:
             return f"failed to load ({failed[engine]})"
+        key = "an API key (transcription.api_key_env set and not empty, or api_key_command)"
+        if engine == "openai-realtime" and not api_key:
+            if ENGINE_EXTRA[engine] in present:
+                return f"needs {key}"
+            return f"needs the '{ENGINE_EXTRA[engine]}' extra, which is not installed, and {key}"
         return f"needs the '{ENGINE_EXTRA[engine]}' extra, which is not installed"
 
     notes = []
@@ -106,13 +132,22 @@ def choose(
 
     # NemotronSession.finish() is the final pass: final_engine does not apply,
     # except api, which retries and rescues what Nemotron heard nothing in.
-    nemotron_streams = stream and stream_engine == "nemotron" and usable("nemotron")
-    wanted = ([stream_engine] if stream else []) + ([] if nemotron_streams else [final_engine or "whisper"])
-    command = install_command(extras([e for e in wanted if e != "api"], installed))
-    if "local" not in present:
-        return Choice(stream_engine, final_engine or stream_engine, None, whisper_missing(command))
-    if nemotron_streams:
+    # The same for openai-realtime, which retries with Whisper otherwise.
+    native = stream and stream_engine in NATIVE and usable(stream_engine)
+    # Streaming from the cloud, retry by the API: no local model at all.
+    cloud = native and stream_engine == "openai-realtime" and final_engine == "api"
+    wanted = ([stream_engine] if stream else []) + ([] if native else [final_engine or "whisper"])
+    command = install_command(extras([e for e in wanted if e != "api"], installed, local=not cloud))
+    if "local" not in present and not cloud:
+        error = whisper_missing(command)
+        if stream and stream_engine == "openai-realtime" and not native:
+            error = f"stream_engine openai-realtime {why(stream_engine)}.\n{error}"
+        return Choice(stream_engine, final_engine or stream_engine, None, error)
+    if native:
         warning = "\n".join(notes) if notes else None
+        if stream_engine == "openai-realtime":
+            # Retry goes to the API or to local Whisper; nothing else runs.
+            final_engine = "api" if final_engine == "api" else "whisper"
         return Choice(stream_engine, final_engine or stream_engine, warning, None)
 
     if final_engine is not None and not usable(final_engine):
