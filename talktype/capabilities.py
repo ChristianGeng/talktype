@@ -25,12 +25,13 @@ Nothing reads it yet but `cost_per_min()`; #138 tracks the cost.
 """
 
 import dataclasses
+import math
 import urllib.parse
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from talktype import apiprompt, deepgram, engines, nemotron, realtime
+from talktype import apiprompt, deepgram, engines, mistral_realtime, nemotron, realtime
 
 # How text arrives:
 # word: each piece typed once, as it is decoded, never revised;
@@ -71,6 +72,11 @@ class Capability:
     cost_per_min: float | None
     # The price with auto_language sent, where it differs.
     auto_cost_per_min: float | None = None
+    # The model the prices are for (the default one); another model's price
+    # is unknown unless the config gives it. None: every model (local).
+    priced_model: str | None = None
+    # The model the code asks for when none is configured.
+    default_model: str | None = None
     balance: Balance | None = None
     vocabulary_hint: str | None = None  # HINTS
 
@@ -80,6 +86,9 @@ def _local(name, label, output, languages, hint=None) -> Capability:
         name, label, output, "local", languages, True, None, 0.0, vocabulary_hint=hint
     )
 
+
+# What apiprompt.form asks an OpenAI-form API for without transcription.api_model.
+OPENAI_FORM_MODEL = "whisper-1"
 
 # Prices: https://developers.openai.com/api/docs/pricing (realtime
 # transcription is billed at the transcription model's rate; the defaults
@@ -95,7 +104,8 @@ ENTRIES: dict[str, Capability] = {
         _local("whisper", "Whisper", "correcting", None, "hotwords"),
         # parakeet.py takes no language: the model detects it.
         _local("parakeet", "Parakeet", "correcting", ()),
-        # A code without a prompt slot, or none, is lang_id AUTO: detection.
+        # The codes with a prompt slot; a regional one (en-GB) takes its
+        # base's. Another code, or none, is lang_id AUTO: detection.
         _local("nemotron", "Nemotron", "word", tuple(nemotron.LANG_IDS)),
         # Turns cut by server VAD (after a 0.5 s pause), each typed whole;
         # the models without VAD are "word" (capabilities_for).
@@ -108,6 +118,8 @@ ENTRIES: dict[str, Capability] = {
             True,
             None,
             0.003,
+            priced_model=realtime.DEFAULT_MODEL,
+            default_model=realtime.DEFAULT_MODEL,
             vocabulary_hint="prompt",
         ),
         # Deltas, never corrected.
@@ -120,6 +132,8 @@ ENTRIES: dict[str, Capability] = {
             True,
             None,
             0.008,
+            priced_model=mistral_realtime.DEFAULT_MODEL,
+            default_model=mistral_realtime.DEFAULT_MODEL,
             vocabulary_hint="context_bias",
         ),
         # Final results per stretch of speech; interim ones only to the Emacs tail.
@@ -133,6 +147,8 @@ ENTRIES: dict[str, Capability] = {
             "multi",
             0.0048,
             auto_cost_per_min=0.0058,
+            priced_model=deepgram.DEFAULT_MODEL,
+            default_model=deepgram.DEFAULT_MODEL,
             vocabulary_hint="keyterm",
         ),
         Capability(
@@ -144,6 +160,8 @@ ENTRIES: dict[str, Capability] = {
             True,
             None,
             0.006,
+            priced_model=OPENAI_FORM_MODEL,
+            default_model=OPENAI_FORM_MODEL,
             vocabulary_hint="prompt",
         ),
         Capability(
@@ -155,6 +173,8 @@ ENTRIES: dict[str, Capability] = {
             True,
             None,
             0.0035,
+            priced_model="voxtral-mini-latest",
+            default_model=OPENAI_FORM_MODEL,
             vocabulary_hint="context_bias",
         ),
         Capability(
@@ -167,6 +187,8 @@ ENTRIES: dict[str, Capability] = {
             "multi",
             0.0043,
             auto_cost_per_min=0.0052,
+            priced_model=deepgram.DEFAULT_MODEL,
+            default_model=deepgram.DEFAULT_MODEL,
             vocabulary_hint="keyterm",
         ),
         # The price depends on the model routed to.
@@ -179,6 +201,7 @@ ENTRIES: dict[str, Capability] = {
             True,
             None,
             None,
+            default_model=OPENAI_FORM_MODEL,
             vocabulary_hint="prompt",
         ),
         # Another OpenAI-compatible API (Groq, a local server with that form);
@@ -192,6 +215,7 @@ ENTRIES: dict[str, Capability] = {
             True,
             None,
             None,
+            default_model=OPENAI_FORM_MODEL,
             vocabulary_hint="prompt",
         ),
         # A custom server such as whisper_server.py: the audio and
@@ -204,7 +228,7 @@ ENTRIES: dict[str, Capability] = {
             None,
             True,
             None,
-            0.0,
+            None,
         ),
     )
 }
@@ -243,7 +267,8 @@ def api_provider(url: str | None) -> str:
 
 def for_api(url: str | None) -> Capability:
     """The entry for the API at `url`; a server or compatible API on this
-    machine is local and free."""
+    machine (its URL's host a loopback name or address) is local and free.
+    Elsewhere its price is unknown unless the config gives it."""
     entry = ENTRIES[api_provider(url)]
     if entry.name in ("server-api", "compatible-api") and _host(url) in LOCAL_HOSTS:
         entry = dataclasses.replace(entry, location="local", cost_per_min=0.0)
@@ -254,13 +279,16 @@ class Setup(NamedTuple):
     """The entries a config uses.
 
     `stream` types while you speak (None without streaming). `final`
-    transcribes after you stop: the final pass, and the retry key; with a
-    stream engine whose session finishes itself (nemotron, the cloud
-    engines) only the retry and Nemotron's rescue.
+    transcribes after you stop, the final pass; None while a stream engine
+    finishes its own session (engines.NATIVE: nemotron, the cloud engines).
+    `retry` is what the retry key sends the kept recording to: the API
+    when it transcribes after the stop (mode api, final_engine api), else
+    local Whisper; with final_engine api also what Nemotron heard no words in.
     """
 
     stream: Capability | None
-    final: Capability
+    final: Capability | None
+    retry: Capability
     language: str | None  # transcription.language
 
     @property
@@ -307,7 +335,8 @@ def capabilities_for(
     api_url = _text(trans.get("api_url"))
     if trans.get("mode") == "api" and api_url:
         # The API mode: streaming is turned off.
-        return Setup(None, for_api(api_url), language)
+        api = for_api(api_url)
+        return Setup(None, api, api, language)
     stream = bool(trans.get("streaming", False))
     choice = engines.choose(
         stream,
@@ -320,12 +349,15 @@ def capabilities_for(
     if choice.error:
         raise ValueError(choice.error)
     streaming = _entry(choice.stream_engine, trans, api_url) if stream else None
-    return Setup(streaming, _entry(choice.final_engine, trans, api_url), language)
+    native = stream and choice.stream_engine in engines.NATIVE
+    final = None if native else _entry(choice.final_engine, trans, api_url)
+    retry = for_api(api_url) if choice.final_engine == "api" else ENTRIES["whisper"]
+    return Setup(streaming, final, retry, language)
 
 
 def cost_overrides(config: Mapping) -> dict[str, float]:
     """The config's `cost_per_min` prices by entry name; ValueError if it
-    names no entry or a price is not a number >= 0."""
+    names no entry or a price is not a finite number >= 0."""
     given = config.get(CONFIG_KEY)
     if given is None:
         return {}
@@ -339,22 +371,29 @@ def cost_overrides(config: Mapping) -> dict[str, float]:
             raise ValueError(
                 f"{CONFIG_KEY}: unknown engine {name!r}; one of {', '.join(ENTRIES)}"
             )
-        if isinstance(price, bool) or not isinstance(price, (int, float)) or price < 0:
+        if isinstance(price, bool) or not isinstance(price, (int, float)) or not math.isfinite(price) or price < 0:
             raise ValueError(
-                f"{CONFIG_KEY}.{name} must be a number >= 0, got {price!r}"
+                f"{CONFIG_KEY}.{name} must be a finite number >= 0, got {price!r}"
             )
         prices[name] = float(price)
     return prices
 
 
 def cost_per_min(
-    entry: Capability, config: Mapping, language: str | None = None
+    entry: Capability,
+    config: Mapping,
+    language: str | None = None,
+    model: str | None = None,
 ) -> float | None:
-    """USD per minute of audio for `entry`: the config's price, else the
-    default as of PRICE_DATE, the auto-language price without `language`."""
+    """USD per minute of audio for `entry` with the configured `model`
+    (None: the one the code asks for): the config's price, else the
+    default as of PRICE_DATE, the auto-language price without `language`;
+    None if unknown, as for a model other than the priced one."""
     overrides = cost_overrides(config)
     if entry.name in overrides:
         return overrides[entry.name]
+    if entry.priced_model is not None and (model or entry.default_model) != entry.priced_model:
+        return None
     if not language and entry.auto_cost_per_min is not None:
         return entry.auto_cost_per_min
     return entry.cost_per_min

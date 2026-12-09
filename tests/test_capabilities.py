@@ -153,7 +153,10 @@ def test_openai_and_mistral_realtime_leave_an_unset_language_out():
         sent = realtime.session_update(model, "de")["session"]["audio"]["input"][
             "transcription"
         ]
-        assert sent.get("language") == "de" or sent.get("languages") == ["de"]
+        if model in realtime.NO_VAD_MODELS:  # these take a list
+            assert sent["languages"] == ["de"] and "language" not in sent
+        else:
+            assert sent["language"] == "de" and "languages" not in sent
     assert "language" not in mistral_realtime.session_update(language=None)["session"]
     assert mistral_realtime.session_update(language="de")["session"]["language"] == "de"
     for name in ("openai-realtime", "mistral-realtime"):
@@ -213,7 +216,7 @@ def test_realtime_hints():
             "audio"
         ]["input"]["transcription"]
 
-    assert "prompt" in sent(realtime.DEFAULT_MODEL)
+    assert sent(realtime.DEFAULT_MODEL)["prompt"] == "Glossary: Kubernetes."
     assert ENTRIES["openai-realtime"].vocabulary_hint == "prompt"
     assert "prompt" not in sent("gpt-realtime-whisper")
     setup = capabilities_for(
@@ -271,6 +274,7 @@ def test_a_local_server_is_free():
     assert for_api(SERVER).cost_per_min == 0
     assert for_api(LOCAL_COMPATIBLE).cost_per_min == 0
     assert for_api(GROQ).cost_per_min is None  # unknown
+    assert for_api(REMOTE_SERVER).cost_per_min is None
 
 
 # --- capabilities_for ---
@@ -281,12 +285,13 @@ def setup_of(**transcription):
 
 
 def names(setup):
-    return (setup.stream.name if setup.stream else None, setup.final.name)
+    """The names of stream, final and retry."""
+    return tuple(e.name if e else None for e in (setup.stream, setup.final, setup.retry))
 
 
 def test_the_default_is_whisper_after_the_stop():
     setup = capabilities_for({})
-    assert names(setup) == (None, "whisper") and setup.output == "after-stop"
+    assert names(setup) == (None, "whisper", "whisper") and setup.output == "after-stop"
     assert setup.primary.name == "whisper"
 
 
@@ -294,11 +299,11 @@ def test_the_api_mode_does_not_stream():
     setup = setup_of(
         mode="api", api_url=MISTRAL, streaming=True, stream_engine="nemotron"
     )
-    assert names(setup) == (None, "mistral-api") and setup.output == "after-stop"
+    assert names(setup) == (None, "mistral-api", "mistral-api") and setup.output == "after-stop"
 
 
 def test_the_api_mode_without_a_url_is_local():
-    assert names(setup_of(mode="api")) == (None, "whisper")
+    assert names(setup_of(mode="api")) == (None, "whisper", "whisper")
 
 
 def test_nemotron_streams_and_the_api_retries():
@@ -309,7 +314,8 @@ def test_nemotron_streams_and_the_api_retries():
         api_url=OPENAI,
         language="de",
     )
-    assert names(setup) == ("nemotron", "openai-api")
+    # Nemotron's session is the final pass; the API retries and rescues.
+    assert names(setup) == ("nemotron", None, "openai-api")
     assert (
         setup.output == "word"
         and setup.primary.name == "nemotron"
@@ -319,13 +325,13 @@ def test_nemotron_streams_and_the_api_retries():
 
 def test_a_cloud_engine_without_final_engine_retries_with_whisper():
     setup = setup_of(streaming=True, stream_engine="deepgram-realtime")
-    assert names(setup) == ("deepgram-realtime", "whisper") and setup.output == "phrase"
+    assert names(setup) == ("deepgram-realtime", None, "whisper") and setup.output == "phrase"
 
 
 def test_final_engine_api_without_a_url_is_whisper():
     assert names(
         setup_of(streaming=True, stream_engine="parakeet", final_engine="api")
-    ) == ("parakeet", "whisper")
+    ) == ("parakeet", "whisper", "whisper")
 
 
 def test_an_engine_not_installed_falls_back_when_asked():
@@ -333,7 +339,17 @@ def test_an_engine_not_installed_falls_back_when_asked():
         {"transcription": {"streaming": True, "stream_engine": "parakeet"}},
         installed=lambda extra: extra == "local",
     )
-    assert names(setup) == ("whisper", "whisper")
+    assert names(setup) == ("whisper", "whisper", "whisper")
+
+
+def test_the_retry_key_uses_whisper_unless_the_api_transcribes_after_the_stop():
+    # Nemotron alone: its own finish, and the retry key's local Whisper.
+    assert names(setup_of(streaming=True, stream_engine="nemotron")) == (
+        "nemotron", None, "whisper")
+    assert names(setup_of(final_engine="parakeet")) == (None, "parakeet", "whisper")
+    assert names(
+        setup_of(streaming=True, stream_engine="parakeet", final_engine="api", api_url=OPENAI)
+    ) == ("parakeet", "openai-api", "openai-api")
 
 
 def test_nothing_installed_is_an_error():
@@ -366,14 +382,40 @@ def test_the_price_comes_from_the_config_else_the_default():
     [
         ([0.1], "must be a mapping"),
         ({"deepgram": 0.1}, "unknown engine 'deepgram'"),
-        ({"openai-api": "cheap"}, "must be a number >= 0"),
-        ({"openai-api": -1}, "must be a number >= 0"),
-        ({"openai-api": True}, "must be a number >= 0"),
+        ({"openai-api": "cheap"}, "must be a finite number >= 0"),
+        ({"openai-api": -1}, "must be a finite number >= 0"),
+        ({"openai-api": True}, "must be a finite number >= 0"),
+        ({"openai-api": float("nan")}, "must be a finite number >= 0"),
+        ({"openai-api": float("inf")}, "must be a finite number >= 0"),
     ],
 )
 def test_a_bad_price_is_a_config_error(given, message):
     with pytest.raises(ValueError, match=message):
         capabilities.cost_overrides({"cost_per_min": given})
+
+
+def test_a_model_other_than_the_priced_one_has_no_known_price():
+    live = ENTRIES["openai-realtime"]
+    assert capabilities.cost_per_min(live, {}) == live.cost_per_min
+    assert capabilities.cost_per_min(live, {}, model=realtime.DEFAULT_MODEL) == live.cost_per_min
+    assert capabilities.cost_per_min(live, {}, model="gpt-live-transcribe") is None
+    # The config's price holds for whatever model.
+    config = {"cost_per_min": {"openai-realtime": 0.017}}
+    assert capabilities.cost_per_min(live, config, model="gpt-live-transcribe") == 0.017
+    # The Mistral API without api_model is asked for whisper-1: not the priced model.
+    assert capabilities.cost_per_min(ENTRIES["mistral-api"], {}) is None
+    mistral = capabilities.cost_per_min(ENTRIES["mistral-api"], {}, model="voxtral-mini-latest")
+    assert mistral == ENTRIES["mistral-api"].cost_per_min
+
+
+def test_the_default_models_are_the_ones_the_code_asks_for():
+    assert ENTRIES["openai-realtime"].default_model == realtime.DEFAULT_MODEL
+    assert ENTRIES["mistral-realtime"].default_model == mistral_realtime.DEFAULT_MODEL
+    assert ENTRIES["deepgram-realtime"].default_model == deepgram.DEFAULT_MODEL
+    assert query(deepgram.listen_url(DEEPGRAM, None, "en"))["model"] == [
+        ENTRIES["deepgram-api"].default_model]
+    for url in (OPENAI, MISTRAL, OPENROUTER, GROQ):
+        assert apiprompt.form(url, None, None, [])["model"] == for_api(url).default_model
 
 
 # --- against the app ---
@@ -414,6 +456,7 @@ CONFIGS = [
         "api_key_command": "true",
     },
     {"streaming": False, "final_engine": "api"},
+    {"streaming": False, "final_engine": "parakeet"},
 ]
 
 
@@ -446,7 +489,12 @@ def test_the_app_starts_with_the_engines_capabilities_for_names(
     assert (setup.stream is not None) == bool(config.stream)
     if config.stream:
         assert setup.stream.name == config.stream_engine
-    if t.uses_api_after_stop():
+    api = t.uses_api_after_stop()
+    # create_retry_handler: the API, else local Whisper.
+    assert setup.retry == (for_api(t.api_endpoint()) if api else ENTRIES["whisper"])
+    if config.stream and config.stream_engine in engines.NATIVE:
+        assert setup.final is None  # the session's finish is the final pass
+    elif api:  # transcribe(): the API, else config.final_engine
         assert setup.final == for_api(t.api_endpoint())
     else:
         assert setup.final.name == config.final_engine

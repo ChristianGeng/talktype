@@ -206,7 +206,8 @@ loads neither pynput, sounddevice nor X11
   correcting / after-stop, local or cloud, languages and detection,
   `cost_per_min` as of `PRICE_DATE`, `balance`, `vocabulary_hint`),
   `for_api` (the provider from `api_url`, in `transcribe_api`'s order)
-  and `capabilities_for` (the entries a merged config uses, through
+  and `capabilities_for` (the stream, final and retry entries a merged
+  config uses, through
   `engines.choose`). `cost_per_min()` reads the config's `cost_per_min:`
   overrides; nothing user-visible uses it yet (#138 cost, #139 language,
   #140 docs). `tests/test_capabilities.py` checks the entries against the
