@@ -488,8 +488,9 @@ def test_a_server_that_says_nothing_is_a_realtime_error_after_the_timeout(server
     gate = threading.Event()
     url, _ = server(lambda socket: gate.wait(5))
     conn = realtime.connect(url, "sk-test")
-    with pytest.raises(realtime.RealtimeError, match=r"^no answer within 0.2 s$"):
+    with pytest.raises(realtime.RealtimeError, match=r"^no answer within 0.2 s$") as error:
         conn.recv(timeout=0.2)
+    assert error.value.timeout and not error.value.refused
     gate.set()
     conn.close()
 

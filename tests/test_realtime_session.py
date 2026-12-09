@@ -93,7 +93,7 @@ class FakeConnection:
         try:
             event = self.inbox.get(timeout=timeout)
         except queue.Empty:
-            raise realtime.RealtimeError(f"no answer within {timeout:g} s") from None
+            raise realtime.RealtimeError(f"no answer within {timeout:g} s", timeout=True) from None
         if isinstance(event, Exception):
             raise event
         return event

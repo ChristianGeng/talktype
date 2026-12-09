@@ -195,6 +195,22 @@ class Chatty(MistralConnection):
         return {"type": "transcription.language", "audio_language": "en"}
 
 
+def test_a_connection_lost_at_the_deadline_says_so(api, monkeypatch):
+    monkeypatch.setattr(t, "MISTRAL_SESSION_S", 0.1)
+
+    class Lost(MistralConnection):
+        def recv(self, timeout=None):
+            time.sleep(0.2)  # past the deadline
+            raise realtime.RealtimeError("connection lost: ConnectionClosedError")
+
+    lost = Lost(created=False)
+    monkeypatch.setattr(t.realtime, "connect", lambda url, key, timeout=10: lost)
+    session = t.MistralRealtimeSession()
+    wait_for(lambda: session.failure is not None)
+    assert session.failure == "connection lost: ConnectionClosedError"
+    session.finish()
+
+
 def test_events_always_waiting_do_not_extend_the_wait_either(api, monkeypatch):
     monkeypatch.setattr(t, "MISTRAL_SESSION_S", 0.3)
     chatty = Chatty(created=False)

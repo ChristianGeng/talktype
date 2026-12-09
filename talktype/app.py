@@ -2629,8 +2629,8 @@ class MistralRealtimeSession(RealtimeSession):
                 )
             try:
                 event = conn.recv(timeout=max(0.0, deadline - time.monotonic()))
-            except realtime.RealtimeError:
-                if time.monotonic() < deadline:
+            except realtime.RealtimeError as e:
+                if not e.timeout:
                     raise  # the connection, not the wait
                 raise realtime.RealtimeError(
                     f"no session from the server within {MISTRAL_SESSION_S:g} s"
