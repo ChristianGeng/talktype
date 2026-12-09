@@ -468,7 +468,24 @@ def test_a_key_read_after_the_deadline_opens_no_connection(api, monkeypatch):
     assert session.failure.startswith("sending did not finish")
     gate.set()
     session._thread.join(5)
-    assert api.conn.closed and api.conn.sent == []
+    assert api.opened == []  # the key never went out
+
+
+def test_a_server_closing_after_the_last_turn_is_no_failure(api):
+    session = t.RealtimeSession()
+    api.conn.push(*turn("a", "All."))
+    api.conn.at_commit = [EMPTY_COMMIT, None]  # then the server closes
+    t.transcribe_and_paste(LOUD, session)
+    assert session.failure is None
+    assert api.history.pending is None and api.beeps == []
+
+
+def test_a_server_closing_before_the_last_turn_is_a_failure(api):
+    session = t.RealtimeSession()
+    api.conn.push(*turn("a", "Half."), None)
+    wait_for(lambda: session.failure is not None)
+    assert session.failure == "the server closed the connection"
+    session.finish()
 
 
 def test_words_after_the_stop_go_back_to_the_recording_window(api, monkeypatch):

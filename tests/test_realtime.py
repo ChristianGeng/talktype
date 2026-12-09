@@ -558,3 +558,20 @@ def test_a_line_break_run_split_across_deltas_keeps_the_rest_of_the_turn():
         completed("a", "First line\n\nSecond line ends here."),
     )
     assert text == " First line  Second line ends here."
+
+
+def test_a_refusal_when_entering_the_connection_still_counts_as_refused(monkeypatch):
+    # A websockets that shakes hands in __enter__ must still report 401 as refused.
+    from websockets.datastructures import Headers
+    from websockets.exceptions import InvalidStatus
+    from websockets.http11 import Response
+
+    class Lazy:
+        def __enter__(self):
+            raise InvalidStatus(Response(401, "Unauthorized", Headers()))
+
+    monkeypatch.setattr("websockets.sync.client.connect", lambda url, **options: Lazy())
+    with pytest.raises(realtime.RealtimeError) as error:
+        realtime.connect("wss://api.openai.com/v1/realtime?intent=transcription", "sk-x")
+    assert error.value.refused
+    assert str(error.value) == "wss://api.openai.com/v1/realtime answered HTTP 401"

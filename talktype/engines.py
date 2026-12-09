@@ -116,8 +116,11 @@ def choose(
     def why(engine):
         if engine == "api":
             return "needs transcription.api_url"
-        if engine == "openai-realtime" and ENGINE_EXTRA[engine] in present and not api_key:
-            return "needs an API key (transcription.api_key_env set and not empty, or api_key_command)"
+        key = "an API key (transcription.api_key_env set and not empty, or api_key_command)"
+        if engine == "openai-realtime" and not api_key:
+            if ENGINE_EXTRA[engine] in present:
+                return f"needs {key}"
+            return f"needs the '{ENGINE_EXTRA[engine]}' extra, which is not installed, and {key}"
         if engine in failed:
             return f"failed to load ({failed[engine]})"
         return f"needs the '{ENGINE_EXTRA[engine]}' extra, which is not installed"

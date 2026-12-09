@@ -2282,6 +2282,7 @@ class RealtimeSession:
         self._fed = 0  # entries of audio_chunks already sent
         self._conn = None
         self._closing = False  # finish() closes the socket: no failure then
+        self._ended = False  # finish() wrote the last words: the receiver stops
         self._changed = threading.Condition()  # the transcript or failure changed
         self._stop = threading.Event()
         self._queue: queue.Queue[str | None] = queue.Queue()
@@ -2311,6 +2312,8 @@ class RealtimeSession:
                 key = api_key.get()
             except apikey.ApiKeyError as e:
                 raise realtime.RealtimeError(f"API key: {e}") from None
+            if self._closing:  # finish() gave up while the key was read
+                return
             conn = realtime.connect(url, key)
             with self._changed:
                 if self._closing:  # finish() gave up waiting for the key or the connection
@@ -2352,14 +2355,17 @@ class RealtimeSession:
             try:
                 event = self._conn.recv()
             except realtime.RealtimeError as e:
-                if not self._closing:
+                # A close after everything arrived loses nothing.
+                if not (self._closing or self._transcript.done()):
                     self._fail(str(e))
                 return
             if event is None:
-                if not self._closing:
+                if not (self._closing or self._transcript.done()):
                     self._fail("the server closed the connection")
                 return
             with self._changed:
+                if self._ended:  # finish() wrote the rest already
+                    return
                 for text, turn_ends in self._transcript.feed(event):
                     self._emit(text)
                     if turn_ends and self._replacing.holds_number:
@@ -2416,6 +2422,7 @@ class RealtimeSession:
         if self._receiver is not None:
             self._receiver.join(5)
         with self._changed:
+            self._ended = True  # a receiver still running writes nothing more
             # After a failure or a timeout: the words known of open turns.
             self._emit(self._transcript.flush())
             self._put(self._replacing.flush())

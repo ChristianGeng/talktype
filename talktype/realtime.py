@@ -371,6 +371,11 @@ def connect(url: str, key: str, timeout: float = 10) -> Connection:
         except TypeError:
             options.pop("proxy", None)
             socket = ws_connect(url, **options)
+        # Entered as `with connect(...)` would, as websockets 17 wants (else
+        # a DeprecationWarning), for a socket that lives longer than one
+        # block; Connection.close() ends it. Inside the try: a websockets
+        # that shakes hands here still reports a refused key.
+        socket = socket.__enter__()
     except InvalidStatus as e:
         status = e.response.status_code
         raise RealtimeError(
@@ -380,7 +385,4 @@ def connect(url: str, key: str, timeout: float = 10) -> Connection:
         raise RealtimeError(
             f"could not connect to {redacted(url)}: {type(e).__name__}"
         ) from None
-    # Entered as `with connect(...)` would, as websockets 17 wants (else a
-    # DeprecationWarning), for a socket that lives longer than one block;
-    # Connection.close() ends it.
-    return Connection(socket.__enter__())
+    return Connection(socket)

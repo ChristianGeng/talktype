@@ -394,3 +394,11 @@ def test_openai_realtime_is_a_stream_engine_only():
 def test_the_cloud_install_command_leaves_out_local():
     assert engines.extras(["openai-realtime"], only(), local=False) == ["realtime"]
     assert engines.extras(["openai-realtime"], only()) == ["local", "realtime"]
+
+
+def test_openai_realtime_without_extra_and_key_names_both():
+    choice = engines.choose(True, "openai-realtime", None, only("local"))
+    assert (
+        "stream_engine openai-realtime needs the 'realtime' extra, which is not installed, "
+        "and an API key" in choice.warning
+    )
