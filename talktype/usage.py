@@ -342,7 +342,8 @@ def settings(config: Mapping) -> dict:
                 continue
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{SECTION}.{key} must be text, got {value!r}")
-            checked[key] = value.strip()
+            # A command as written: shlex reads a trailing "\ " as a space.
+            checked[key] = value if key.endswith("_command") else value.strip()
         elif key == "low_balance":
             checked[key] = _thresholds(value)
         else:
@@ -562,7 +563,10 @@ def main(argv=None, today: dt.date | None = None, queries=balance.QUERIES) -> in
     try:
         records = read()
     except OSError as e:  # a directory in its place, no permission
-        print(f"talktype-usage: can't read {usage_file()}: {e.strerror or e}", file=sys.stderr)
+        print(
+            f"talktype-usage: can't read {usage_file()}: {e.strerror or e}",
+            file=sys.stderr,
+        )
         return 1
     data = summary(records, today or dt.date.today(), args.days)
     shown = None

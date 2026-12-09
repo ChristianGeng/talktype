@@ -659,3 +659,8 @@ def test_settings_are_stripped():
     assert usage.settings({"usage": {"deepgram_project": " abc "}}) == {
         "deepgram_project": "abc"
     }
+    # Devin Review on #143: a command keeps an escaped trailing space.
+    command = "cat /keys/deepgram\\ "
+    assert usage.settings({"usage": {"deepgram_billing_key_command": command}}) == {
+        "deepgram_billing_key_command": command
+    }
