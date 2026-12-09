@@ -138,7 +138,6 @@ def test_apply_sets_or_unsets_the_language_and_changes_nothing_given():
 def test_nemotron_takes_only_its_codes():
     nemotron = setup({"streaming": True, "stream_engine": "nemotron"})
     language.check(nemotron, "de")
-    language.check(nemotron, "en-GB")  # its base's slot
     language.check(nemotron, "auto")
     with pytest.raises(language.LanguageError, match="Nemotron takes no 'yue'"):
         language.check(nemotron, "yue")
@@ -451,3 +450,48 @@ def test_a_stale_language_is_named_after_a_profile_switch(home, capsys):
 def test_a_profile_switch_without_a_set_language_says_nothing_more(home, capsys):
     assert profile_cli.main(["nemotron", "--no-restart"], run=Systemctl()) == 0
     assert len(capsys.readouterr().out.splitlines()) == 1
+def test_whisper_takes_no_region_wherever_it_runs():
+    # Local Devin review on #144: faster-whisper raises on en-GB.
+    for transcription in (
+        {"streaming": True},  # Whisper streams
+        {"streaming": True, "stream_engine": "nemotron"},  # Whisper retries
+        {"streaming": True, "stream_engine": "deepgram-realtime"},
+    ):
+        with pytest.raises(
+            language.LanguageError, match="Whisper takes no region: en, not en-GB"
+        ):
+            language.check(setup(transcription), "en-GB")
+    # No Whisper at all: Deepgram takes regional codes.
+    language.check(
+        setup({"mode": "api", "api_url": "https://api.deepgram.com/v1/listen"}), "en-GB"
+    )
+    language.check(
+        setup(
+            {
+                "streaming": True,
+                "stream_engine": "deepgram-realtime",
+                "final_engine": "api",
+                "api_url": "https://api.deepgram.com/v1/listen",
+            }
+        ),
+        "en-GB",
+    )
+
+
+def test_a_failed_restart_after_none_says_cleared(home, capsys):
+    class Failing(Systemctl):
+        def __call__(self, cmd, **kwargs):
+            done = super().__call__(cmd, **kwargs)
+            return (
+                done
+                if "is-active" in cmd
+                else subprocess.CompletedProcess(cmd, 1, "", "")
+            )
+
+    assert profile_cli.main(["language", "none"], run=Failing()) == 1
+    assert (
+        "the language is cleared, but restarting TalkType failed"
+        in capsys.readouterr().err
+    )
+    assert profile_cli.main(["language", "de"], run=Failing()) == 1
+    assert "the language is set, but restarting" in capsys.readouterr().err

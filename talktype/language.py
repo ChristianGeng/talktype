@@ -5,8 +5,9 @@
 it sets `transcription.language`, whatever the profile says. `auto`
 leaves the language unset, so the engine detects it (Deepgram gets
 `multi`); `none` removes the file, and the profile's or config's language
-applies again. Without a profile (`--profile none`, TALKTYPE_PROFILE=none:
-config.yaml alone) the file is not read either.
+applies again. TalkType started with `--profile none` or
+TALKTYPE_PROFILE=none does not read it either (`talktype-profile none`,
+which only removes the profile link, keeps it).
 
 Which codes an engine takes comes from `capabilities`: Nemotron only its
 prompt slots, Parakeet none at all (it detects the language itself, so a
@@ -179,6 +180,13 @@ def check(setup: capabilities.Setup, value: str) -> None:
                 f"{', '.join(cannot)} can't detect the language; set one"
             )
         return
+    # faster-whisper takes bare codes only (`en`, not `en-GB`) and raises
+    # on any other; it also does the retry when no API does.
+    whisper = [e for e in used(setup) + [setup.retry] if e.name == "whisper"]
+    if whisper and base(value) != value.lower():
+        raise LanguageError(
+            f"Whisper takes no region: {base(value)}, not {value}"
+        )
     for entry in used(setup):
         if entry.languages and base(value) not in entry.languages:
             raise LanguageError(

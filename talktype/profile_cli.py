@@ -13,7 +13,7 @@ user service if it is running, so the new profile applies.
     talktype-profile none            remove the link: config.yaml alone
     talktype-profile language        the language in use (--json: and choices)
     talktype-profile language CODE   set it on top of the profile (#139):
-                                     de, en, en-GB, ...; auto: detect it;
+                                     de, en, ...; auto: detect it;
                                      none: the profile's or config's again
 
 No app, pynput, sounddevice or X11 imports: it runs beside a running
@@ -237,7 +237,8 @@ def language_command(
         if no_restart:
             note = "Not restarted: restart TalkType to apply it."
         else:
-            note = restart(run, "the language is set")
+            cleared = words[1].strip().lower() in languages.CLEAR
+            note = restart(run, f"the language is {'cleared' if cleared else 'set'}")
     except SwitchError as e:
         print(f"talktype-profile: {e}", file=sys.stderr)
         return 1
@@ -384,7 +385,7 @@ def parser() -> argparse.ArgumentParser:
         "restart the talktype user service if it is running.",
         epilog="Forms: (nothing) or list; use NAME, or just NAME; none (or off) "
         "for config.yaml alone; language to show the dictation language, "
-        "language CODE (de, en, en-GB, ...) to set it on top of the profile, "
+        "language CODE (de, en, ...) to set it on top of the profile, "
         "language auto to let the engine detect it, language none to use the "
         "profile's or config's again.",
     )

@@ -258,3 +258,11 @@ def test_the_start_up_line_says_when_nemotron_has_no_slot(home, monkeypatch, cap
     monkeypatch.setattr(t, "config", t.parse_args(), raising=False)  # BASE: nemotron
     t.print_banner()
     assert "Nemotron has no yue: it detects the language" in capsys.readouterr().out
+def test_the_retry_entry_is_the_api_with_final_engine_api(home, monkeypatch):
+    # Local Devin review on #144: as capabilities_for decides it.
+    monkeypatch.setattr(t, "config", t.parse_args(), raising=False)
+    t.config.final_engine = "api"
+    t.config.api_url = "https://api.deepgram.com/v1/listen"
+    assert t.engines_in_use().retry.name == "deepgram-api"
+    t.config.final_engine = "whisper"
+    assert t.engines_in_use().retry.name == "whisper"

@@ -806,8 +806,9 @@ It writes `~/.config/talktype/language.yaml` (`language: de`), which
 TalkType reads after `config.yaml` and the profile, and restarts the
 `talktype` service as switching profiles does (about a second with a
 cloud engine, a few with a local model; `--no-restart` skips it).
-`--language` on the command line still wins, and `--profile none` (or
-`TALKTYPE_PROFILE=none`, config.yaml alone) ignores the file too.
+`--language` on the command line still wins, and TalkType started with
+`--profile none` (or `TALKTYPE_PROFILE=none`) ignores the file too;
+`talktype-profile none` only removes the profile link and keeps it.
 
 What a language does depends on the engine, so it is checked against the
 engines the active profile (`profile.yaml`) runs with here, an engine
@@ -815,11 +816,13 @@ whose extra is missing counted as the one TalkType falls back to; a
 config TalkType would not start with is refused:
 
 - **Nemotron** takes only the languages it has a slot for (en, de, fr,
-  es, …; `en-GB` counts as `en`); another code is refused.
+  es, …); another code is refused.
 - **Parakeet** detects the language itself: a code is accepted, and the
   start-up line says it has no effect (with Whisper's final pass, Whisper
   uses it).
-- **Whisper and the cloud engines and APIs** take any code and pass it on.
+- **Whisper** takes a code without a region (`en`, not `en-GB`, which
+  faster-whisper refuses); that holds wherever it runs, the retry included.
+- **The cloud engines and APIs** take any code and pass it on.
 - **`auto`** leaves the language unset; Deepgram then gets `multi`, its
   multilingual mode (priced higher, see [Usage and cost](#usage-and-cost)).
 

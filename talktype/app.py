@@ -4193,7 +4193,13 @@ def engines_in_use() -> capabilities.Setup | None:
                 config.final_engine or "whisper", {}, api_endpoint()
             )
         return capabilities.Setup(
-            stream, final, final or capabilities.ENTRIES["whisper"], config.language
+            stream,
+            final,
+            # As capabilities_for: the API retries with final_engine api.
+            capabilities.for_api(api_endpoint())
+            if config.final_engine == "api"
+            else capabilities.ENTRIES["whisper"],
+            config.language,
         )
     except (AttributeError, KeyError):
         return None
