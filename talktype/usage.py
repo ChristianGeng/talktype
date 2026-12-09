@@ -141,12 +141,12 @@ def append(entry: dict, path: Path | None = None) -> None:
         pass
     data = (json.dumps(entry) + "\n").encode("utf-8")
     # Not through a link someone else may have placed there.
-    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(path, flags, 0o600)
     try:
         if hasattr(os, "fchmod"):  # not on Windows
             os.fchmod(fd, 0o600)
-        if not _ends_a_line(path):
+        if not _ends_a_line(fd):
             data = b"\n" + data
         while data:  # a short write goes on with the rest
             data = data[os.write(fd, data) :]
@@ -154,14 +154,15 @@ def append(entry: dict, path: Path | None = None) -> None:
         os.close(fd)
 
 
-def _ends_a_line(path: Path) -> bool:
+def _ends_a_line(fd: int) -> bool:
+    """Whether the file open at `fd` is empty or ends with a newline; read
+    through the descriptor, so it is the file that is written."""
     try:
-        with open(path, "rb") as f:
-            f.seek(0, os.SEEK_END)
-            if f.tell() == 0:
-                return True
-            f.seek(-1, os.SEEK_END)
-            return f.read(1) == b"\n"
+        size = os.fstat(fd).st_size
+        if size == 0:
+            return True
+        os.lseek(fd, size - 1, os.SEEK_SET)
+        return os.read(fd, 1) == b"\n"
     except OSError:
         return False
 
@@ -389,7 +390,12 @@ def query(
     try:
         secret = key.get()
     except apikey.ApiKeyError as e:
-        raise balance.BalanceError(f"key: {e}") from None
+        message = str(e)
+        if "failed (exit" in message:
+            # Without the command's stderr line: it may hold the key in a
+            # form ApiKey can't tell (quoted, wrapped, in part).
+            message = message.split(": ", 1)[0]
+        raise balance.BalanceError(f"key: {message}") from None
     kwargs = {"timeout": timeout}
     if name == "deepgram" and checked.get("deepgram_project"):
         kwargs["project"] = checked["deepgram_project"]

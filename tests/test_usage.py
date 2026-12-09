@@ -354,6 +354,20 @@ def test_a_failing_key_command_is_shown(tmp_path):
     assert asked == []
 
 
+def test_a_key_command_failing_with_the_key_on_stderr_does_not_show_it(tmp_path):
+    # Claude's cloud review on #143: ApiKey drops only stderr lines that hold
+    # the first stdout line; a quoted key on stderr would pass that filter.
+    script = tmp_path / "key.sh"
+    script.write_text(f"#!/bin/sh\necho 'bad key \"{SECRET}\"' >&2\nexit 2\n")
+    script.chmod(0o700)
+    queries, asked = fake_queries()
+    ((label, shown),) = usage.balances(
+        {"deepgram_billing_key_command": str(script)}, [], queries
+    )
+    assert shown == "not read: key: api_key_command failed (exit 2)"
+    assert SECRET not in shown and asked == []
+
+
 def test_without_keys_used_providers_say_how_or_console_only():
     queries, asked = fake_queries()
     shown = dict(
