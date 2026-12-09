@@ -72,36 +72,19 @@ SYSTEM = platform.system()  # "Linux", "Windows", "Darwin" (macOS)
 # Terminal identifiers per OS
 TERMINALS = {
     "Linux": [
-        "gnome-terminal",
-        "xterm",
-        "konsole",
-        "alacritty",
-        "kitty",
-        "terminator",
-        "tilix",
-        "xfce4-terminal",
-        "urxvt",
-        "st",
-        "sakura",
-        "guake",
-        "tilda",
-        "hyper",
-        "wezterm",
-        "ghostty",
-        "ptyxis",
-        "qterminal",
+        "gnome-terminal", "xterm", "konsole", "alacritty", "kitty",
+        "terminator", "tilix", "xfce4-terminal", "urxvt", "st",
+        "sakura", "guake", "tilda", "hyper", "wezterm",
+        "ghostty", "ptyxis", "qterminal",
     ],
     "Windows": [
-        "WindowsTerminal",
-        "cmd.exe",
-        "powershell",
-        "pwsh",
-        "ConEmu",
-        "mintty",
-        "Hyper",
-        "Terminus",
+        "WindowsTerminal", "cmd.exe", "powershell", "pwsh",
+        "ConEmu", "mintty", "Hyper", "Terminus"
     ],
-    "Darwin": ["Terminal", "iTerm", "iTerm2", "Hyper", "kitty", "alacritty", "wezterm"],
+    "Darwin": [
+        "Terminal", "iTerm", "iTerm2", "Hyper", "kitty",
+        "alacritty", "wezterm"
+    ]
 }
 
 
@@ -145,7 +128,7 @@ FN_KEYSYM = 0x1008FF2B
 _last_hotkey_time: float = 0.0
 _last_paste_time: float = 0.0
 HOTKEY_DEBOUNCE_MS = 300  # Ignore hotkey presses within 300ms
-PASTE_DEBOUNCE_MS = 500  # Ignore paste calls within 500ms
+PASTE_DEBOUNCE_MS = 500   # Ignore paste calls within 500ms
 
 # Debug logging for paste investigation (set to True to diagnose issues)
 DEBUG_PASTE = False
@@ -196,10 +179,8 @@ class TranscriptionHistory:
         except OSError as e:
             # Start anyway: the last text is kept in memory, and every
             # write below already survives a failure.
-            print(
-                f"⚠️  History not saved: cannot create {self.cache_dir} "
-                f"({e.strerror or e})"
-            )
+            print(f"⚠️  History not saved: cannot create {self.cache_dir} "
+                  f"({e.strerror or e})")
             return
         try:
             self.cache_dir.chmod(0o700)
@@ -429,209 +410,199 @@ Examples:
   talktype --model small       # Use 'small' model for better accuracy
   talktype --hotkey f8         # Use F8 instead of F9
   talktype --setup             # Run setup wizard
-        """,
+        """
     )
     parser.add_argument(
         "--profile",
         help="Profile merged on top of the config (default: ~/.config/talktype/profile.yaml, "
-        "or $TALKTYPE_PROFILE; 'none' for no profile)",
+             "or $TALKTYPE_PROFILE; 'none' for no profile)"
     )
     parser.add_argument(
-        "--api",
-        "-a",
+        "--api", "-a",
         default=api_default,
-        help="Whisper API URL (if not set, uses local faster-whisper)",
+        help="Whisper API URL (if not set, uses local faster-whisper)"
     )
     parser.add_argument(
         "--api-model",
         default=trans.get("api_model"),
         help="Model name for OpenAI-compatible APIs and Deepgram "
-        f"(default: {trans.get('api_model') or 'whisper-1'}; Deepgram: {deepgram.DEFAULT_MODEL})",
+             f"(default: {trans.get('api_model') or 'whisper-1'}; Deepgram: {deepgram.DEFAULT_MODEL})"
     )
     parser.add_argument(
         "--api-key-env",
         default=trans.get("api_key_env"),
         help="Environment variable with the API key, sent as 'Authorization: Bearer' "
-        "('Token' to Deepgram) (e.g. MISTRAL_API_KEY)",
+             "('Token' to Deepgram) (e.g. MISTRAL_API_KEY)"
     )
     parser.add_argument(
         "--api-key-command",
         default=trans.get("api_key_command"),
         help="Command that prints the API key, run on the first request "
-        "(e.g. 'gopass show -o personal/api/mistral/mistral_api_key')",
+             "(e.g. 'gopass show -o personal/api/mistral/mistral_api_key')"
     )
     parser.add_argument(
-        "--model",
-        "-m",
+        "--model", "-m",
         default=trans.get("model", DEFAULT_MODEL),
-        help=f"Whisper model size: tiny, base, small, medium, large-v3 (default: {DEFAULT_MODEL})",
+        help=f"Whisper model size: tiny, base, small, medium, large-v3 (default: {DEFAULT_MODEL})"
     )
     parser.add_argument(
         "--record-mode",
         choices=MODES,
         default=hotkeys.get("record_mode", "toggle"),
         help="toggle: press to start, press to stop (default); hold: hold to talk; "
-        "auto: tap to toggle, hold at least --hold-ms to talk",
+             "auto: tap to toggle, hold at least --hold-ms to talk"
     )
     parser.add_argument(
         "--hold-ms",
         type=int,
         default=hotkeys.get("hold_ms", 500),
         help="In auto mode, how long the record key must be held to stop on release "
-        "(default: 500)",
+             "(default: 500)"
     )
     parser.add_argument(
         "--silence-stop-s",
         type=int,
         default=rec.get("silence_stop_s", 60),
         help="Stop recording after this many seconds without speech, with a warning "
-        "beep 10 s before; 0: never (default: 60)",
+             "beep 10 s before; 0: never (default: 60)"
     )
     parser.add_argument(
         "--max-recording-s",
         dest="max_s",
         type=int,
         default=rec.get("max_s", 600),
-        help="Stop recording after this many seconds in any case; 0: no limit (default: 600)",
+        help="Stop recording after this many seconds in any case; 0: no limit (default: 600)"
     )
     parser.add_argument(
-        "--hotkey",
-        "-k",
+        "--hotkey", "-k",
         default=hotkeys.get("record", "f9"),
-        help="Hotkey to use (default: f9). Examples: f10, pause, scroll_lock, menu",
+        help="Hotkey to use (default: f9). Examples: f10, pause, scroll_lock, menu"
     )
     parser.add_argument(
-        "--language",
-        "-l",
+        "--language", "-l",
         default=trans.get("language"),
-        help="Language code for transcription (default: auto-detect)",
+        help="Language code for transcription (default: auto-detect)"
     )
     parser.add_argument(
         "--stream",
         action=argparse.BooleanOptionalAction,
         default=trans.get("streaming", False),
-        help="Type words while you are still speaking (mode local; see --stream-engine)",
+        help="Type words while you are still speaking (mode local; see --stream-engine)"
     )
     parser.add_argument(
         "--cpu-threads",
         type=int,
         default=trans.get("cpu_threads", min(8, os.cpu_count() or 4)),
-        help="CPU threads for the local model (default: up to 8; faster-whisper alone uses 4)",
+        help="CPU threads for the local model (default: up to 8; faster-whisper alone uses 4)"
     )
     parser.add_argument(
         "--stream-engine",
         choices=engines.ENGINES,
         default=trans.get("stream_engine", "whisper"),
         help="Engine for streaming (default: whisper). parakeet, nemotron, openai-realtime, "
-        "mistral-realtime and deepgram-realtime need their extras; nemotron streams "
-        "natively, each chunk decoded once; openai-realtime, mistral-realtime and "
-        "deepgram-realtime send the audio to OpenAI's Realtime API, Mistral's Voxtral "
-        "Realtime or Deepgram while you speak",
+             "mistral-realtime and deepgram-realtime need their extras; nemotron streams "
+             "natively, each chunk decoded once; openai-realtime, mistral-realtime and "
+             "deepgram-realtime send the audio to OpenAI's Realtime API, Mistral's Voxtral "
+             "Realtime or Deepgram while you speak"
     )
     parser.add_argument(
         "--stream-output",
         choices=["auto", "emacs", "kitty", "type", "paste"],
         default=trans.get("stream_output", "auto"),
         help="How streamed words reach the window: auto (default: emacsclient into Emacs, "
-        "kitty remote control in kitty, one Ctrl+Shift+V paste per chunk "
-        "(terminal-paste) in other Linux terminals such as GNOME Terminal, "
-        "Tilix or Alacritty, but not xterm or urxvt; else keystrokes, pasting "
-        "chunks with non-ASCII characters), emacs (emacsclient and talktype.el), kitty, "
-        "type (keystrokes via xdotool) or paste (clipboard and Ctrl+V per chunk)",
+             "kitty remote control in kitty, one Ctrl+Shift+V paste per chunk "
+             "(terminal-paste) in other Linux terminals such as GNOME Terminal, "
+             "Tilix or Alacritty, but not xterm or urxvt; else keystrokes, pasting "
+             "chunks with non-ASCII characters), emacs (emacsclient and talktype.el), kitty, "
+             "type (keystrokes via xdotool) or paste (clipboard and Ctrl+V per chunk)"
     )
     parser.add_argument(
         "--stream-tail",
         action=argparse.BooleanOptionalAction,
         default=trans.get("stream_tail", True),
         help="In Emacs, show the words a whisper or parakeet pass has not settled "
-        "on yet, or deepgram-realtime's interim result, dimmed after the settled "
-        "text, rewritten every pass (default: on)",
+             "on yet, or deepgram-realtime's interim result, dimmed after the settled "
+             "text, rewritten every pass (default: on)"
     )
     parser.add_argument(
         "--numbers",
         action=argparse.BooleanOptionalAction,
         default=text.get("numbers", True),
         help='Write spoken numbers as digits ("ninety nine" as 99); needs --language '
-        "set to en or de (default: on)",
+             "set to en or de (default: on)"
     )
     parser.add_argument(
         "--hotwords",
         action=argparse.BooleanOptionalAction,
         default=text.get("hotwords", True),
         help="Give Whisper the vocabulary (text.vocabulary) as hotwords, so it hears "
-        "those terms better; Whisper only (default: on)",
+             "those terms better; Whisper only (default: on)"
     )
     parser.add_argument(
         "--api-vocabulary",
         action=argparse.BooleanOptionalAction,
         default=text.get("api_vocabulary", False),
         help="Send the vocabulary (text.vocabulary) with every API request, as the "
-        "prompt (OpenAI, OpenRouter) or context_bias (Mistral); the terms leave "
-        "this machine with the recording (default: off)",
+             "prompt (OpenAI, OpenRouter) or context_bias (Mistral); the terms leave "
+             "this machine with the recording (default: off)"
     )
     parser.add_argument(
         "--kitty-socket",
         default=trans.get("kitty_socket", "unix:@kitty"),
         help="kitty's remote-control socket, as set by listen_on in kitty.conf; "
-        "{kitty_pid} is filled in from the focused window (default: unix:@kitty)",
+             "{kitty_pid} is filled in from the focused window (default: unix:@kitty)"
     )
     parser.add_argument(
         "--kitten",
         default=trans.get("kitten") or shutil.which("kitten") or "kitten",
-        help="Path of kitty's kitten command (default: found on PATH)",
+        help="Path of kitty's kitten command (default: found on PATH)"
     )
     parser.add_argument(
         "--emacsclient",
-        default=trans.get("emacsclient")
-        or shutil.which("emacsclient")
-        or "emacsclient",
-        help="Path of the emacsclient command for the emacs route (default: found on PATH)",
+        default=trans.get("emacsclient") or shutil.which("emacsclient") or "emacsclient",
+        help="Path of the emacsclient command for the emacs route (default: found on PATH)"
     )
     parser.add_argument(
         "--emacs-socket",
         default=trans.get("emacs_socket"),
         help="Emacs server socket name or path, as emacsclient -s takes it "
-        "(default: emacsclient's own default)",
+             "(default: emacsclient's own default)"
     )
     parser.add_argument(
         "--final-engine",
         choices=engines.FINAL_ENGINES,
         default=trans.get("final_engine"),
         help="Engine for the transcription after you stop (default: the streaming engine "
-        "when streaming, else whisper; mixing engines can repeat a word). api: retry, "
-        "the final pass and what Nemotron heard nothing in go to transcription.api_url",
+             "when streaming, else whisper; mixing engines can repeat a word). api: retry, "
+             "the final pass and what Nemotron heard nothing in go to transcription.api_url"
     )
     parser.add_argument(
         "--parakeet-model",
         default=trans.get("parakeet_model", parakeet.DEFAULT_MODEL),
-        help=f"onnx-asr model name for --stream-engine parakeet (default: {parakeet.DEFAULT_MODEL})",
+        help=f"onnx-asr model name for --stream-engine parakeet (default: {parakeet.DEFAULT_MODEL})"
     )
     parser.add_argument(
         "--nemotron-model",
         default=trans.get("nemotron_model", nemotron.DEFAULT_MODEL),
-        help=f"Hugging Face repo of the Nemotron ONNX export (default: {nemotron.DEFAULT_MODEL})",
+        help=f"Hugging Face repo of the Nemotron ONNX export (default: {nemotron.DEFAULT_MODEL})"
     )
     parser.add_argument(
         "--nemotron-threads",
         type=int,
         default=trans.get("nemotron_threads", 4),
         help="CPU threads for Nemotron (default: 4; on laptops with efficiency cores, "
-        "more threads were slower)",
+             "more threads were slower)"
     )
     parser.add_argument(
         "--realtime-model",
         # Only absent or null means the default: `false` must be a config error.
-        default=realtime.DEFAULT_MODEL
-        if trans.get("realtime_model") is None
-        else trans.get("realtime_model"),
-        help=f"Transcription model for --stream-engine openai-realtime (default: {realtime.DEFAULT_MODEL})",
+        default=realtime.DEFAULT_MODEL if trans.get("realtime_model") is None else trans.get("realtime_model"),
+        help=f"Transcription model for --stream-engine openai-realtime (default: {realtime.DEFAULT_MODEL})"
     )
     parser.add_argument(
         "--realtime-url",
-        default=realtime.DEFAULT_URL
-        if trans.get("realtime_url") is None
-        else trans.get("realtime_url"),
-        help=f"WebSocket URL for --stream-engine openai-realtime (default: {realtime.DEFAULT_URL})",
+        default=realtime.DEFAULT_URL if trans.get("realtime_url") is None else trans.get("realtime_url"),
+        help=f"WebSocket URL for --stream-engine openai-realtime (default: {realtime.DEFAULT_URL})"
     )
     parser.add_argument(
         "--mistral-realtime-model",
@@ -641,7 +612,7 @@ Examples:
             else trans.get("mistral_realtime_model")
         ),
         help="Transcription model for --stream-engine mistral-realtime "
-        f"(default: {mistral_realtime.DEFAULT_MODEL})",
+             f"(default: {mistral_realtime.DEFAULT_MODEL})"
     )
     parser.add_argument(
         "--mistral-realtime-url",
@@ -651,7 +622,7 @@ Examples:
             else trans.get("mistral_realtime_url")
         ),
         help="WebSocket URL for --stream-engine mistral-realtime, without the model "
-        f"(default: {mistral_realtime.DEFAULT_URL})",
+             f"(default: {mistral_realtime.DEFAULT_URL})"
     )
     parser.add_argument(
         "--mistral-realtime-delay-ms",
@@ -662,8 +633,8 @@ Examples:
             else trans.get("mistral_realtime_delay_ms")
         ),
         help="How far mistral-realtime's text may lag the speech, in ms: lower types "
-        "sooner, higher is more accurate; 80 to 1200 in steps of 80, or 2400 "
-        f"(default: {mistral_realtime.DEFAULT_DELAY_MS})",
+             "sooner, higher is more accurate; 80 to 1200 in steps of 80, or 2400 "
+             f"(default: {mistral_realtime.DEFAULT_DELAY_MS})"
     )
     parser.add_argument(
         "--deepgram-realtime-model",
@@ -672,7 +643,7 @@ Examples:
             if trans.get("deepgram_realtime_model") is None
             else trans.get("deepgram_realtime_model")
         ),
-        help=f"Model for --stream-engine deepgram-realtime (default: {deepgram.DEFAULT_MODEL})",
+        help=f"Model for --stream-engine deepgram-realtime (default: {deepgram.DEFAULT_MODEL})"
     )
     parser.add_argument(
         "--deepgram-realtime-url",
@@ -682,26 +653,25 @@ Examples:
             else trans.get("deepgram_realtime_url")
         ),
         help="WebSocket URL for --stream-engine deepgram-realtime; its query may set "
-        f"Deepgram options such as endpointing (default: {deepgram.DEFAULT_URL})",
+             f"Deepgram options such as endpointing (default: {deepgram.DEFAULT_URL})"
     )
     parser.add_argument(
         "--stream-interval",
         type=float,
         default=trans.get("stream_interval", 1.0),
-        help="Seconds between re-transcriptions while streaming (default: 1.0)",
+        help="Seconds between re-transcriptions while streaming (default: 1.0)"
     )
     parser.add_argument(
-        "--minimal",
-        "-M",
+        "--minimal", "-M",
         action="store_true",
         default=ui.get("minimal", False),
-        help="Minimal UI - only show status (great for demos)",
+        help="Minimal UI - only show status (great for demos)"
     )
     parser.add_argument(
         "--history-limit",
         type=int,
         default=hist.get("limit", 100),
-        help="Maximum transcriptions to keep in history (default: 100)",
+        help="Maximum transcriptions to keep in history (default: 100)"
     )
     # Re-paste and retry take a key away from every window, and are rarely
     # needed (the paste route seldom fails; the local model saves no retry
@@ -709,25 +679,27 @@ Examples:
     parser.add_argument(
         "--recovery-hotkey",
         default=hotkeys.get("recovery"),
-        help="Hotkey to re-paste the last transcription (default: none)",
+        help="Hotkey to re-paste the last transcription (default: none)"
     )
     parser.add_argument(
         "--retry-hotkey",
         default=hotkeys.get("retry"),
-        help="Hotkey to retry a failed transcription from saved audio (default: none)",
+        help="Hotkey to retry a failed transcription from saved audio (default: none)"
     )
     parser.add_argument(
         "--undo-hotkey",
         default=hotkeys.get("undo"),
-        help="Hotkey to remove the last dictation, in Emacs and in a kitty prompt (default: none)",
+        help="Hotkey to remove the last dictation, in Emacs and in a kitty prompt (default: none)"
     )
     parser.add_argument(
-        "--setup", action="store_true", help="Run setup wizard (reconfigure settings)"
+        "--setup",
+        action="store_true",
+        help="Run setup wizard (reconfigure settings)"
     )
     parser.add_argument(
         "--which-key",
         action="store_true",
-        help="Print the name of the next key pressed, for hotkeys.record, and exit",
+        help="Print the name of the next key pressed, for hotkeys.record, and exit"
     )
     args = parser.parse_args()
     if args.which_key:
@@ -735,15 +707,10 @@ Examples:
     # YAML values bypass argparse's choices; `stream_engine:` left empty is the default.
     if args.stream_engine is None:
         args.stream_engine = "whisper"
-    for key, allowed in (
-        ("stream_engine", engines.ENGINES),
-        ("final_engine", engines.FINAL_ENGINES),
-    ):
+    for key, allowed in (("stream_engine", engines.ENGINES), ("final_engine", engines.FINAL_ENGINES)):
         value = getattr(args, key)
         if value is not None and value not in allowed:
-            parser.error(
-                f"transcription.{key} must be one of {', '.join(allowed)}, got {value!r}"
-            )
+            parser.error(f"transcription.{key} must be one of {', '.join(allowed)}, got {value!r}")
     # The API's address also without mode: api, for final_engine: api (#91).
     args.api_url = trans.get("api_url")
     # Recovery and retry may stay unbound; recording needs a key.
@@ -751,9 +718,7 @@ Examples:
         parser.error("hotkeys.record must name a key, such as f10")
     undo_key = get_hotkey(args.undo_hotkey)
     if undo_key is not None and undo_key == get_hotkey(args.hotkey):
-        parser.error(
-            f"hotkeys.undo must differ from hotkeys.record ({args.undo_hotkey})"
-        )
+        parser.error(f"hotkeys.undo must differ from hotkeys.record ({args.undo_hotkey})")
     # Empty means unset: final_engine api then falls back to Whisper.
     if isinstance(args.api_url, str) and not args.api_url.strip():
         args.api_url = None
@@ -771,12 +736,8 @@ Examples:
         if value is not None and not (isinstance(value, str) and value.strip()):
             parser.error(f"transcription.{key} must be text, got {value!r}")
     for key in (
-        "realtime_model",
-        "realtime_url",
-        "mistral_realtime_model",
-        "mistral_realtime_url",
-        "deepgram_realtime_model",
-        "deepgram_realtime_url",
+        "realtime_model", "realtime_url", "mistral_realtime_model", "mistral_realtime_url",
+        "deepgram_realtime_model", "deepgram_realtime_url",
     ):
         value = getattr(args, key)
         if not (isinstance(value, str) and value.strip()):
@@ -791,18 +752,12 @@ Examples:
         url = getattr(args, key)
         try:
             parts = urllib.parse.urlsplit(url)
-            safe = (
-                safe_for_key(url)
-                and parts.scheme in ("wss", "ws")
-                and bool(parts.hostname)
-            )
+            safe = safe_for_key(url) and parts.scheme in ("wss", "ws") and bool(parts.hostname)
         except ValueError:
             safe = False
         if not safe:
             # The key goes with the connection: wss, or ws to this machine.
-            parser.error(
-                f"transcription.{key} must be a wss:// URL (ws:// only to this machine)"
-            )
+            parser.error(f"transcription.{key} must be a wss:// URL (ws:// only to this machine)")
     # Checked only when used, like the URL: a profile with another engine
     # must not fail on it.
     if args.stream_engine == "mistral-realtime" and not mistral_realtime.valid_delay(
@@ -817,23 +772,13 @@ Examples:
     if not isinstance(args.hotwords, bool):
         parser.error(f"text.hotwords must be true or false, got {args.hotwords!r}")
     if not isinstance(args.api_vocabulary, bool):
-        parser.error(
-            f"text.api_vocabulary must be true or false, got {args.api_vocabulary!r}"
-        )
+        parser.error(f"text.api_vocabulary must be true or false, got {args.api_vocabulary!r}")
     # bool is an int subclass, so `hold_ms: true` must be caught by name.
-    if (
-        isinstance(args.hold_ms, bool)
-        or not isinstance(args.hold_ms, int)
-        or args.hold_ms < 0
-    ):
-        parser.error(
-            f"hotkeys.hold_ms must be a whole number of milliseconds >= 0, got {args.hold_ms!r}"
-        )
+    if isinstance(args.hold_ms, bool) or not isinstance(args.hold_ms, int) or args.hold_ms < 0:
+        parser.error(f"hotkeys.hold_ms must be a whole number of milliseconds >= 0, got {args.hold_ms!r}")
     for key, value in (("silence_stop_s", args.silence_stop_s), ("max_s", args.max_s)):
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-            parser.error(
-                f"recording.{key} must be a whole number of seconds >= 0 (0: off), got {value!r}"
-            )
+            parser.error(f"recording.{key} must be a whole number of seconds >= 0 (0: off), got {value!r}")
     try:
         args.sounds = parse_sounds(file_config.get("sounds"))
         args.replacements = replacements.parse(file_config.get("replacements"))
@@ -870,7 +815,7 @@ def check_dependencies():
     # Check microphone
     try:
         devices = sd.query_devices()
-        if not any(d["max_input_channels"] > 0 for d in devices):
+        if not any(d['max_input_channels'] > 0 for d in devices):
             print("No microphone detected!")
             sys.exit(1)
     except Exception as e:
@@ -890,7 +835,7 @@ def load_whisper_model():
     if config.api:
         # Test API connection
         try:
-            health_url = config.api.rsplit("/", 1)[0] + "/health"
+            health_url = config.api.rsplit('/', 1)[0] + "/health"
             resp = requests.get(health_url, timeout=2)
             info = resp.json()
             print(f"Using Whisper API: model={info.get('default_model', 'unknown')}")
@@ -902,18 +847,11 @@ def load_whisper_model():
         try:
             from faster_whisper import WhisperModel
         except ImportError:
-            used = ([config.stream_engine] if config.stream else []) + [
-                config.final_engine
-            ]
-            sys.exit(
-                engines.whisper_missing(engines.install_command(engines.extras(used)))
-            )
+            used = ([config.stream_engine] if config.stream else []) + [config.final_engine]
+            sys.exit(engines.whisper_missing(engines.install_command(engines.extras(used))))
         print(f"Loading Whisper model '{config.model}'... (first run downloads ~150MB)")
         whisper_model = WhisperModel(
-            config.model,
-            device="auto",
-            compute_type="auto",
-            cpu_threads=config.cpu_threads,
+            config.model, device="auto", compute_type="auto", cpu_threads=config.cpu_threads
         )
         print("Model loaded.")
         load_hotwords()
@@ -934,11 +872,7 @@ def load_hotwords():
         return len(tokenizer.encode(text, add_special_tokens=False).ids)
 
     hotwords, fit = engines.whisper_hotwords(terms, count)
-    rest = (
-        f"; the other {len(terms) - fit} don't fit Whisper's prompt"
-        if fit < len(terms)
-        else ""
-    )
+    rest = f"; the other {len(terms) - fit} don't fit Whisper's prompt" if fit < len(terms) else ""
     print(f"Whisper hotwords: {fit} vocabulary terms{rest}")
 
 
@@ -964,9 +898,7 @@ def needs_local_model() -> bool:
     streams and final_engine is api, as then nothing transcribes locally
     (#126, #132, #135)."""
     return not (
-        config.stream
-        and config.stream_engine in engines.CLOUD
-        and config.final_engine == "api"
+        config.stream and config.stream_engine in engines.CLOUD and config.final_engine == "api"
     )
 
 
@@ -992,9 +924,7 @@ def load_engines():
         try:
             {"parakeet": load_stream_model, "nemotron": load_nemotron}[engine]()
         except (ImportError, SystemExit) as error:
-            failed[engine] = (
-                str(error).splitlines()[0] if str(error) else type(error).__name__
-            )
+            failed[engine] = str(error).splitlines()[0] if str(error) else type(error).__name__
             warn_engines(resolve_engines(failed))
         else:
             loaded.add(engine)
@@ -1003,9 +933,7 @@ def load_engines():
 def load_stream_model():
     """Load Parakeet for the streaming passes and/or the final pass."""
     global stream_model
-    print(
-        f"Loading Parakeet model '{config.parakeet_model}'... (first run downloads ~640MB)"
-    )
+    print(f"Loading Parakeet model '{config.parakeet_model}'... (first run downloads ~640MB)")
     stream_model = parakeet.load(config.parakeet_model, cpu_threads=config.cpu_threads)
     print("Parakeet loaded.")
 
@@ -1013,12 +941,8 @@ def load_stream_model():
 def load_nemotron():
     """Load Nemotron for native streaming and/or the final pass."""
     global nemotron_engine
-    print(
-        f"Loading Nemotron model '{config.nemotron_model}'... (first run downloads ~790MB)"
-    )
-    nemotron_engine = nemotron.load(
-        config.nemotron_model, cpu_threads=config.nemotron_threads
-    )
+    print(f"Loading Nemotron model '{config.nemotron_model}'... (first run downloads ~790MB)")
+    nemotron_engine = nemotron.load(config.nemotron_model, cpu_threads=config.nemotron_threads)
     print("Nemotron loaded.")
 
 
@@ -1038,9 +962,7 @@ def beep_wave(freq: float, duration: float, volume: float = 0.12) -> np.ndarray:
     return wave.astype(np.float32)
 
 
-def beep(
-    freq: float, duration: float, volume: float = 0.12, latency: str = "low"
-) -> bool:
+def beep(freq: float, duration: float, volume: float = 0.12, latency: str = "low") -> bool:
     """Play beep without blocking; returns whether playback started.
 
     The stop beep asks for "high" latency: it plays while the final pass
@@ -1059,14 +981,8 @@ SOUNDS = ("start", "stop", "success", "error", "warn", "auto_stop")
 # about 0.4 s later and sounded like a double beep; the text appearing says
 # as much. "error", "warn" and "auto_stop" stay on: they only play when
 # something went wrong or a recording is about to stop by itself.
-DEFAULT_SOUNDS = {
-    "start": True,
-    "stop": True,
-    "success": False,
-    "error": True,
-    "warn": True,
-    "auto_stop": True,
-}
+DEFAULT_SOUNDS = {"start": True, "stop": True, "success": False, "error": True,
+                  "warn": True, "auto_stop": True}
 
 
 def parse_sounds(value) -> dict:
@@ -1080,14 +996,10 @@ def parse_sounds(value) -> dict:
     if isinstance(value, bool):
         return dict.fromkeys(SOUNDS, value)
     if not isinstance(value, dict):
-        raise ValueError(
-            f"sounds must be true, false or a mapping of {', '.join(SOUNDS)}"
-        )
+        raise ValueError(f"sounds must be true, false or a mapping of {', '.join(SOUNDS)}")
     unknown = set(value) - set(SOUNDS)
     if unknown:
-        raise ValueError(
-            f"unknown sound {', '.join(sorted(unknown))}; use {', '.join(SOUNDS)}"
-        )
+        raise ValueError(f"unknown sound {', '.join(sorted(unknown))}; use {', '.join(SOUNDS)}")
     return {name: bool(value.get(name, DEFAULT_SOUNDS[name])) for name in SOUNDS}
 
 
@@ -1110,22 +1022,17 @@ def play_sound(name: str, freq: float, duration: float, latency: str = "low"):
 def beep_start():
     play_sound("start", 880, 0.08)
 
-
 def beep_stop():
     play_sound("stop", 440, 0.12, latency="high")
-
 
 def beep_error():
     play_sound("error", 220, 0.2)
 
-
 def beep_success():
     play_sound("success", 660, 0.08)
 
-
 def beep_warn():
     play_sound("warn", 1320, 0.05)
-
 
 def beep_auto_stop():
     play_sound("auto_stop", 330, 0.3, latency="high")
@@ -1175,9 +1082,7 @@ def refocus(live, pinning: bool = False):
     Emacs check and kitty_window() read the focused pane, so a kitty
     window needs the focus back too.
     """
-    if not target_window or live.route in ("emacs", "none") + (
-        () if pinning else ("kitty",)
-    ):
+    if not target_window or live.route in ("emacs", "none") + (() if pinning else ("kitty",)):
         return
     if get_active_window() != target_window:
         focus_window(target_window)
@@ -1188,17 +1093,15 @@ def get_active_window():
     try:
         if SYSTEM == "Linux":
             return subprocess.check_output(
-                ["xdotool", "getactivewindow"], stderr=subprocess.DEVNULL
+                ["xdotool", "getactivewindow"],
+                stderr=subprocess.DEVNULL
             ).strip()
         elif SYSTEM == "Windows":
             import ctypes
-
             return ctypes.windll.user32.GetForegroundWindow()
         elif SYSTEM == "Darwin":
             script = 'tell application "System Events" to get name of first process whose frontmost is true'
-            result = subprocess.check_output(
-                ["osascript", "-e", script], stderr=subprocess.DEVNULL
-            )
+            result = subprocess.check_output(["osascript", "-e", script], stderr=subprocess.DEVNULL)
             return result.strip()
     except:
         return None
@@ -1219,11 +1122,10 @@ def focus_window(window_id):
         if SYSTEM == "Linux":
             subprocess.run(
                 ["xdotool", "windowactivate", "--sync", window_id],
-                stderr=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL
             )
         elif SYSTEM == "Windows":
             import ctypes
-
             ctypes.windll.user32.SetForegroundWindow(window_id)
         elif SYSTEM == "Darwin":
             # macOS: window_id is app name
@@ -1255,26 +1157,19 @@ def is_terminal_window(window_id) -> bool:
 
         elif SYSTEM == "Windows":
             import ctypes
-
             buffer = ctypes.create_unicode_buffer(256)
             ctypes.windll.user32.GetWindowTextW(window_id, buffer, 256)
             title = buffer.value.lower()
             class_buffer = ctypes.create_unicode_buffer(256)
             ctypes.windll.user32.GetClassNameW(window_id, class_buffer, 256)
             class_name = class_buffer.value
-            return any(
-                t.lower() in title or t.lower() in class_name.lower()
-                for t in TERMINALS.get("Windows", [])
-            )
+            return any(t.lower() in title or t.lower() in class_name.lower()
+                      for t in TERMINALS.get("Windows", []))
 
         elif SYSTEM == "Darwin":
             # window_id is app name on macOS
-            app_name = (
-                window_id.decode() if isinstance(window_id, bytes) else str(window_id)
-            )
-            return any(
-                t.lower() in app_name.lower() for t in TERMINALS.get("Darwin", [])
-            )
+            app_name = window_id.decode() if isinstance(window_id, bytes) else str(window_id)
+            return any(t.lower() in app_name.lower() for t in TERMINALS.get("Darwin", []))
     except:
         pass
     return False
@@ -1291,25 +1186,20 @@ def audio_callback(indata, frames, time_info, status):
 
 def start_recording():
     """Start recording from microphone."""
-    global \
-        stream, \
-        audio_chunks, \
-        target_window, \
-        session, \
-        recording_guard, \
-        recording_meter
+    global stream, audio_chunks, target_window, session, recording_guard, recording_meter
     target_window = get_active_window()
     last_dictation.begin()
     audio_chunks = []
     recording_guard = recording_meter = None
     if config.silence_stop_s or config.max_s:
-        recording_guard = autostop.AutoStop(
-            config.silence_stop_s, config.max_s, now=autostop_clock()
-        )
+        recording_guard = autostop.AutoStop(config.silence_stop_s, config.max_s, now=autostop_clock())
     if config.silence_stop_s:
         recording_meter = autostop.LoudnessMeter(SAMPLE_RATE)
     stream = sd.InputStream(
-        samplerate=SAMPLE_RATE, channels=1, dtype="float32", callback=audio_callback
+        samplerate=SAMPLE_RATE,
+        channels=1,
+        dtype='float32',
+        callback=audio_callback
     )
     stream.start()
     if config.stream:
@@ -1345,72 +1235,21 @@ def stop_recording(sound=beep_stop) -> np.ndarray:
 # Common Whisper hallucinations on silence/noise
 # Phrases that indicate Whisper is hallucinating on silence
 HALLUCINATION_PHRASES = [
-    "thanks for watching",
-    "thank you for watching",
-    "thanks for listening",
-    "thank you for listening",
-    "thank you",
-    "thanks",
-    "subscribe",
-    "like and subscribe",
-    "see you next time",
-    "see you later",
-    "the end",
-    "silence",
-    "no speech",
-    "inaudible",
-    "[music]",
-    "(music)",
-    "please subscribe",
-    "don't forget to subscribe",
-    "hit the bell",
-    "leave a comment",
-    "see you in the next",
-    "bye bye",
-    "good bye",
-    "take care",
-    "have a nice day",
-    "have a good day",
-    "peace out",
-    "cheers",
-    "ciao",
-    "adios",
-    "auf wiedersehen",
-    "さようなら",
-    "...",
-    "♪",
-    "music playing",
-    "background noise",
-    "applause",
+    "thanks for watching", "thank you for watching", "thanks for listening",
+    "thank you for listening", "thank you", "thanks", "subscribe",
+    "like and subscribe", "see you next time", "see you later",
+    "the end", "silence", "no speech", "inaudible", "[music]", "(music)",
+    "please subscribe", "don't forget to subscribe", "hit the bell",
+    "leave a comment", "see you in the next", "bye bye", "good bye",
+    "take care", "have a nice day", "have a good day", "peace out",
+    "cheers", "ciao", "adios", "auf wiedersehen", "さようなら",
+    "...", "♪", "music playing", "background noise", "applause",
 ]
 # Single words that are hallucinations when they're the ENTIRE output
 HALLUCINATION_WORDS = {
-    "you",
-    "i",
-    "so",
-    "uh",
-    "um",
-    "hmm",
-    "huh",
-    "ah",
-    "oh",
-    "bye",
-    "goodbye",
-    "thanks",
-    "okay",
-    "ok",
-    "yes",
-    "no",
-    "yeah",
-    "yep",
-    "nope",
-    "well",
-    "right",
-    "hey",
-    "hi",
-    "hello",
-    "what",
-    "hm",
+    "you", "i", "so", "uh", "um", "hmm", "huh", "ah", "oh", "bye",
+    "goodbye", "thanks", "okay", "ok", "yes", "no", "yeah", "yep",
+    "nope", "well", "right", "hey", "hi", "hello", "what", "hm",
 }
 
 
@@ -1428,9 +1267,7 @@ def is_hallucination(text: str) -> bool:
     return False
 
 
-def has_speech(
-    audio: np.ndarray, threshold: float = 0.01, segment_ms: int = 50
-) -> bool:
+def has_speech(audio: np.ndarray, threshold: float = 0.01, segment_ms: int = 50) -> bool:
     """Check if audio contains actual speech using segment-based detection.
 
     Instead of averaging energy over the entire recording (which dilutes
@@ -1441,10 +1278,10 @@ def has_speech(
 
     # Check each segment for speech
     for i in range(0, len(audio), segment_samples):
-        segment = audio[i : i + segment_samples]
+        segment = audio[i:i + segment_samples]
         if len(segment) < segment_samples // 2:
             continue  # Skip tiny trailing segments
-        energy = np.sqrt(np.mean(segment**2))
+        energy = np.sqrt(np.mean(segment ** 2))
         if energy > threshold:
             return True
 
@@ -1475,11 +1312,7 @@ def safe_for_key(url: str | None) -> bool:
     parts = urllib.parse.urlsplit(url or "")
     if parts.scheme in ("https", "wss"):
         return True
-    return parts.scheme in ("http", "ws") and parts.hostname in (
-        "localhost",
-        "127.0.0.1",
-        "::1",
-    )
+    return parts.scheme in ("http", "ws") and parts.hostname in ("localhost", "127.0.0.1", "::1")
 
 
 def uses_api_after_stop() -> bool:
@@ -1502,9 +1335,7 @@ def transcribe_api(wav_buffer: io.BytesIO, kind: str = "final") -> str:
     if is_openai_api(url):
         # OpenAI-compatible API format
         files = {"file": ("audio.wav", wav_buffer, "audio/wav")}
-        data = apiprompt.form(
-            url, config.api_model, config.language, api_vocabulary_terms()
-        )
+        data = apiprompt.form(url, config.api_model, config.language, api_vocabulary_terms())
     else:
         # Custom API format (e.g., local faster-whisper server)
         files = {"file": ("audio.wav", wav_buffer, "audio/wav")}
@@ -1523,14 +1354,10 @@ def transcribe_api(wav_buffer: io.BytesIO, kind: str = "final") -> str:
     try:
         resp = requests.post(url, files=files, data=data, auth=auth, timeout=240)
     except requests.RequestException as e:
-        raise RuntimeError(
-            f"API request to {redacted(url)} failed: {type(e).__name__}"
-        ) from None
+        raise RuntimeError(f"API request to {redacted(url)} failed: {type(e).__name__}") from None
     if api_key and resp.status_code in (401, 403):
         api_key.forget()  # read it again next time, e.g. after the store is unlocked
-        raise RuntimeError(
-            f"API refused the key (HTTP {resp.status_code}) from {api_key.describe()}"
-        )
+        raise RuntimeError(f"API refused the key (HTTP {resp.status_code}) from {api_key.describe()}")
     if resp.status_code >= 400:
         raise RuntimeError(f"API at {redacted(url)} answered HTTP {resp.status_code}")
     record_usage(kind, capabilities.for_api(url), wav_seconds(wav_buffer))
@@ -1547,40 +1374,27 @@ def transcribe_deepgram(url: str, wav_buffer: io.BytesIO, kind: str = "final") -
     """Transcribe with Deepgram's pre-recorded endpoint (#135): the WAV as
     the body, the settings in the query, the key as `Authorization: Token`."""
     if not api_key:
-        raise RuntimeError(
-            "Deepgram needs an API key (transcription.api_key_env or api_key_command)"
-        )
+        raise RuntimeError("Deepgram needs an API key (transcription.api_key_env or api_key_command)")
     if not safe_for_key(url):
-        raise RuntimeError(
-            f"refusing to send the API key over plain http to {redacted(url)}; use https"
-        )
+        raise RuntimeError(f"refusing to send the API key over plain http to {redacted(url)}; use https")
     try:
         auth = api_key.auth(scheme="Token")  # as auth, not a header: see ApiKey.auth
     except apikey.ApiKeyError as e:
         raise RuntimeError(f"API key: {e}") from None
-    request_url = deepgram.listen_url(
-        url, config.api_model, config.language, api_vocabulary_terms()
-    )
+    request_url = deepgram.listen_url(url, config.api_model, config.language, api_vocabulary_terms())
     headers = {"Content-Type": "audio/wav"}
     try:
-        resp = requests.post(
-            request_url, data=wav_buffer.read(), headers=headers, auth=auth, timeout=240
-        )
+        resp = requests.post(request_url, data=wav_buffer.read(), headers=headers, auth=auth, timeout=240)
     except requests.RequestException as e:
-        raise RuntimeError(
-            f"API request to {redacted(url)} failed: {type(e).__name__}"
-        ) from None
+        raise RuntimeError(f"API request to {redacted(url)} failed: {type(e).__name__}") from None
     if resp.status_code in (401, 403):
         api_key.forget()  # read it again next time
-        raise RuntimeError(
-            f"API refused the key (HTTP {resp.status_code}) from {api_key.describe()}"
-        )
+        raise RuntimeError(f"API refused the key (HTTP {resp.status_code}) from {api_key.describe()}")
     if resp.status_code >= 400:
         # Deepgram says which setting it refused (the query may come from api_url).
         reason = deepgram.error_message(resp.text.replace(api_key.get(), "[redacted]"))
         raise RuntimeError(
-            f"API at {redacted(url)} answered HTTP {resp.status_code}"
-            + (f": {reason}" if reason else "")
+            f"API at {redacted(url)} answered HTTP {resp.status_code}" + (f": {reason}" if reason else "")
         )
     record_usage(kind, capabilities.for_api(url), wav_seconds(wav_buffer))
     try:
@@ -1617,9 +1431,7 @@ def realtime_vocabulary_line(terms: list[str]) -> str:
     if config.realtime_model == "gpt-realtime-whisper":
         return "Realtime vocabulary: none sent, gpt-realtime-whisper takes no prompt"
     sent, fit = apiprompt.fields(config.realtime_url, terms)
-    if (
-        "prompt" not in sent
-    ):  # what RealtimeSession._prompt() sends; not Mistral's context_bias
+    if "prompt" not in sent:  # what RealtimeSession._prompt() sends; not Mistral's context_bias
         if sent:
             return "Realtime vocabulary: none sent, this realtime_url takes no prompt"
         return "Realtime vocabulary: none sent, " + (
@@ -1672,12 +1484,7 @@ def model_of(entry: capabilities.Capability) -> str | None:
 
 def stream_entry() -> capabilities.Capability:
     """The capabilities entry of the engine that streams."""
-    keys = (
-        "realtime_model",
-        "realtime_url",
-        "mistral_realtime_url",
-        "deepgram_realtime_url",
-    )
+    keys = ("realtime_model", "realtime_url", "mistral_realtime_url", "deepgram_realtime_url")
     settings = {key: getattr(config, key, None) for key in keys}
     return capabilities.entry(config.stream_engine, settings)
 
@@ -1692,11 +1499,7 @@ def record_usage(kind: str, entry: capabilities.Capability, seconds: float):
         return
     try:
         line = usage.record(
-            kind,
-            entry,
-            seconds,
-            model_of(entry),
-            getattr(config, "language", None),
+            kind, entry, seconds, model_of(entry), getattr(config, "language", None),
             getattr(config, "cost_per_min", None) or {},
         )
         usage.append(line)
@@ -1713,17 +1516,9 @@ def record_dictation(audio: np.ndarray, live) -> None:
             record_usage("stream", stream_entry(), live.seconds_sent)
         elif live is not None:
             record_usage("stream", stream_entry(), len(audio) / SAMPLE_RATE)
-        elif (
-            not uses_api_after_stop()
-            and len(audio) >= SAMPLE_RATE * 0.5
-            and has_speech(audio)
-        ):
+        elif not uses_api_after_stop() and len(audio) >= SAMPLE_RATE * 0.5 and has_speech(audio):
             # Only what transcribe() passes to the engine: not a short or silent take.
-            record_usage(
-                "final",
-                capabilities.ENTRIES[config.final_engine],
-                len(audio) / SAMPLE_RATE,
-            )
+            record_usage("final", capabilities.ENTRIES[config.final_engine], len(audio) / SAMPLE_RATE)
     except Exception as e:
         log_stream_safely(f"usage not recorded: {type(e).__name__}: {e}")
 
@@ -1736,9 +1531,7 @@ def to_wav(audio: np.ndarray) -> io.BytesIO:
     return wav_buffer
 
 
-def transcribe(
-    audio: np.ndarray, tail_from: int = 0, language: str | None = None
-) -> str:
+def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = None) -> str:
     """Transcribe audio to text.
 
     With Whisper or Parakeet as final engine, only audio from sample
@@ -1779,12 +1572,8 @@ def transcribe(
                 raise
             log_stream(f"API failed ({e}); final pass with local Whisper instead")
             engine = "whisper"
-            if not getattr(
-                config, "stream", False
-            ):  # streaming counted the dictation already
-                record_usage(
-                    "final", capabilities.ENTRIES["whisper"], len(audio) / SAMPLE_RATE
-                )
+            if not getattr(config, "stream", False):  # streaming counted the dictation already
+                record_usage("final", capabilities.ENTRIES["whisper"], len(audio) / SAMPLE_RATE)
     if engine == "api":
         pass
     elif engine == "parakeet":
@@ -1821,15 +1610,12 @@ def paste_text(text: str, restore_clipboard: bool = True, debounce: bool = True)
     now = time.time() * 1000
     if debounce and now - _last_paste_time < PASTE_DEBOUNCE_MS:
         if DEBUG_PASTE:
-            print(
-                f"[DEBUG] paste_text BLOCKED by debounce (delta={now - _last_paste_time:.0f}ms)"
-            )
+            print(f"[DEBUG] paste_text BLOCKED by debounce (delta={now - _last_paste_time:.0f}ms)")
         return  # Skip duplicate paste
     previous, _last_paste_time = _last_paste_time, now
 
     if DEBUG_PASTE:
         import traceback
-
         print(f"[DEBUG] paste_text called at {now:.0f}ms")
         print(f"[DEBUG] text length: {len(text)}, preview: {text[:50]!r}")
         print(f"[DEBUG] call stack:\n{''.join(traceback.format_stack()[-4:-1])}")
@@ -1868,32 +1654,24 @@ def paste_now(text: str, restore_clipboard: bool):
             print(f"[DEBUG] xdotool sending: {key} (is_terminal={is_terminal})")
         # Use --clearmodifiers to prevent interference from held modifier keys
         # Use --delay to ensure clean key release
-        subprocess.run(
-            ["xdotool", "key", "--clearmodifiers", "--delay", "50", key],
-            stderr=subprocess.DEVNULL,
-        )
+        subprocess.run(["xdotool", "key", "--clearmodifiers", "--delay", "50", key], stderr=subprocess.DEVNULL)
         if DEBUG_PASTE:
             print(f"[DEBUG] xdotool completed")
 
     elif SYSTEM == "Windows":
         import pyautogui
-
         if is_terminal:
             # Windows Terminal and modern terminals use Ctrl+V
-            pyautogui.hotkey("ctrl", "v")
+            pyautogui.hotkey('ctrl', 'v')
         else:
-            pyautogui.hotkey("ctrl", "v")
+            pyautogui.hotkey('ctrl', 'v')
 
     elif SYSTEM == "Darwin":
         import pyautogui
-
-        pyautogui.hotkey(
-            "command", "v", interval=0.05
-        )  # 50ms between keys for cold start reliability
+        pyautogui.hotkey('command', 'v', interval=0.05)  # 50ms between keys for cold start reliability
 
     # Restore old clipboard (scale delay by text length to avoid race condition)
     if restore_clipboard and old_clipboard is not None:  # an empty one too
-
         def restore():
             # Base 1.0s + 10ms per 100 chars, capped at 3.0s
             delay = min(3.0, max(1.0, 1.0 + len(text) * 0.0001))
@@ -1904,10 +1682,7 @@ def paste_now(text: str, restore_clipboard: bool):
                     pyperclip.copy(old_clipboard)
             except:
                 pass
-
-        threading.Thread(
-            target=restore, daemon=True, name=CLIPBOARD_RESTORE_THREAD
-        ).start()
+        threading.Thread(target=restore, daemon=True, name=CLIPBOARD_RESTORE_THREAD).start()
 
 
 # === Streaming ===
@@ -1915,26 +1690,12 @@ def paste_now(text: str, restore_clipboard: bool):
 # instance or class (lower case): as substrings, "st" would match Steam and
 # Postman. Not kitty (its own route), xterm or urxvt (no Ctrl+Shift+V paste).
 # wezterm until it gets its own route; its class is org.wezfurlong.wezterm.
-PASTE_TERMINALS = frozenset(
-    {
-        "gnome-terminal",
-        "gnome-terminal-server",
-        "tilix",
-        "terminator",
-        "alacritty",
-        "foot",
-        "konsole",
-        "xfce4-terminal",
-        "mate-terminal",
-        "lxterminal",
-        "sakura",
-        "terminology",
-        "wezterm",
-        "org.wezfurlong.wezterm",
-        "st",
-        "st-256color",
-    }
-)
+PASTE_TERMINALS = frozenset({
+    "gnome-terminal", "gnome-terminal-server", "tilix", "terminator",
+    "alacritty", "foot", "konsole", "xfce4-terminal", "mate-terminal",
+    "lxterminal", "sakura", "terminology", "wezterm", "org.wezfurlong.wezterm",
+    "st", "st-256color",
+})
 
 
 def window_classes(window_id) -> tuple[str, ...]:
@@ -1955,13 +1716,9 @@ def window_class_has(window_id, names) -> bool:
     if SYSTEM != "Linux" or not window_id:
         return False
     try:
-        wm_class = (
-            subprocess.check_output(
-                ["xprop", "-id", window_id, "WM_CLASS"], stderr=subprocess.DEVNULL
-            )
-            .decode()
-            .lower()
-        )
+        wm_class = subprocess.check_output(
+            ["xprop", "-id", window_id, "WM_CLASS"], stderr=subprocess.DEVNULL
+        ).decode().lower()
     except Exception:
         return False
     return any(name in wm_class for name in names)
@@ -2002,12 +1759,8 @@ def kitty_socket() -> str:
 def kitty_reachable() -> bool:
     """True if kitty answers on its remote-control socket."""
     try:
-        done = subprocess.run(
-            [config.kitten, "@", "--to", kitty_socket(), "ls"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=2,
-        )
+        done = subprocess.run([config.kitten, "@", "--to", kitty_socket(), "ls"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
     except Exception:
         return False
     return done.returncode == 0
@@ -2018,13 +1771,9 @@ def window_is_emacs(window_id) -> bool:
     if SYSTEM != "Linux" or not window_id:
         return False
     try:
-        wm_class = (
-            subprocess.check_output(
-                ["xprop", "-id", window_id, "WM_CLASS"], stderr=subprocess.DEVNULL
-            )
-            .decode()
-            .lower()
-        )
+        wm_class = subprocess.check_output(
+            ["xprop", "-id", window_id, "WM_CLASS"], stderr=subprocess.DEVNULL
+        ).decode().lower()
     except Exception:
         return False
     return "emacs" in wm_class
@@ -2111,12 +1860,8 @@ def kitty_focused_window(socket: str | None = None, timeout: float = 2) -> dict:
         # List argv, no shell: kitten and the socket come from the user's own
         # config, "ls" is constant, and nothing of the transcript is passed.
         # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
-        done = subprocess.run(
-            [config.kitten, "@", "--to", socket or kitty_socket(), "ls"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            timeout=timeout,
-        )
+        done = subprocess.run([config.kitten, "@", "--to", socket or kitty_socket(), "ls"],
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout)
         os_windows = json.loads(done.stdout)
     except Exception:
         return {}
@@ -2146,11 +1891,7 @@ def kitty_window(socket: str | None = None, timeout: float = 2) -> tuple:
     is None if kitty doesn't answer.
     """
     socket = socket or kitty_socket()
-    return (
-        get_active_window(),
-        socket,
-        kitty_focused_window(socket, timeout).get("id"),
-    )
+    return (get_active_window(), socket, kitty_focused_window(socket, timeout).get("id"))
 
 
 def emacsclient_socket(cmdline: list[str]) -> str:
@@ -2193,14 +1934,10 @@ def emacs_targeted() -> bool:
     if server is None:
         return False
     ours = os.path.basename(config.emacs_socket or "server")
-    return any(
-        p.get("pid") == server
-        or (
-            n.startswith("emacsclient")
-            and emacsclient_socket(p.get("cmdline") or []) == ours
-        )
-        for p, n in zip(processes, names)
-    )
+    return any(p.get("pid") == server
+               or (n.startswith("emacsclient")
+                   and emacsclient_socket(p.get("cmdline") or []) == ours)
+               for p, n in zip(processes, names))
 
 
 def choose_route() -> str:
@@ -2246,9 +1983,7 @@ def choose_route() -> str:
         return "kitty"
     if mode == "kitty":
         return "paste"
-    if SYSTEM == "Linux" and PASTE_TERMINALS.intersection(
-        window_classes(target_window)
-    ):
+    if SYSTEM == "Linux" and PASTE_TERMINALS.intersection(window_classes(target_window)):
         return "terminal-paste"
     return "type-or-paste"
 
@@ -2316,26 +2051,12 @@ def stream_write(
             # it as text and never as options.
             # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
             done = subprocess.run(
-                [
-                    config.kitten,
-                    "@",
-                    "--to",
-                    socket,
-                    "send-text",
-                    "--match",
-                    match,
-                    "--",
-                    text,
-                ],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=2,
-            )
+                [config.kitten, "@", "--to", socket, "send-text",
+                 "--match", match, "--", text],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
             if done.returncode == 0:
                 return True
-            log_stream(
-                f"kitty send-text failed (exit {done.returncode}); pasting instead"
-            )
+            log_stream(f"kitty send-text failed (exit {done.returncode}); pasting instead")
         except subprocess.TimeoutExpired:
             log_stream("kitty send-text timed out after 2 s; pasting instead")
         route = "paste"
@@ -2345,16 +2066,12 @@ def stream_write(
     if route == "type-or-paste":
         route = "type" if text.isascii() else "paste"
     if route == "type" and SYSTEM == "Linux":
-        subprocess.run(
-            ["xdotool", "type", "--clearmodifiers", "--delay", "4", "--", text],
-            stderr=subprocess.DEVNULL,
-        )
+        subprocess.run(["xdotool", "type", "--clearmodifiers", "--delay", "4", "--", text],
+                       stderr=subprocess.DEVNULL)
     else:
         # In paste mode the session restores the clipboard once at the end;
         # an occasional fallback paste restores it itself.
-        paste_text(
-            text, restore_clipboard=config.stream_output != "paste", debounce=False
-        )
+        paste_text(text, restore_clipboard=config.stream_output != "paste", debounce=False)
 
 
 class ClipboardUnavailable(Exception):
@@ -2381,11 +2098,8 @@ def paste_into_terminal(text: str):
     time.sleep(0.05)  # let xclip take the selection
     if focus_left(target_window):  # checked last, just before the keys
         raise FocusLeft
-    subprocess.run(
-        ["xdotool", "key", "--clearmodifiers", "--delay", "50", "ctrl+shift+v"],
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
+    subprocess.run(["xdotool", "key", "--clearmodifiers", "--delay", "50", "ctrl+shift+v"],
+                   stderr=subprocess.DEVNULL, check=False)
 
 
 CLIPBOARD_ROUTES = ("paste", "terminal-paste")
@@ -2401,9 +2115,7 @@ def save_clipboard(route: str):
         return None
 
 
-stream_language: str | None = (
-    None  # detected by the Whisper passes of the current stream
-)
+stream_language: str | None = None  # detected by the Whisper passes of the current stream
 
 
 def build_replacer(config) -> replacements.Replacer:
@@ -2431,10 +2143,7 @@ def transcribe_partial(audio: np.ndarray) -> tuple[list[str], list[float] | None
         return parakeet.transcribe_words(stream_model, audio)
     global stream_language
     segments, info = whisper_model.transcribe(
-        audio.astype(np.float32),
-        language=config.language,
-        beam_size=1,
-        word_timestamps=True,
+        audio.astype(np.float32), language=config.language, beam_size=1, word_timestamps=True,
         hotwords=hotwords,
     )
     if not config.language:
@@ -2483,10 +2192,7 @@ class StreamingSession:
         self._replacing = text_stream()
         # Routes that may turn out to be emacs; with stream_output kitty,
         # type or paste no pass shows a tail or chooses the route early.
-        self.tails = getattr(config, "stream_tail", False) and config.stream_output in (
-            "auto",
-            "emacs",
-        )
+        self.tails = getattr(config, "stream_tail", False) and config.stream_output in ("auto", "emacs")
         self.tail = ""  # the tail Emacs shows
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
@@ -2500,7 +2206,7 @@ class StreamingSession:
             chunks = list(audio_chunks)
             if not chunks:
                 continue
-            audio = np.concatenate(chunks).flatten()[self.offset :]
+            audio = np.concatenate(chunks).flatten()[self.offset:]
             if len(audio) < SAMPLE_RATE or not has_speech(audio):
                 continue
             try:
@@ -2625,18 +2331,14 @@ class StreamingSession:
         started = time.monotonic()
         try:
             if tail is None:
-                written = stream_write(
-                    text, self.route, getattr(self, "kitty_window", None)
-                )
+                written = stream_write(text, self.route, getattr(self, "kitty_window", None))
             else:
                 written = stream_write(text, self.route, tail=tail)
         except ClipboardUnavailable:
             # Keystrokes as before, for this chunk and the rest of the recording.
             log_stream("clipboard unavailable; typing instead")
             self.route = "type"
-            written = stream_write(
-                text, self.route, getattr(self, "kitty_window", None)
-            )
+            written = stream_write(text, self.route, getattr(self, "kitty_window", None))
         except FocusLeft:
             # Like Emacs stopping: nothing more is written for this recording.
             log_stream("focus left the terminal; stopped writing")
@@ -2685,19 +2387,13 @@ class StreamingSession:
         """Put back the clipboard from before the recording."""
         if self.clipboard is None:
             return
-
         def restore():
-            time.sleep(
-                CLIPBOARD_RESTORE_S
-            )  # let the last paste read the clipboard first
+            time.sleep(CLIPBOARD_RESTORE_S)  # let the last paste read the clipboard first
             try:
                 pyperclip.copy(self.clipboard)
             except Exception:
                 pass
-
-        threading.Thread(
-            target=restore, daemon=True, name=CLIPBOARD_RESTORE_THREAD
-        ).start()
+        threading.Thread(target=restore, daemon=True, name=CLIPBOARD_RESTORE_THREAD).start()
 
 
 class NemotronSession:
@@ -2740,7 +2436,7 @@ class NemotronSession:
             self._feed_new()
 
     def _feed_new(self):
-        chunks = audio_chunks[self._fed :]
+        chunks = audio_chunks[self._fed:]
         self._fed += len(chunks)
         if chunks:
             audio = np.concatenate(chunks).flatten()
@@ -2785,7 +2481,7 @@ class NemotronSession:
                 parts.append(self._queue.get())
             if None in parts:
                 done = True
-                parts = parts[: parts.index(None)]
+                parts = parts[:parts.index(None)]
             if parts:
                 text = "".join(parts)
                 self.write(text)
@@ -2870,13 +2566,9 @@ class RealtimeSession:
         url = self._url()
         try:
             if not api_key:
-                raise realtime.RealtimeError(
-                    "no API key (transcription.api_key_env or api_key_command)"
-                )
+                raise realtime.RealtimeError("no API key (transcription.api_key_env or api_key_command)")
             if not safe_for_key(url):
-                raise realtime.RealtimeError(
-                    f"refusing to send the API key to {redacted(url)}; use wss"
-                )
+                raise realtime.RealtimeError(f"refusing to send the API key to {redacted(url)}; use wss")
             try:
                 key = api_key.get()
             except apikey.ApiKeyError as e:
@@ -2885,9 +2577,7 @@ class RealtimeSession:
                 return
             conn = self._connect(url, key)
             with self._changed:
-                if (
-                    self._closing
-                ):  # finish() gave up waiting for the key or the connection
+                if self._closing:  # finish() gave up waiting for the key or the connection
                     conn.close()
                     return
                 self._conn = conn
@@ -2927,9 +2617,7 @@ class RealtimeSession:
 
     def _setup(self) -> dict | None:
         """The first event: the session's set-up (None: nothing to send)."""
-        return realtime.session_update(
-            config.realtime_model, config.language, self._prompt()
-        )
+        return realtime.session_update(config.realtime_model, config.language, self._prompt())
 
     def _appends(self, pcm: bytes) -> list[dict | bytes]:
         """The messages that send the audio (PCM16 at RATE)."""
@@ -2950,12 +2638,10 @@ class RealtimeSession:
 
     def _prompt(self) -> str | None:
         """The vocabulary as the model's prompt, with text.api_vocabulary."""
-        return apiprompt.fields(config.realtime_url, api_vocabulary_terms())[0].get(
-            "prompt"
-        )
+        return apiprompt.fields(config.realtime_url, api_vocabulary_terms())[0].get("prompt")
 
     def _send_new(self):
-        chunks = audio_chunks[self._fed :]
+        chunks = audio_chunks[self._fed:]
         self._fed += len(chunks)
         if chunks:
             audio = self._resampler.feed(np.concatenate(chunks).flatten())
@@ -3017,11 +2703,7 @@ class RealtimeSession:
         log_stream_safely(f"{self.ENGINE} failed: {reason}")  # the beep must still come
         beep_error()
         self.error_beeped = True
-        detail = (
-            "Kept for the retry key"
-            if self._stop.is_set()
-            else "Recording goes on, for the retry key"
-        )
+        detail = "Kept for the retry key" if self._stop.is_set() else "Recording goes on, for the retry key"
         show_status("⚠️ STREAM FAILED", detail)
 
     def finish(self) -> str:
@@ -3038,9 +2720,7 @@ class RealtimeSession:
         self.late = True
         self._thread.join(REALTIME_FINISH_S)  # it sends the rest and the last commit
         if self._thread.is_alive():
-            self._fail(
-                f"sending did not finish within {REALTIME_FINISH_S:g} s after the stop"
-            )
+            self._fail(f"sending did not finish within {REALTIME_FINISH_S:g} s after the stop")
         elif self.failure is None and self._conn is not None:
             transcript = self._transcript
             with self._changed:
@@ -3049,9 +2729,7 @@ class RealtimeSession:
                     deadline - time.monotonic(),
                 )
             if self.failure is None and not transcript.done():
-                self._fail(
-                    f"no transcript within {REALTIME_FINISH_S:g} s after the stop"
-                )
+                self._fail(f"no transcript within {REALTIME_FINISH_S:g} s after the stop")
         with self._changed:
             self._closing = True
             conn = self._conn
@@ -3105,9 +2783,7 @@ class MistralRealtimeSession(RealtimeSession):
         super().__init__()
 
     def _url(self) -> str:
-        return mistral_realtime.url(
-            config.mistral_realtime_url, config.mistral_realtime_model
-        )
+        return mistral_realtime.url(config.mistral_realtime_url, config.mistral_realtime_model)
 
     def _new_transcript(self):
         return mistral_realtime.Transcript()
@@ -3203,10 +2879,7 @@ class DeepgramRealtimeSession(RealtimeSession):
 
     def __init__(self):
         # As StreamingSession: only routes that may turn out to be emacs.
-        self.tails = getattr(config, "stream_tail", False) and config.stream_output in (
-            "auto",
-            "emacs",
-        )
+        self.tails = getattr(config, "stream_tail", False) and config.stream_output in ("auto", "emacs")
         self.tail = ""  # the tail Emacs shows (write() keeps it)
         self._queued_tail = ""  # the last tail queued for the paste thread
         self._pending: list[str] | None = None  # _handle collects its text here
@@ -3214,10 +2887,7 @@ class DeepgramRealtimeSession(RealtimeSession):
 
     def _url(self) -> str:
         return deepgram.stream_url(
-            config.deepgram_realtime_url,
-            config.deepgram_realtime_model,
-            config.language,
-            self._prompt(),
+            config.deepgram_realtime_url, config.deepgram_realtime_model, config.language, self._prompt()
         )
 
     def _connect(self, url: str, key: str):
@@ -3293,7 +2963,7 @@ class DeepgramRealtimeSession(RealtimeSession):
                 parts.append(self._queue.get())
             if None in parts:
                 done = True
-                parts = parts[: parts.index(None)]
+                parts = parts[:parts.index(None)]
             text, tail, after = "", None, False
             for part in parts:
                 if isinstance(part, _Update):
@@ -3349,8 +3019,7 @@ def report_done(live, text: str):
 
 
 def transcribe_and_paste(
-    audio: np.ndarray,
-    live: StreamingSession | NemotronSession | RealtimeSession | None = None,
+    audio: np.ndarray, live: StreamingSession | NemotronSession | RealtimeSession | None = None
 ):
     """Background thread: transcribe and paste.
 
@@ -3376,12 +3045,7 @@ def transcribe_and_paste(
             # Everything decoded is final; only the last chunk is missing.
             text = live.finish()
             failure = getattr(live, "failure", None)
-            if (
-                not text
-                and loud
-                and config.final_engine == "api"
-                and not live.wrote_any
-            ):
+            if not text and loud and config.final_engine == "api" and not live.wrote_any:
                 # Sound, but Nemotron heard no words: the API gets a go (#91).
                 # So does a recording the Realtime stream failed on before
                 # it wrote anything (#126).
@@ -3456,21 +3120,13 @@ def transcribe_and_paste(
             live.window if live else [],
         )
         started = time.monotonic()
-        text = transcribe(
-            audio, tail_from=start, language=stream_language if start else None
-        )
+        text = transcribe(audio, tail_from=start, language=stream_language if start else None)
         if live:
             took = time.monotonic() - started
-            log_stream(
-                f"final pass: {took:.1f} s for {(len(audio) - start) / SAMPLE_RATE:.1f} s of audio"
-            )
+            log_stream(f"final pass: {took:.1f} s for {(len(audio) - start) / SAMPLE_RATE:.1f} s of audio")
         # A quiet tail gets "Thank you."; a tail continuing the typed words
         # ("How thank you.") is real speech.
-        if (
-            text
-            and is_hallucination(text)
-            and not streaming.shares_words(typed, text.split())
-        ):
+        if text and is_hallucination(text) and not streaming.shares_words(typed, text.split()):
             text = ""
         if on_screen or text:
             rest = streaming.final_remainder(typed, text.split())
@@ -3550,11 +3206,9 @@ def get_hotkey(key_name: str | None):
         # as that Key, and every other key as KeyCode(vk=keysym).
         special = {k.value.vk: k for k in keyboard.Key}
         return special.get(keysym, keyboard.KeyCode.from_vk(keysym))
-    print(
-        f"Unknown hotkey {key_name!r}. Use a key name such as f9, pause, scroll_lock or menu"
-        + (", or an X key name such as XF86Tools" if SYSTEM == "Linux" else "")
-        + "; `talktype --which-key` prints the name of the key you press."
-    )
+    print(f"Unknown hotkey {key_name!r}. Use a key name such as f9, pause, scroll_lock or menu"
+          + (", or an X key name such as XF86Tools" if SYSTEM == "Linux" else "")
+          + "; `talktype --which-key` prints the name of the key you press.")
     sys.exit(1)
 
 
@@ -3589,34 +3243,25 @@ def run_which_key() -> int:
 def record_prompt(config) -> str:
     """How to record, in the words of the record mode."""
     key = hotkey_label(config.hotkey)
-    return {
-        "toggle": f"Press {key} to record",
-        "hold": f"Hold {key} to talk",
-        "auto": f"Tap {key} to record, or hold it to talk",
-    }[getattr(config, "record_mode", "toggle")]
+    return {"toggle": f"Press {key} to record",
+            "hold": f"Hold {key} to talk",
+            "auto": f"Tap {key} to record, or hold it to talk"}[getattr(config, "record_mode", "toggle")]
 
 
 def ready_message(config) -> str:
     """The start-up line, naming only the actions that have a key."""
     mode = getattr(config, "record_mode", "toggle")
     first = record_prompt(config)
-    others = [
-        f"{hotkey_label(k)} to {what}"
-        for k, what in (
-            (config.recovery_hotkey, "recover"),
-            (config.retry_hotkey, "retry"),
-            (getattr(config, "undo_hotkey", None), "undo"),
-        )
-        if get_hotkey(k)
-    ]
+    others = [f"{hotkey_label(k)} to {what}"
+              for k, what in ((config.recovery_hotkey, "recover"), (config.retry_hotkey, "retry"),
+                              (getattr(config, "undo_hotkey", None), "undo"))
+              if get_hotkey(k)]
     if not others:
         return f"Ready! {first}."
     return f"Ready! {first}, {'' if mode == 'toggle' else 'press '}{', '.join(others)}."
 
 
-def watch_recording(
-    guard: autostop.AutoStop, ended: threading.Event, stop, held, wait=None
-):
+def watch_recording(guard: autostop.AutoStop, ended: threading.Event, stop, held, wait=None):
     """Warn and auto-stop one recording; returns once it has ended.
 
     Runs in its own thread: stopping the PortAudio stream from its callback
@@ -3626,10 +3271,8 @@ def watch_recording(
     check doesn't end the watchdog; the next check tries again.
     """
     if wait is None:
-
         def wait():
             return ended.wait(AUTOSTOP_CHECK_S)
-
     while not wait():
         try:
             verdict = guard.check(autostop_clock(), held())
@@ -3643,20 +3286,14 @@ def watch_recording(
             log_stream_safely(f"auto-stop check failed: {e!r}")
 
 
-def start_watchdog(
-    guard: autostop.AutoStop, ended: threading.Event, stop, held
-) -> threading.Thread:
+def start_watchdog(guard: autostop.AutoStop, ended: threading.Event, stop, held) -> threading.Thread:
     """Run watch_recording for one recording in a daemon thread."""
-    thread = threading.Thread(
-        target=watch_recording, args=(guard, ended, stop, held), daemon=True
-    )
+    thread = threading.Thread(target=watch_recording, args=(guard, ended, stop, held), daemon=True)
     thread.start()
     return thread
 
 
-hotkey_clock = (
-    time.monotonic
-)  # times the record key and the recording start; tests replace it
+hotkey_clock = time.monotonic  # times the record key and the recording start; tests replace it
 
 
 def create_hotkey_handler(hotkey, record_key: RecordKey):
@@ -3677,12 +3314,8 @@ def create_hotkey_handler(hotkey, record_key: RecordKey):
         ended = this = threading.Event()
         guard = recording_guard
         if guard is not None:
-            start_watchdog(
-                guard,
-                this,
-                lambda verdict: auto_stop(this, guard, verdict),
-                lambda: record_key.talking,
-            )
+            start_watchdog(guard, this, lambda verdict: auto_stop(this, guard, verdict),
+                           lambda: record_key.talking)
 
     def stop(sound=beep_stop):
         """Stop recording and transcribe in the background; state_lock held."""
@@ -3693,12 +3326,12 @@ def create_hotkey_handler(hotkey, record_key: RecordKey):
         audio = stop_recording(sound)
         live, session = session, None
         threading.Thread(
-            target=transcribe_and_paste, args=(audio, live), daemon=True
+            target=transcribe_and_paste,
+            args=(audio, live),
+            daemon=True
         ).start()
 
-    def auto_stop(
-        this: threading.Event, guard: autostop.AutoStop, verdict: str
-    ) -> bool:
+    def auto_stop(this: threading.Event, guard: autostop.AutoStop, verdict: str) -> bool:
         """The watchdog's stop: the same as a key press, with its own beep.
 
         Under state_lock, and only if this recording is still on, so a key
@@ -3744,7 +3377,6 @@ def create_hotkey_handler(hotkey, record_key: RecordKey):
 
 def create_recovery_handler(recovery_key):
     """Create the recovery hotkey handler (re-paste last transcription)."""
-
     def on_press(key):
         global target_window
         if key != recovery_key:
@@ -3817,21 +3449,12 @@ def create_retry_handler(retry_key):
                     # Load audio from WAV for local transcription
                     wav_buffer.seek(0)
                     # Skip WAV header (44 bytes) and convert to float32
-                    audio = (
-                        np.frombuffer(wav_buffer.read()[44:], dtype=np.int16).astype(
-                            np.float32
-                        )
-                        / 32767
-                    )
+                    audio = np.frombuffer(wav_buffer.read()[44:], dtype=np.int16).astype(np.float32) / 32767
                     segments, _ = whisper_model.transcribe(
                         audio, language=config.language, hotwords=hotwords
                     )
                     text = " ".join(seg.text for seg in segments).strip()
-                    record_usage(
-                        "retry",
-                        capabilities.ENTRIES["whisper"],
-                        len(audio) / SAMPLE_RATE,
-                    )
+                    record_usage("retry", capabilities.ENTRIES["whisper"], len(audio) / SAMPLE_RATE)
 
                 # Only a kept recording is retried, and it was loud: a short
                 # "Thank you." from the API is what was said.
@@ -3848,10 +3471,7 @@ def create_retry_handler(retry_key):
                     show_status("✅ RETRIED", text[:50])
                 else:
                     beep_error()
-                    show_status(
-                        "❌ NO SPEECH",
-                        "" if api else autostop.silence_reason(audio, SAMPLE_RATE),
-                    )
+                    show_status("❌ NO SPEECH", "" if api else autostop.silence_reason(audio, SAMPLE_RATE))
                     # The API's empty answer may be a passing failure: keep the
                     # recording for another try (#92). Local Whisper would only
                     # give the same answer again.
@@ -3900,26 +3520,19 @@ def emacs_undo_last(text: str) -> tuple[str, str] | None:
         "(condition-case err"
         f" (progn (talktype-undo-last {lisp_string(text)}) nil)"
         " (user-error (error-message-string err)))",
-        capture=True,
-        timeout=UNDO_TIMEOUT_S,
+        capture=True, timeout=UNDO_TIMEOUT_S,
     )
     if done is None:
         return "failed", "emacsclient could not run or timed out"
     if done.returncode != 0:
-        error = (
-            (done.stderr or b"")
-            .decode(errors="replace")
-            .strip()
-            .removeprefix("*ERROR*:")
-            .strip()
-        )
+        error = (done.stderr or b"").decode(errors="replace").strip().removeprefix("*ERROR*:").strip()
         return "failed", error or f"emacsclient failed (exit {done.returncode})"
     value = (done.stdout or b"").decode(errors="replace").strip()
     if value == "nil":
         return None
     # The reason as Emacs prints a string: in quotes, with \ and " escaped.
     if value.startswith('"') and value.endswith('"'):
-        value = re.sub(r"\\(.)", r"\1", value[1:-1])
+        value = re.sub(r'\\(.)', r'\1', value[1:-1])
     return "refused", value.removeprefix("TalkType:").strip()
 
 
@@ -3931,22 +3544,10 @@ def kitty_delete(window, count: int) -> tuple[str, str] | None:
         # List argv, no shell; the text is only DEL characters.
         # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
         done = subprocess.run(
-            [
-                config.kitten,
-                "@",
-                "--to",
-                socket,
-                "send-text",
-                "--match",
-                f"id:{window_id}",
-                "--",
-                "\x7f" * count,
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=UNDO_TIMEOUT_S,
-            check=False,
-        )
+            [config.kitten, "@", "--to", socket, "send-text",
+             "--match", f"id:{window_id}", "--", "\x7f" * count],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=UNDO_TIMEOUT_S,
+            check=False)
     except (OSError, subprocess.TimeoutExpired) as error:
         return "failed", f"kitty send-text failed ({error})"
     if done.returncode != 0:
@@ -3990,11 +3591,7 @@ def _undo_last():
     if error:
         # Forgotten either way: a failed call may have removed some of it.
         kind, reason = error
-        log_undo(
-            f"refused: {reason}"
-            if kind == "refused"
-            else f"failed, not retried: {reason}"
-        )
+        log_undo(f"refused: {reason}" if kind == "refused" else f"failed, not retried: {reason}")
         beep_error()
         show_status("❌ NOT UNDONE", reason[:50])
         return
@@ -4007,7 +3604,6 @@ def _undo_last():
 def create_undo_handler(undo_key):
     """Create the undo hotkey handler; the undo runs in a thread of its own,
     so emacsclient and kitten never hold up the key listener."""
-
     def on_press(key):
         if undo_key is None or key != undo_key:
             return
@@ -4018,9 +3614,7 @@ def create_undo_handler(undo_key):
 
 def create_key_counter(own_keys):
     """Count the key presses that are not TalkType's own, for the undo key."""
-    ignored = {k for k in own_keys if k is not None} | {
-        keyboard.KeyCode.from_vk(FN_KEYSYM)
-    }
+    ignored = {k for k in own_keys if k is not None} | {keyboard.KeyCode.from_vk(FN_KEYSYM)}
 
     def on_press(key):
         if key not in ignored:
@@ -4035,7 +3629,6 @@ class _WindowsLock:
 
     def close(self):
         import ctypes
-
         if self._handle:
             ctypes.windll.kernel32.CloseHandle(self._handle)
             self._handle = None
@@ -4059,13 +3652,10 @@ def acquire_instance_lock(lock_file=None):
 
     if SYSTEM == "Windows":
         import ctypes
-
-        handle = ctypes.windll.kernel32.CreateMutexW(
-            None, True, "TalkTypeSingleInstance"
-        )
+        handle = ctypes.windll.kernel32.CreateMutexW(None, True, "TalkTypeSingleInstance")
         if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
             try:
-                with open(lock_file, "r") as f:
+                with open(lock_file, 'r') as f:
                     pid = f.read().strip()
                 print(f"TalkType is already running (PID {pid})")
             except Exception:
@@ -4073,18 +3663,17 @@ def acquire_instance_lock(lock_file=None):
             ctypes.windll.kernel32.CloseHandle(handle)
             sys.exit(1)
         try:
-            with open(lock_file, "w") as f:
+            with open(lock_file, 'w') as f:
                 f.write(str(os.getpid()))
         except Exception:
             pass
         return _WindowsLock(handle)
     else:
         import fcntl
-
         # Not 'w': that would empty the running instance's PID before the
         # lock is even tried, and the refusal could no longer name it.
         try:
-            lock_fd = open(lock_file, "a+", errors="replace")
+            lock_fd = open(lock_file, 'a+', errors='replace')
         except OSError as e:
             print(f"Cannot open the lock file {lock_file}: {e.strerror}")
             sys.exit(1)
@@ -4160,19 +3749,12 @@ def resolve_engines(failed: dict[str, str] | None = None) -> str | None:
         env and os.environ.get(env, "").strip()
     )
     choice = engines.choose(
-        config.stream,
-        stream_engine,
-        final_engine,
-        failed=failed,
-        api_url=api_endpoint(),
+        config.stream, stream_engine, final_engine, failed=failed, api_url=api_endpoint(),
         api_key=has_key,
     )
     if choice.error:
         sys.exit(choice.error)
-    config.stream_engine, config.final_engine = (
-        choice.stream_engine,
-        choice.final_engine,
-    )
+    config.stream_engine, config.final_engine = choice.stream_engine, choice.final_engine
     return choice.warning
 
 
@@ -4230,11 +3812,7 @@ def print_banner(engine_warning: str | None = None):
     if config.final_engine == "api" and not config.api:
         url = api_endpoint()
         # transcribe_api sends a model only to OpenAI-compatible endpoints.
-        model = (
-            f"{getattr(config, 'api_model', None) or 'whisper-1'} "
-            if is_openai_api(url)
-            else ""
-        )
+        model = f"{getattr(config, 'api_model', None) or 'whisper-1'} " if is_openai_api(url) else ""
         if deepgram.is_deepgram(url):
             model = f"{getattr(config, 'api_model', None) or deepgram.DEFAULT_MODEL} "
         where = f"API {model}({redacted(url)})"
@@ -4250,17 +3828,13 @@ def print_banner(engine_warning: str | None = None):
         if realtime_streams and config.stream_engine == "mistral-realtime":
             print(mistral_vocabulary_line(api_vocabulary_terms()))
         elif realtime_streams and config.stream_engine == "deepgram-realtime":
-            print(
-                deepgram_vocabulary_line("Realtime vocabulary", api_vocabulary_terms())
-            )
+            print(deepgram_vocabulary_line("Realtime vocabulary", api_vocabulary_terms()))
         elif realtime_streams:
             print(realtime_vocabulary_line(api_vocabulary_terms()))
         if uses_api_after_stop():
             print(api_vocabulary_line(api_endpoint(), api_vocabulary_terms()))
         elif not realtime_streams:
-            print(
-                "API vocabulary: on, but no API is in use (mode api or final_engine api)"
-            )
+            print("API vocabulary: on, but no API is in use (mode api or final_engine api)")
     if config.stream and config.stream_engine == "nemotron":
         print("Streaming: types while you speak (nemotron, each chunk decoded once)")
     elif config.stream and config.stream_engine == "openai-realtime":
@@ -4279,17 +3853,13 @@ def print_banner(engine_warning: str | None = None):
             f"at {redacted(config.deepgram_realtime_url)})"
         )
     elif config.stream:
-        print(
-            f"Streaming: types while you speak, every {config.stream_interval:g} s ({config.stream_engine})"
-        )
+        print(f"Streaming: types while you speak, every {config.stream_interval:g} s ({config.stream_engine})")
     warn_engines(engine_warning)
 
 
 def warn_engines(warning: str | None):
     """Print the lines of an engine warning not printed yet; beep only once."""
-    lines = [
-        line for line in (warning or "").splitlines() if line not in engine_notes_shown
-    ]
+    lines = [line for line in (warning or "").splitlines() if line not in engine_notes_shown]
     if not lines:
         return
     first = not engine_notes_shown
@@ -4317,7 +3887,6 @@ def main():
     if "--setup" in sys.argv or first_run:
         try:
             from talktype.setup_wizard import run_wizard
-
             result = run_wizard()
             # run_wizard returns (config, should_run)
             if isinstance(result, tuple):
@@ -4342,9 +3911,7 @@ def main():
 
     print_banner(engine_warning)
     # A low provider balance is warned about once the network answers (#138).
-    usage.warn_at_start(
-        getattr(config, "usage", {}), lambda line: print(f"Warning: {line}", flush=True)
-    )
+    usage.warn_at_start(getattr(config, "usage", {}), lambda line: print(f"Warning: {line}", flush=True))
     check_dependencies()
     load_whisper_model()
 
@@ -4366,16 +3933,12 @@ def main():
 
     # Use signal handler for clean Ctrl+C exit
     import signal
-
     def signal_handler(sig, frame):
         print("\nBye!")
         sys.exit(0)
-
     signal.signal(signal.SIGINT, signal_handler)
 
-    with keyboard.Listener(
-        on_press=combined_handler, on_release=combined_release
-    ) as listener:
+    with keyboard.Listener(on_press=combined_handler, on_release=combined_release) as listener:
         listener.join()
 
 

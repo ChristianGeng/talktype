@@ -9,6 +9,7 @@ import sys
 import pytest
 
 from talktype import profile_cli, profiles
+from talktype import language as languages
 
 
 class Systemctl:
@@ -52,6 +53,12 @@ def home(tmp_path, monkeypatch):
         "transcription:\n  mode: local\n"
     )
     return directory
+
+
+@pytest.fixture(autouse=True)
+def every_extra_installed(monkeypatch):
+    """The configured engines run, whatever extras this venv has (#139)."""
+    monkeypatch.setattr(languages, "installed", lambda extra: True)
 
 
 def link(home):

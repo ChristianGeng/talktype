@@ -1132,3 +1132,13 @@ Return the messages it showed, once the process has ended."
     (should (equal (talktype--next-language "en-GB") "de"))
     (should (equal (talktype--next-language "de") "AUTO"))
     (should (equal (talktype--next-language nil) "en_GB"))))
+
+;; Claude review on #144: the toggle with a regional code as stored.
+(ert-deftest talktype-test-toggle-language-matches-a-regional-code ()
+  (talktype-test--listing "{\"language\": \"en-GB\", \"override\": \"en-GB\"}"
+    (let ((talktype-language-cycle '("en_GB" "de"))
+          set)
+      (cl-letf (((symbol-function 'talktype-set-language)
+                 (lambda (code) (setq set code))))
+        (talktype-toggle-language))
+      (should (equal set "de")))))

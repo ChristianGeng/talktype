@@ -442,9 +442,9 @@ def main(argv=None, run=subprocess.run) -> int:
         return 1
     print(f"Profile: {current}. {note}")
     # The language set with `language CODE` stays across profiles (#139):
-    # say what it does with this one's engines.
+    # say what it does with this one's engines, or why TalkType won't start.
     info = language_info(directory)
-    if info.get("override") is not None:
+    if info.get("override") is not None or info.get("error"):
         text = language_text(info)
         print(text[0].upper() + text[1:])
     return 0

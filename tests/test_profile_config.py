@@ -245,6 +245,8 @@ def test_the_language_flag_equal_to_the_file_is_not_called_an_override(
         ["talktype", "--language", "de"],
         ["talktype", "-l", "de"],
         ["talktype", "--language=de"],
+        ["talktype", "--lang", "de"],  # argparse's abbreviation
+        ["talktype", "-lde"],
     ):
         monkeypatch.setattr(sys, "argv", argv)
         monkeypatch.setattr(t, "config", t.parse_args(), raising=False)

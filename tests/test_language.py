@@ -495,3 +495,10 @@ def test_a_failed_restart_after_none_says_cleared(home, capsys):
     )
     assert profile_cli.main(["language", "de"], run=Failing()) == 1
     assert "the language is set, but restarting" in capsys.readouterr().err
+
+
+def test_a_switch_with_an_unreadable_language_file_says_so(home, capsys):
+    # Claude review on #144: TalkType would stop with a config error.
+    (home / "language.yaml").write_text("language: [de]\n")
+    assert profile_cli.main(["nemotron", "--no-restart"], run=Systemctl()) == 0
+    assert "language: unknown (" in capsys.readouterr().out.lower()
