@@ -28,11 +28,11 @@ sudo apt install xdotool xclip x11-utils libportaudio2 xvfb emacs-nox sakura she
 
 uv sync                       # project and the dev group (pytest)
 uv sync --extra local         # plus faster-whisper for local transcription
-uv sync --all-extras          # local, server, parakeet, nemotron
+uv sync --all-extras          # local, server, parakeet, nemotron, realtime
 ```
 
 Extras are defined in `pyproject.toml`: `local`, `server`, `parakeet`,
-`nemotron` (Python 3.11+), `all`.
+`nemotron` (Python 3.11+), `realtime`, `all`.
 
 ## Running
 
@@ -143,11 +143,11 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
   Keep logic that can be tested without audio or X11 in its own module in
   `talktype/`, as
   `apikey.py`, `engines.py`, `profiles.py`, `profile_cli.py`, `streaming.py`, `numerals.py`,
-  `replacements.py`, `hotkey.py`, `autostop.py`, `undo.py` and
+  `replacements.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py` and
   `wizard_config.py` do.
 - `requirements.txt` is the older all-in-one list: the core dependencies
   from `[project] dependencies` (platform markers included) plus the
-  `local` and `server` extras, unconditionally. When a dependency changes
+  `local`, `realtime` and `server` extras, unconditionally. When a dependency changes
   in `pyproject.toml`, change it there too.
 - `uv.lock` is not tracked; don't commit it.
 - User-facing changes (flags, config keys, defaults) go into the README.
@@ -263,6 +263,16 @@ loads neither pynput, sounddevice nor X11
 - **`talktype/nemotron.py`** — NVIDIA Nemotron streaming through onnxruntime-genai
   (extra `nemotron`); each 560 ms chunk is decoded once, no
   re-transcription.
+- **`talktype/realtime.py`** — OpenAI's Realtime API in transcription-only
+  mode for `stream_engine: openai-realtime` (extra `realtime`, websockets):
+  the events sent (`session_update`, `append`, `commit`), `Resampler`
+  (16 kHz float blocks to 24 kHz, block-wise equal to the whole), `pcm16`,
+  `Transcript` (server events to text in the order spoken: turns by
+  `input_audio_buffer.committed`, a later turn waits for the ones before)
+  and `connect` (the only part needing websockets, imported on call).
+  `RealtimeSession` in `talktype/app.py` sends from its own thread,
+  receives in another and writes like `NemotronSession`; with
+  `final_engine: api`, `needs_local_model()` is false and no Whisper loads.
 - **`talktype/setup_wizard.py`** — first-run wizard (mode, hotkey by key press,
   model, language, optional systemd user service); writes the config.
   `wizard_config.py` (`updated`, `clashes`, `shown`) is its config logic

@@ -80,6 +80,7 @@ Optional engines for streaming (see [Streaming](#streaming-type-while-you-speak)
 ```bash
 uv tool install --force 'talktype[local,parakeet] @ git+https://github.com/ChristianGeng/talktype'
 uv tool install --force 'talktype[local,nemotron] @ git+https://github.com/ChristianGeng/talktype'
+uv tool install --force 'talktype[realtime] @ git+https://github.com/ChristianGeng/talktype'   # OpenAI, no local model
 ```
 
 The `nemotron` extra needs Python 3.11 or newer (onnxruntime-genai has no
@@ -516,14 +517,16 @@ transcription:
   # language: en           # default: auto-detect
   # cpu_threads: 8         # default: min(8, CPU count); local model
 
-  streaming: false         # true: type while you speak (local model only)
-  stream_engine: whisper   # whisper | parakeet | nemotron
+  streaming: false         # true: type while you speak (mode local)
+  stream_engine: whisper   # whisper | parakeet | nemotron | openai-realtime
   # final_engine: whisper  # engine after you stop (or api); default: the streaming engine
   stream_interval: 1.0     # seconds between passes (whisper, parakeet)
   stream_tail: true        # Emacs: show unsettled words dimmed (whisper, parakeet)
   parakeet_model: nemo-parakeet-tdt-0.6b-v3
   nemotron_model: onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4
   nemotron_threads: 4
+  realtime_model: gpt-4o-mini-transcribe   # openai-realtime; see OpenAI Realtime
+  realtime_url: wss://api.openai.com/v1/realtime?intent=transcription
 
   stream_output: auto      # auto | emacs | kitty | type | paste
   kitty_socket: unix:@kitty   # may contain {kitty_pid}
@@ -564,6 +567,26 @@ transcription:
   api_key_command: gopass show -o work/openai_api_key
   streaming: false
 ```
+
+```yaml
+# ~/.config/talktype/profiles/cloud.yaml: typing while you speak, no local
+# model (see OpenAI Realtime: streaming from the cloud)
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: openai-realtime
+  final_engine: api
+  api_url: https://api.openai.com/v1/audio/transcriptions
+  api_model: gpt-4o-mini-transcribe
+  api_key_command: gopass show -o work/openai_api_key
+```
+
+A profile inherits the keys it doesn't set. If `config.yaml` sets
+`api_key_env` for another provider and that variable holds a value (not
+unset or blank), it wins over the profile's `api_key_command` (see
+[API key](#api-key)), and its key would go to OpenAI: set `api_key_env`
+to the OpenAI variable in the profile, or keep the key settings out of
+`config.yaml`.
 
 `talktype-profile`, installed with `talktype`, lists the profiles and
 switches between them:
@@ -643,7 +666,10 @@ error.
 
 With `--stream` (or `streaming: true` under `transcription:`), words appear
 while you are still talking instead of all at once when you stop. Streaming
-needs a local model (not `--api`). Three engines are available.
+runs in mode local (not `--api`). Four engines are available: three local
+models, and [OpenAI's Realtime API](#openai-realtime-streaming-from-the-cloud),
+which needs no local model when `final_engine` is `api` with an `api_url`
+(otherwise the retry key uses local Whisper, which needs the `local` extra).
 
 When the extra of the configured `stream_engine` or `final_engine` is not
 installed, TalkType does not exit: it warns in the start-up lines (and the
@@ -660,8 +686,10 @@ for example
 `uv tool install --force 'talktype[local,parakeet] @ git+https://github.com/ChristianGeng/talktype'`.
 An engine whose extra is there but fails to load (a dependency missing
 after an interrupted install, or a Nemotron model that fails to download
-or is broken) falls back the same way. Only without
-faster-whisper (the `local` extra) does TalkType stop.
+or is broken) falls back the same way, and so does openai-realtime without
+an API key. Only without
+faster-whisper (the `local` extra) does TalkType stop, unless openai-realtime
+streams with `final_engine: api`, which needs no local model.
 
 ### Whisper (default engine)
 
@@ -780,6 +808,75 @@ paste instantly):
 The model itself emits its first word about 1.4 s into speech; the rest is
 the paste and setting up the recording. It writes fillers such as "uh", and
 it always punctuates.
+
+### OpenAI Realtime: streaming from the cloud
+
+`--stream-engine openai-realtime` sends the recording to
+[OpenAI's Realtime API](https://developers.openai.com/api/docs/guides/realtime-transcription)
+while you speak, in transcription-only mode, and types the words as they
+come back. With `final_engine: api` nothing runs locally: TalkType loads
+no model, so it needs no GPU, no model download and not even the `local`
+extra, only `realtime` (a WebSocket client):
+
+```bash
+uv tool install --force 'talktype[realtime] @ git+https://github.com/ChristianGeng/talktype'
+```
+
+```yaml
+transcription:
+  mode: local                    # mode api turns streaming off
+  streaming: true
+  stream_engine: openai-realtime
+  realtime_model: gpt-4o-mini-transcribe   # the default
+  final_engine: api              # retry by the API; without it, local Whisper
+  api_url: https://api.openai.com/v1/audio/transcriptions
+  api_model: gpt-4o-mini-transcribe
+  api_key_command: gopass show -o work/openai_api_key
+  language: en                   # optional; also for numbers
+```
+
+- **Connection.** Each recording opens
+  `wss://api.openai.com/v1/realtime?intent=transcription`
+  (`realtime_url`) with the [API key](#api-key) from `api_key_env` or
+  `api_key_command`, under the same rules: only over `wss` (or `ws` to this
+  machine), never printed, read again after a 401 or 403. Without a key
+  (no `api_key_command`, and `api_key_env` unset or empty at start), or
+  without the `realtime` extra, streaming falls back to a local engine
+  with a warning. A command is only run on first use, so a failing one
+  shows as a failed stream instead. The audio goes out every 50 ms as 24 kHz 16-bit PCM.
+- **Turns.** The server's voice activity detection cuts your speech into
+  turns at pauses (0.5 s of silence) and transcribes each turn; its words
+  are typed as they arrive, in the order spoken. So text appears after
+  each pause rather than word by word. When you stop, the rest is
+  committed as the last turn and TalkType waits for its words. Line
+  breaks and other control characters in the answer become spaces, so a
+  terminal never gets an Enter from it.
+- **Text.** Numbers, replacements and the vocabulary apply as with the
+  other engines; a number held back ("twenty" may become "twenty two") is
+  written when its turn ends. With `text.api_vocabulary` the vocabulary
+  goes along as the model's prompt. Routes, undo, history and the re-paste
+  key work as with Nemotron.
+- **Model.** `realtime_model` (`--realtime-model`) is separate from
+  `api_model`, which the retry uses. `gpt-4o-mini-transcribe` is the
+  cheaper of the two GPT-4o transcription models; `gpt-4o-transcribe` is
+  the more accurate one. `gpt-live-transcribe` and `gpt-realtime-whisper`
+  transcribe without turns (TalkType sends them no turn detection, as
+  OpenAI requires); untested.
+
+If the stream fails (no network, the key refused, a server error, or the
+rest of the recording and its words not through within 15 s after you
+stop), you hear the error beep and see
+`STREAM FAILED` right away. The recording goes on until you stop it, but
+nothing more is sent. The words typed so far stay, and the whole recording
+is kept for the retry key, which sends it to the API with
+`final_engine: api` (else to local Whisper). If some words were typed
+already, retry types the whole dictation again: remove the first copy with
+the undo key or by hand. If the stream failed before typing anything and
+`final_engine` is `api`, TalkType sends the recording to the API right
+after you stop, as it does for a recording Nemotron heard no words in.
+
+Unlike the local engines, every recording goes to OpenAI, live, while you
+speak.
 
 ### How streamed words reach the window
 

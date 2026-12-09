@@ -51,6 +51,7 @@ from talktype import nemotron
 from talktype import numerals
 from talktype import parakeet
 from talktype import profiles
+from talktype import realtime
 from talktype import replacements
 from talktype import streaming
 from talktype import undo
@@ -485,8 +486,9 @@ Examples:
         "--stream-engine",
         choices=engines.ENGINES,
         default=trans.get("stream_engine", "whisper"),
-        help="Engine for streaming (default: whisper). parakeet and nemotron need their extras; "
-             "nemotron streams natively, each chunk decoded once"
+        help="Engine for streaming (default: whisper). parakeet, nemotron and openai-realtime "
+             "need their extras; nemotron streams natively, each chunk decoded once; "
+             "openai-realtime sends the audio to OpenAI's Realtime API while you speak"
     )
     parser.add_argument(
         "--stream-output",
@@ -576,6 +578,17 @@ Examples:
              "more threads were slower)"
     )
     parser.add_argument(
+        "--realtime-model",
+        # Only absent or null means the default: `false` must be a config error.
+        default=realtime.DEFAULT_MODEL if trans.get("realtime_model") is None else trans.get("realtime_model"),
+        help=f"Transcription model for --stream-engine openai-realtime (default: {realtime.DEFAULT_MODEL})"
+    )
+    parser.add_argument(
+        "--realtime-url",
+        default=realtime.DEFAULT_URL if trans.get("realtime_url") is None else trans.get("realtime_url"),
+        help=f"WebSocket URL for --stream-engine openai-realtime (default: {realtime.DEFAULT_URL})"
+    )
+    parser.add_argument(
         "--stream-interval",
         type=float,
         default=trans.get("stream_interval", 1.0),
@@ -655,6 +668,19 @@ Examples:
         value = getattr(args, key)
         if value is not None and not (isinstance(value, str) and value.strip()):
             parser.error(f"transcription.{key} must be text, got {value!r}")
+    for key in ("realtime_model", "realtime_url"):
+        value = getattr(args, key)
+        if not (isinstance(value, str) and value.strip()):
+            parser.error(f"transcription.{key} must be text, got {value!r}")
+    if args.stream_engine == "openai-realtime":
+        try:
+            parts = urllib.parse.urlsplit(args.realtime_url)
+            safe = safe_for_key(args.realtime_url) and parts.scheme in ("wss", "ws") and bool(parts.hostname)
+        except ValueError:
+            safe = False
+        if not safe:
+            # The key goes with the connection: wss, or ws to this machine.
+            parser.error("transcription.realtime_url must be a wss:// URL (ws:// only to this machine)")
     if not isinstance(args.numbers, bool):
         parser.error(f"text.numbers must be true or false, got {args.numbers!r}")
     if not isinstance(args.hotwords, bool):
@@ -709,8 +735,14 @@ def check_dependencies():
 
 
 def load_whisper_model():
-    """Load local Whisper model if not using API."""
+    """Load local Whisper model if not using API.
+
+    Not either while openai-realtime streams and the API retries: nothing
+    runs locally then (#126).
+    """
     global whisper_model
+    if not config.api:
+        check_realtime()
     if config.api:
         # Test API connection
         try:
@@ -720,6 +752,8 @@ def load_whisper_model():
             print(f"Using Whisper API: model={info.get('default_model', 'unknown')}")
         except:
             print(f"Using Whisper API: {config.api}")
+    elif not needs_local_model():
+        print("No local model: openai-realtime streams, the API retries")
     else:
         try:
             from faster_whisper import WhisperModel
@@ -751,6 +785,30 @@ def load_hotwords():
     hotwords, fit = engines.whisper_hotwords(terms, count)
     rest = f"; the other {len(terms) - fit} don't fit Whisper's prompt" if fit < len(terms) else ""
     print(f"Whisper hotwords: {fit} vocabulary terms{rest}")
+
+
+def check_realtime():
+    """Import the realtime extra's WebSocket client at start, when it streams.
+
+    engines.choose only finds the module; one that is there but fails to
+    import falls back like a local engine that fails to load, instead of
+    failing every dictation.
+    """
+    if not (config.stream and config.stream_engine == "openai-realtime"):
+        return
+    try:
+        import websockets.sync.client  # noqa: F401
+    except Exception as error:  # ImportError, or a module failing as it loads
+        reason = str(error).splitlines()[0] if str(error) else type(error).__name__
+        warn_engines(resolve_engines({"openai-realtime": reason}))
+
+
+def needs_local_model() -> bool:
+    """Whether Whisper loads (with mode local): not if openai-realtime streams
+    and final_engine is api, as then nothing transcribes locally (#126)."""
+    return not (
+        config.stream and config.stream_engine == "openai-realtime" and config.final_engine == "api"
+    )
 
 
 def engines_to_load() -> list[str]:
@@ -1054,7 +1112,9 @@ def start_recording():
     )
     stream.start()
     if config.stream:
-        session = NemotronSession() if config.stream_engine == "nemotron" else StreamingSession()
+        session = {"nemotron": NemotronSession, "openai-realtime": RealtimeSession}.get(
+            config.stream_engine, StreamingSession
+        )()
     beep_start()
     set_terminal_title("🎤 RECORDING...")
     show_status("🎤 RECORDING", "Press hotkey to stop")
@@ -1153,11 +1213,12 @@ def redacted(url: str | None) -> str:
 
 
 def safe_for_key(url: str | None) -> bool:
-    """Whether an API key may go to `url`: https, or http on this machine."""
+    """Whether an API key may go to `url`: https or wss, or http or ws on
+    this machine."""
     parts = urllib.parse.urlsplit(url or "")
-    if parts.scheme == "https":
+    if parts.scheme in ("https", "wss"):
         return True
-    return parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1", "::1")
+    return parts.scheme in ("http", "ws") and parts.hostname in ("localhost", "127.0.0.1", "::1")
 
 
 def uses_api_after_stop() -> bool:
@@ -1226,6 +1287,22 @@ def api_vocabulary_line(url: str, terms: list[str]) -> str:
         )
     rest = f"; the other {len(terms) - fit} don't fit" if fit < len(terms) else ""
     return f"API vocabulary: {fit} terms as {next(iter(sent))}{rest}"
+
+
+def realtime_vocabulary_line(terms: list[str]) -> str:
+    """The start-up line for text.api_vocabulary with openai-realtime: what
+    RealtimeSession sends as the model's prompt, or why nothing."""
+    if config.realtime_model == "gpt-realtime-whisper":
+        return "Realtime vocabulary: none sent, gpt-realtime-whisper takes no prompt"
+    sent, fit = apiprompt.fields(config.realtime_url, terms)
+    if "prompt" not in sent:  # what RealtimeSession._prompt() sends; not Mistral's context_bias
+        if sent:
+            return "Realtime vocabulary: none sent, this realtime_url takes no prompt"
+        return "Realtime vocabulary: none sent, " + (
+            "text.vocabulary is empty" if not terms else "the first term is too long"
+        )
+    rest = f"; the other {len(terms) - fit} don't fit" if fit < len(terms) else ""
+    return f"Realtime vocabulary: {fit} terms as the prompt{rest}"
 
 
 def to_wav(audio: np.ndarray) -> io.BytesIO:
@@ -2186,7 +2263,8 @@ class NemotronSession:
             if parts:
                 text = "".join(parts)
                 self.write(text)
-                show_status("📝 TYPING", text.strip()[:50])
+                if not getattr(self, "failure", None):  # a failed stream's status stays
+                    show_status("📝 TYPING", text.strip()[:50])
 
     def finish(self) -> str:
         """Recording stopped: decode and paste the rest; return all text."""
@@ -2205,6 +2283,209 @@ class NemotronSession:
         return self.text.strip()
 
     # Same clipboard handling as the re-transcribing session.
+    restore_clipboard = StreamingSession.restore_clipboard
+    write = StreamingSession.write
+    end = StreamingSession.end
+
+
+# After the stop, sending the rest and the last turn's transcript may take
+# this long; then what arrived is written and the recording is kept for
+# the retry key.
+REALTIME_FINISH_S = 15.0
+REALTIME_SEND_S = 0.05  # how often new audio goes out
+
+
+class RealtimeSession:
+    """Types what OpenAI's Realtime API transcribes while you speak (#126).
+
+    The recording goes out as it comes in (24 kHz PCM16 over a WebSocket,
+    from the session's own thread); the server cuts it into turns at
+    pauses and sends each turn's words, which are written as they arrive,
+    in the order spoken (realtime.Transcript). After the stop, the last
+    turn is committed and its words awaited. If the connection fails, the
+    session stops sending, keeps what it wrote, and transcribe_and_paste
+    keeps the recording for the retry key.
+    """
+
+    ENGINE = "openai-realtime"
+
+    def __init__(self):
+        self.raw = ""  # everything transcribed in this recording
+        self.text = ""  # the same with the replacements, as written
+        self.failure: str | None = None  # why the stream stopped, if it did
+        self._replacing = text_stream()
+        self._transcript = realtime.Transcript()
+        self._resampler = realtime.Resampler(SAMPLE_RATE, realtime.RATE)
+        self._fed = 0  # entries of audio_chunks already sent
+        self._conn = None
+        self._closing = False  # finish() closes the socket: no failure then
+        self._ended = False  # finish() wrote the last words: the receiver stops
+        self._changed = threading.Condition()  # the transcript or failure changed
+        self._stop = threading.Event()
+        self._queue: queue.Queue[str | None] = queue.Queue()
+        self.clipboard = None  # saved once the route is known
+        self.route = None  # chosen on the first write, not in the hotkey callback
+        self.late = False  # written after the final pass: refocus() first
+        self.emacs_open = False  # talktype-begin succeeded, talktype-end pending
+        self.error_beeped = False  # write() or a failure played the error beep already
+        self.wrote_any = False  # some text reached the window
+        self.kitty_window = None  # the kitty route's window: every chunk goes there
+        self._receiver = None
+        self._paster = threading.Thread(target=self._paste_loop, daemon=True)
+        self._paster.start()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        # Reading the key (a command may wait for a passphrase) and
+        # connecting take a while; audio keeps collecting in audio_chunks.
+        url = config.realtime_url
+        try:
+            if not api_key:
+                raise realtime.RealtimeError("no API key (transcription.api_key_env or api_key_command)")
+            if not safe_for_key(url):
+                raise realtime.RealtimeError(f"refusing to send the API key to {redacted(url)}; use wss")
+            try:
+                key = api_key.get()
+            except apikey.ApiKeyError as e:
+                raise realtime.RealtimeError(f"API key: {e}") from None
+            if self._closing:  # finish() gave up while the key was read
+                return
+            conn = realtime.connect(url, key)
+            with self._changed:
+                if self._closing:  # finish() gave up waiting for the key or the connection
+                    conn.close()
+                    return
+                self._conn = conn
+            conn.send(realtime.session_update(config.realtime_model, config.language, self._prompt()))
+            self._receiver = threading.Thread(target=self._receive, daemon=True)
+            self._receiver.start()
+            while not self._stop.wait(REALTIME_SEND_S) and self.failure is None:
+                self._send_new()
+            if self.failure is None:
+                # Stopped: the rest of the recording, then the last commit,
+                # unless the stream failed meanwhile.
+                self._send_new()
+                with self._changed:
+                    if self.failure is not None:
+                        return
+                    self._transcript.committing()
+                conn.send(realtime.commit())
+        except realtime.RealtimeError as e:
+            if e.refused:
+                api_key.forget()  # read it again next time
+            self._fail(str(e))
+        except Exception as e:  # a bug must not leave finish() waiting
+            self._fail(f"unexpected {type(e).__name__}")
+
+    def _prompt(self) -> str | None:
+        """The vocabulary as the model's prompt, with text.api_vocabulary."""
+        return apiprompt.fields(config.realtime_url, api_vocabulary_terms())[0].get("prompt")
+
+    def _send_new(self):
+        chunks = audio_chunks[self._fed:]
+        self._fed += len(chunks)
+        if chunks:
+            audio = self._resampler.feed(np.concatenate(chunks).flatten())
+            if len(audio):
+                self._conn.send(realtime.append(realtime.pcm16(audio)))
+
+    def _receive(self):
+        while True:
+            try:
+                event = self._conn.recv()
+            except realtime.RealtimeError as e:
+                # A close after everything arrived loses nothing.
+                with self._changed:
+                    if not (self._closing or self._transcript.done()):
+                        self._fail(str(e))
+                return
+            if event is None:
+                with self._changed:
+                    if not (self._closing or self._transcript.done()):
+                        self._fail("the server closed the connection")
+                return
+            try:
+                self._handle(event)
+            except Exception as e:  # malformed event: fail now, not after the deadline
+                self._fail(f"unexpected {type(e).__name__} in a server event")
+                return
+
+    def _handle(self, event: dict):
+        with self._changed:
+            if self._ended:  # finish() wrote the rest already
+                return
+            for text, turn_ends in self._transcript.feed(event):
+                self._emit(text)
+                if turn_ends and self._replacing.holds_number:
+                    # A turn ends at a pause in speech: a number before
+                    # it is likely complete (#93). In the order spoken,
+                    # so a later turn completing first releases nothing.
+                    self._put(self._replacing.release())
+            if self._transcript.error:
+                self._fail(self._transcript.error)
+            self._changed.notify_all()
+
+    def _fail(self, reason: str):
+        """Stop streaming: the words written stay, the rest goes to the retry key."""
+        with self._changed:
+            if self.failure is not None:
+                return
+            self.failure = reason
+            self._changed.notify_all()
+        log_stream_safely(f"openai-realtime failed: {reason}")  # the beep must still come
+        beep_error()
+        self.error_beeped = True
+        detail = "Kept for the retry key" if self._stop.is_set() else "Recording goes on, for the retry key"
+        show_status("⚠️ STREAM FAILED", detail)
+
+    def finish(self) -> str:
+        """Recording stopped: send the rest, wait for its words; return all text.
+
+        Everything after the stop, the sending included, shares one deadline:
+        a stalled network ends in a failure, not in a TalkType that stays busy.
+        """
+        started = time.monotonic()
+        deadline = started + REALTIME_FINISH_S
+        self._stop.set()
+        # Words from now on go to the recording's window, also if the focus
+        # moved since the stop (#92).
+        self.late = True
+        self._thread.join(REALTIME_FINISH_S)  # it sends the rest and the last commit
+        if self._thread.is_alive():
+            self._fail(f"sending did not finish within {REALTIME_FINISH_S:g} s after the stop")
+        elif self.failure is None and self._conn is not None:
+            transcript = self._transcript
+            with self._changed:
+                self._changed.wait_for(
+                    lambda: self.failure is not None or transcript.done(),
+                    deadline - time.monotonic(),
+                )
+            if self.failure is None and not transcript.done():
+                self._fail(f"no transcript within {REALTIME_FINISH_S:g} s after the stop")
+        with self._changed:
+            self._closing = True
+            conn = self._conn
+        if conn is not None:
+            # After a failure the network may be stalled: no closing handshake.
+            conn.abort() if self.failure else conn.close()
+        if self._receiver is not None:
+            self._receiver.join(5)
+        with self._changed:
+            self._ended = True  # a receiver still running writes nothing more
+            # After a failure or a timeout: the words known of open turns.
+            self._emit(self._transcript.flush())
+            self._put(self._replacing.flush())
+        self._queue.put(None)
+        self._paster.join()
+        took = time.monotonic() - started
+        if took > SLOW_WRITE_S:
+            log_stream(f"slow finish: {took:.2f} s after the release")
+        return self.text.strip()
+
+    _emit = NemotronSession._emit
+    _put = NemotronSession._put
+    _paste_loop = NemotronSession._paste_loop
     restore_clipboard = StreamingSession.restore_clipboard
     write = StreamingSession.write
     end = StreamingSession.end
@@ -2234,7 +2515,9 @@ def report_done(live, text: str):
     show_status("✅ DONE", text[:50])
 
 
-def transcribe_and_paste(audio: np.ndarray, live: StreamingSession | NemotronSession | None = None):
+def transcribe_and_paste(
+    audio: np.ndarray, live: StreamingSession | NemotronSession | RealtimeSession | None = None
+):
     """Background thread: transcribe and paste.
 
     With a streaming session, part of the text is already on screen; only the
@@ -2242,7 +2525,7 @@ def transcribe_and_paste(audio: np.ndarray, live: StreamingSession | NemotronSes
     """
     global state
     try:
-        if isinstance(live, NemotronSession):
+        if isinstance(live, (NemotronSession, RealtimeSession)):
             # Kept for the retry key until Nemotron has transcribed it, as
             # transcribe() does for the other engines, if it is long and loud
             # enough to hold words. An earlier one goes first: retry must
@@ -2258,10 +2541,19 @@ def transcribe_and_paste(audio: np.ndarray, live: StreamingSession | NemotronSes
                 history.save_pending_audio(to_wav(audio))
             # Everything decoded is final; only the last chunk is missing.
             text = live.finish()
+            failure = getattr(live, "failure", None)
             if not text and loud and config.final_engine == "api" and not live.wrote_any:
                 # Sound, but Nemotron heard no words: the API gets a go (#91).
-                log_stream("nemotron heard no words; asking the API")
-                heard = transcribe_api(to_wav(audio))
+                # So does a recording the Realtime stream failed on before
+                # it wrote anything (#126).
+                if failure:
+                    log_stream("openai-realtime wrote nothing; asking the API")
+                elif isinstance(live, RealtimeSession):
+                    log_stream("openai-realtime heard no words; asking the API")
+                else:
+                    log_stream("nemotron heard no words; asking the API")
+                # No line breaks into a terminal route, as for the stream.
+                heard = realtime.clean(transcribe_api(to_wav(audio)))
                 # No hallucination check: the recording was loud, so a short
                 # "Thank you." from the API is what was said.
                 if heard:
@@ -2276,6 +2568,26 @@ def transcribe_and_paste(audio: np.ndarray, live: StreamingSession | NemotronSes
                             history.clear_pending_audio()
                     report_done(live, written)
                     return
+            if failure:
+                # The stream stopped (#126): its words stay, and the whole
+                # recording stays for the retry key.
+                if text and history:
+                    history.add(text, raw=live.raw.strip())
+                if history and not kept and len(audio):
+                    # Kept also when short or quiet: the stream failed, so
+                    # nobody knows yet whether it held words.
+                    history.save_pending_audio(to_wav(audio))
+                    kept = True
+                if not live.error_beeped:
+                    beep_error()
+                set_terminal_title("TalkType ❌")
+                key = getattr(config, "retry_hotkey", None)
+                if kept and key:
+                    detail = f"{key} retries all of it" if text else f"{key} retries it"
+                else:
+                    detail = failure
+                show_status("❌ STREAM FAILED", detail[:50])
+                return
             if text:
                 if history:
                     history.add(text, raw=live.raw.strip())
@@ -2627,7 +2939,8 @@ def create_retry_handler(retry_key):
                 wav_buffer = io.BytesIO(pending)
                 api = uses_api_after_stop()
                 if api:
-                    text = transcribe_api(wav_buffer)
+                    # No line breaks into a terminal, as for the stream (#126).
+                    text = realtime.clean(transcribe_api(wav_buffer))
                 else:
                     # Load audio from WAV for local transcription
                     wav_buffer.seek(0)
@@ -2923,8 +3236,16 @@ def resolve_engines(failed: dict[str, str] | None = None) -> str | None:
     if not hasattr(config, "configured_engines"):
         config.configured_engines = (config.stream_engine, config.final_engine)
     stream_engine, final_engine = config.configured_engines
+    # The variable can be checked now; the command runs on first use (a
+    # password store may still be locked at start), so it counts as a key.
+    env = getattr(config, "api_key_env", None)
+    command = getattr(config, "api_key_command", None)
+    has_key = bool(isinstance(command, str) and command.strip()) or bool(
+        env and os.environ.get(env, "").strip()
+    )
     choice = engines.choose(
-        config.stream, stream_engine, final_engine, failed=failed, api_url=api_endpoint()
+        config.stream, stream_engine, final_engine, failed=failed, api_url=api_endpoint(),
+        api_key=has_key,
     )
     if choice.error:
         sys.exit(choice.error)
@@ -2947,15 +3268,25 @@ def print_banner(engine_warning: str | None = None):
         if config.stream and config.stream_engine == "nemotron":
             # Nemotron's finish stays the final pass; the API doesn't correct it.
             print(f"Retry and recordings Nemotron heard no words in: {where}")
+        elif config.stream and config.stream_engine == "openai-realtime":
+            print(f"Retry and recordings the stream wrote nothing for: {where}")
         else:
             print(f"Final pass and retry: {where}")
     if getattr(config, "api_vocabulary", False):
+        realtime_streams = config.stream and config.stream_engine == "openai-realtime"
+        if realtime_streams:
+            print(realtime_vocabulary_line(api_vocabulary_terms()))
         if uses_api_after_stop():
             print(api_vocabulary_line(api_endpoint(), api_vocabulary_terms()))
-        else:
+        elif not realtime_streams:
             print("API vocabulary: on, but no API is in use (mode api or final_engine api)")
     if config.stream and config.stream_engine == "nemotron":
         print("Streaming: types while you speak (nemotron, each chunk decoded once)")
+    elif config.stream and config.stream_engine == "openai-realtime":
+        print(
+            f"Streaming: types while you speak (openai-realtime, {config.realtime_model} "
+            f"at {redacted(config.realtime_url)})"
+        )
     elif config.stream:
         print(f"Streaming: types while you speak, every {config.stream_interval:g} s ({config.stream_engine})")
     warn_engines(engine_warning)
