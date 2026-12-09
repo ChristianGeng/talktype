@@ -1055,8 +1055,8 @@ transcription:
   [pre-recorded endpoint](https://developers.deepgram.com/reference/speech-to-text/listen-pre-recorded):
   the WAV as the request body, `model` (`api_model`, default `nova-3`),
   `language` and `smart_format=true` in the query (a query in `api_url`
-  is kept), the key as `Authorization: Token`. This works in mode api
-  too. Deepgram doesn't take OpenAI's form, and the one `api_key_command`
+  is kept), the key as `Authorization: Token`; a refused request names
+  Deepgram's reason in the log. This works in mode api too. Deepgram doesn't take OpenAI's form, and the one `api_key_command`
   serves the stream and the retry alike, so the retry of this profile goes
   to Deepgram.
 

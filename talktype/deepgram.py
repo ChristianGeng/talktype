@@ -215,6 +215,19 @@ def listen_url(
     return _with(base, fixed, {"smart_format": "true"}, keyterms_that_fit(keyterms or []))
 
 
+def error_message(body: str) -> str:
+    """The err_msg of a refused pre-recorded request, for the log: shortened,
+    key-like runs and control characters cut; "" if there is none."""
+    try:
+        answer = json.loads(body)
+    except (TypeError, ValueError):
+        return ""
+    message = answer.get("err_msg") if isinstance(answer, dict) else None
+    if not isinstance(message, str):
+        return ""
+    return clean(_KEY_LIKE.sub("[redacted]", message))[:120].strip()
+
+
 def transcript(body: str) -> str:
     """The text of a pre-recorded answer: results.channels[0].alternatives[0].
 

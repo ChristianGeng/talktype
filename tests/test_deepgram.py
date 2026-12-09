@@ -261,6 +261,21 @@ def test_the_listen_url_defaults_to_nova_3_multilingual():
     }
 
 
+@pytest.mark.parametrize(
+    "body,message",
+    [
+        ('{"err_code": "X", "err_msg": "Bad model."}', "Bad model."),
+        ('{"err_msg": "key 0123456789abcdef0123456789abcdef01234567"}', "key [redacted]"),
+        ('{"err_msg": "' + "ab " * 70 + '"}', ("ab " * 40).strip()),
+        ('{"err_msg": 3}', ""),
+        ("[1]", ""),
+        ("not json", ""),
+    ],
+)
+def test_error_message(body, message):
+    assert d.error_message(body) == message
+
+
 def test_the_pre_recorded_transcript():
     body = json.dumps(
         {

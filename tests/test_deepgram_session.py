@@ -610,6 +610,25 @@ def test_a_server_error_names_the_url_without_its_query(rest):
     )
 
 
+def test_a_refused_setting_is_named(rest):
+    rest.answer = Answer(
+        400, body={"err_code": "INVALID_QUERY_PARAMETER", "err_msg": "Bad language: xx\n"}
+    )
+    with pytest.raises(RuntimeError) as error:
+        t.transcribe_api(io.BytesIO(b"RIFF"))
+    assert str(error.value) == (
+        "API at https://api.deepgram.com/v1/listen answered HTTP 400: Bad language: xx"
+    )
+
+
+def test_a_dictation_without_results_chooses_no_route(api, emacs, monkeypatch):
+    chosen = []
+    monkeypatch.setattr(t, "choose_route", lambda: chosen.append(1) or "kitty")
+    session = t.DeepgramRealtimeSession()
+    session.finish()
+    assert chosen == [] and emacs == []
+
+
 def test_an_answer_without_a_transcript_is_an_error(rest):
     rest.answer = Answer(body={"err": "x"})
     with pytest.raises(RuntimeError, match="the answer holds no transcript"):

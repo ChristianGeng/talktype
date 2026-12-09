@@ -1373,7 +1373,11 @@ def transcribe_deepgram(url: str, wav_buffer: io.BytesIO) -> str:
         api_key.forget()  # read it again next time
         raise RuntimeError(f"API refused the key (HTTP {resp.status_code}) from {api_key.describe()}")
     if resp.status_code >= 400:
-        raise RuntimeError(f"API at {redacted(url)} answered HTTP {resp.status_code}")
+        # Deepgram says which setting it refused (the query may come from api_url).
+        reason = deepgram.error_message(resp.text)
+        raise RuntimeError(
+            f"API at {redacted(url)} answered HTTP {resp.status_code}" + (f": {reason}" if reason else "")
+        )
     try:
         return deepgram.transcript(resp.text)
     except ValueError as e:
@@ -2885,7 +2889,7 @@ class DeepgramRealtimeSession(RealtimeSession):
                     after = True
             if after and self._ended:
                 tail = None
-            if not text and self.route is None and choose_route() != "emacs":
+            if not text and tail is not None and self.route is None and choose_route() != "emacs":
                 # Only Emacs shows a tail. Another route waits for text, so
                 # a kitty window is pinned (and a clipboard saved) only then,
                 # after the refocus a write after the stop does (#92).
