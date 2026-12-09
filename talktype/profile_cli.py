@@ -79,12 +79,19 @@ def active(directory: Path) -> tuple[str | None, str]:
     """The active profile's name (None without one) and the link's state.
 
     The state is `link`, `none`, `missing` (a link whose target is gone)
-    or `file` (profile.yaml is a file of its own, not a link).
+    or `file` (profile.yaml is a file of its own, not a link). The name is
+    the entry of profiles/ the link points at, as `use` wrote it, so it
+    matches the listing even if that entry is itself a link; a link to a
+    file elsewhere is named by its target path, which matches no listed
+    profile.
     """
     link = directory / "profile.yaml"
     if link.is_symlink():
-        # The resolved file's name, as TalkType reports it (profiles.read).
-        name = link.resolve().stem
+        target = Path(os.path.normpath(directory / os.readlink(link)))
+        if target.parent == Path(os.path.normpath(directory / "profiles")):
+            name = target.stem
+        else:
+            name = str(target)
         return name, "link" if link.exists() else "missing"
     if link.exists():
         return None, "file"

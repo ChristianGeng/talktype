@@ -269,11 +269,22 @@ def test_a_restart_that_cannot_run_is_an_error(home, capsys):
     assert "restarting TalkType failed" in capsys.readouterr().err
 
 
-def test_the_active_name_is_the_resolved_files_as_talktype_reports_it(home):
-    os.symlink("real.yaml", home / "profiles" / "alias.yaml")
-    (home / "profiles" / "real.yaml").write_text("{}\n")
-    os.symlink("profiles/alias.yaml", link(home))
-    assert profile_cli.active(home) == ("real", "link")
+def test_the_active_name_is_the_listed_entry_the_link_points_at(home):
+    # Not the resolved file's: profiles/work.yaml -> api.yaml must not
+    # mark (or default Emacs to) api, a different entry.
+    os.symlink("api.yaml", home / "profiles" / "work.yaml")
+    os.symlink("profiles/work.yaml", link(home))
+    assert profile_cli.active(home) == ("work", "link")
+
+
+def test_a_link_to_a_file_elsewhere_marks_no_listed_profile(home, tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "api.yaml").write_text("{}\n")
+    os.symlink(elsewhere / "api.yaml", link(home))
+    name, state = profile_cli.active(home)
+    assert (name, state) == (str(elsewhere / "api.yaml"), "link")
+    assert "* api" not in profile_cli.show(home, as_json=False)
 
 
 def test_use_without_a_name_says_so(home, capsys):
