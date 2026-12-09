@@ -112,8 +112,9 @@ def read(path: Path, root: Path | None = None) -> Profile | None:
     """The profile at `path`, None if there is none (a dangling link counts).
 
     With `root`, the profiles directory, a profile in it is named by its
-    path below it (`api/openai`), as `talktype-profile` lists it; `path`
-    is followed one link for that, the entry it points at. The link is read
+    path below it (`api/openai`), as `talktype-profile` lists it: `path`
+    itself if it is in `root` (`--profile` naming a file there), else the
+    entry its link points at (profile.yaml). The link is read
     once and the data come from that entry, so name and data match even if
     the link changes meanwhile.
     """
@@ -161,5 +162,5 @@ def read(path: Path, root: Path | None = None) -> Profile | None:
             raise ProfileError(
                 f"profile {path}: {section} must be a mapping, got {type(data[section]).__name__}"
             )
-    name = name_in(entry, root) if root is not None else None
+    name = (name_in(path, root) or name_in(entry, root)) if root is not None else None
     return Profile(name or target.stem, data)

@@ -200,6 +200,18 @@ def test_the_name_is_the_entry_the_link_points_at(tmp_path):
     assert profiles.read(link, root).name == "work"
 
 
+def test_a_path_in_the_directory_is_named_by_itself_not_its_link(tmp_path):
+    # Review on #131: --profile profiles/work/openai.yaml, a link to
+    # ../api/openai.yaml, is work/openai, as through profile.yaml.
+    root, _ = nested(tmp_path)
+    (root / "work").mkdir()
+    os.symlink("../api/openai.yaml", root / "work" / "openai.yaml")
+    profile = profiles.read(root / "work" / "openai.yaml", root)
+    assert profile == profiles.Profile(
+        "work/openai", {"transcription": {"mode": "api"}}
+    )
+
+
 def test_a_profile_outside_the_directory_is_named_by_its_file(tmp_path):
     root, link = nested(tmp_path)
     (tmp_path / "elsewhere.yaml").write_text("{}\n")
