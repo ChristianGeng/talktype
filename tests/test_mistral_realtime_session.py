@@ -153,9 +153,28 @@ def test_no_session_fails_while_still_recording(api, monkeypatch):
     monkeypatch.setattr(t.realtime, "connect", lambda url, key, timeout=10: silent)
     session = t.MistralRealtimeSession()
     wait_for(lambda: ("⚠️ STREAM FAILED", "Recording goes on, for the retry key") in api.shown)
-    assert session.failure == "no session from the server: no answer within 0.2 s"
+    assert session.failure == "no session from the server within 0.2 s"
     t.transcribe_and_paste(LOUD, session)
     assert silent.sent == [] and api.history.pending is not None
+
+
+def test_other_events_do_not_extend_the_wait_for_the_session(api, monkeypatch):
+    monkeypatch.setattr(t, "MISTRAL_SESSION_S", 0.4)
+    chatty = MistralConnection(created=False)
+    monkeypatch.setattr(t.realtime, "connect", lambda url, key, timeout=10: chatty)
+    session = t.MistralRealtimeSession()
+
+    def chatter():
+        for _ in range(8):
+            time.sleep(0.1)
+            chatty.push({"type": "transcription.language", "audio_language": "en"})
+
+    threading.Thread(target=chatter, daemon=True).start()
+    started = time.monotonic()
+    wait_for(lambda: session.failure is not None)
+    assert time.monotonic() - started < 0.7
+    assert session.failure == "no session from the server within 0.4 s"
+    session.finish()
 
 
 def test_the_vocabulary_sent_is_capped_at_100_terms(api, capsys):

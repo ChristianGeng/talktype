@@ -2621,11 +2621,16 @@ class MistralRealtimeSession(RealtimeSession):
         A server that doesn't send it within MISTRAL_SESSION_S fails the
         stream, while the recording goes on, as a lost connection does.
         """
+        deadline = time.monotonic() + MISTRAL_SESSION_S  # for all events together
         while True:
             try:
-                event = conn.recv(timeout=MISTRAL_SESSION_S)
-            except realtime.RealtimeError as e:
-                raise realtime.RealtimeError(f"no session from the server: {e}") from None
+                event = conn.recv(timeout=max(0.0, deadline - time.monotonic()))
+            except realtime.RealtimeError:
+                if time.monotonic() < deadline:
+                    raise  # the connection, not the wait
+                raise realtime.RealtimeError(
+                    f"no session from the server within {MISTRAL_SESSION_S:g} s"
+                ) from None
             if event is None:
                 raise realtime.RealtimeError("the server closed the connection")
             if event.get("type") == "session.created":

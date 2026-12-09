@@ -173,6 +173,18 @@ def test_flush_writes_nothing_as_every_delta_is_written():
     assert tr.flush() == ""
 
 
+def test_done_extending_the_last_word_written_adds_nothing():
+    tr = m.Transcript()
+    tr.handle(delta("Send the note "))
+    assert tr.feed(done("Send the notebook tomorrow.")) == [("", True)]
+
+
+def test_done_keeps_the_spaces_after_an_exact_prefix():
+    tr = m.Transcript()
+    tr.handle(delta("Send the note "))
+    assert tr.feed(done("Send the note  tomorrow.")) == [(" tomorrow.", True)]
+
+
 def test_done_after_deltas_ending_in_several_spaces_still_adds_its_rest():
     tr = m.Transcript()
     tr.handle(delta("Please send "))
