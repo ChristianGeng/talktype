@@ -36,7 +36,7 @@ NONE = ("none", "off")
 RUNNING = ("active", "activating", "reloading", "refreshing")
 STOPPED = ("inactive", "failed", "deactivating", "maintenance", "unknown")
 IS_ACTIVE_TIMEOUT_S = 10
-RESTART_TIMEOUT_S = 90  # systemd's default stop timeout, plus the start
+RESTART_TIMEOUT_S = 200  # systemd's default stop and start timeouts, 90 s each
 
 
 class SwitchError(Exception):
@@ -83,7 +83,8 @@ def active(directory: Path) -> tuple[str | None, str]:
     """
     link = directory / "profile.yaml"
     if link.is_symlink():
-        name = Path(os.readlink(link)).stem
+        # The resolved file's name, as TalkType reports it (profiles.read).
+        name = link.resolve().stem
         return name, "link" if link.exists() else "missing"
     if link.exists():
         return None, "file"
@@ -178,14 +179,16 @@ def restart(run=subprocess.run) -> str:
         )
     try:
         done = run(
-            ["systemctl", "--user", "restart", SERVICE],
+            # try-restart: should the service stop meanwhile, it stays stopped.
+            ["systemctl", "--user", "try-restart", SERVICE],
             capture_output=True,
             text=True,
             timeout=RESTART_TIMEOUT_S,
         )
     except subprocess.TimeoutExpired:
         raise SwitchError(
-            "the profile is switched, but restarting TalkType timed out"
+            f"the profile is switched, but restarting TalkType did not finish in {RESTART_TIMEOUT_S} s; "
+            "systemd may still complete it"
         ) from None
     except OSError as e:
         raise SwitchError(
@@ -236,6 +239,8 @@ def main(argv=None, run=subprocess.run) -> int:
     elif len(words) == 1 and words[0] not in ("use", "list"):
         name = words[0]
     else:
+        if words[0] == "use" and len(words) == 1:
+            p.error("use needs a profile name")
         p.error(f"unknown command: {' '.join(words)}")
     try:
         if name in NONE:

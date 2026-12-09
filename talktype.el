@@ -429,25 +429,38 @@ inside or at the end of it."
   "TalkType's profiles, as `talktype-profile --json' lists them.
 An alist: `active' (a name or nil), `state' and `profiles' (names).
 Synchronous: listing only reads a directory."
-  (with-temp-buffer
-    (let ((status
-           (condition-case err
-               (call-process talktype-profile-command nil '(t nil) nil "--json")
-             (file-error
-              (user-error "TalkType: can't run %s: %s"
-                          talktype-profile-command (error-message-string err))))))
-      (unless (eq status 0)
-        (user-error "TalkType: %s --json failed (%s)"
-                    talktype-profile-command status))
-      (goto-char (point-min))
-      (let ((json-object-type 'alist)
-            (json-array-type 'list)
-            (json-key-type 'symbol)
-            (json-null nil))
-        (condition-case nil
-            (json-read)
-          (error (user-error "TalkType: %s --json printed no JSON"
-                             talktype-profile-command)))))))
+  (let ((errors (make-temp-file "talktype-profile-")))
+    (unwind-protect
+        (with-temp-buffer
+          (let ((status
+                 (condition-case err
+                     (call-process talktype-profile-command nil
+                                   (list t errors) nil "--json")
+                   (file-error
+                    (user-error "TalkType: can't run %s: %s"
+                                talktype-profile-command
+                                (error-message-string err))))))
+            (unless (eq status 0)
+              (user-error "TalkType: %s --json failed (%s)%s"
+                          talktype-profile-command status
+                          (talktype--file-text errors ": "))))
+          (goto-char (point-min))
+          (let ((json-object-type 'alist)
+                (json-array-type 'list)
+                (json-key-type 'symbol)
+                (json-null nil))
+            (condition-case nil
+                (json-read)
+              (error (user-error "TalkType: %s --json printed no JSON"
+                                 talktype-profile-command)))))
+      (delete-file errors))))
+
+(defun talktype--file-text (file prefix)
+  "FILE's text, trimmed, after PREFIX; the empty string if it has none."
+  (let ((text (with-temp-buffer
+                (insert-file-contents file)
+                (string-trim (buffer-string)))))
+    (if (string-empty-p text) "" (concat prefix text))))
 
 (defun talktype--read-profile ()
   "Read a profile name, or \"none\", with the active one marked."

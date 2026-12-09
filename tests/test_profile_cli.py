@@ -105,7 +105,7 @@ def test_use_links_and_restarts_a_running_service(home, capsys, argv):
     assert os.readlink(link(home)) == "profiles/api.yaml"
     assert systemctl.calls == [
         ["systemctl", "--user", "is-active", "talktype"],
-        ["systemctl", "--user", "restart", "talktype"],
+        ["systemctl", "--user", "try-restart", "talktype"],
     ]
     assert capsys.readouterr().out == "Profile: api. TalkType restarted.\n"
 
@@ -212,7 +212,7 @@ def test_a_starting_service_is_restarted_too(home, state):
     # A switch during another switch's restart: the later profile must win.
     systemctl = Systemctl(state=state)
     assert profile_cli.main(["api"], run=systemctl) == 0
-    assert systemctl.calls[-1] == ["systemctl", "--user", "restart", "talktype"]
+    assert systemctl.calls[-1] == ["systemctl", "--user", "try-restart", "talktype"]
 
 
 @pytest.mark.parametrize("state", ["failed", "deactivating"])
@@ -231,7 +231,7 @@ def test_no_answer_from_systemd_is_an_error_not_a_stopped_service(home, capsys):
     assert "did not say whether TalkType runs: Failed to connect to bus" in err
 
 
-@pytest.mark.parametrize("hang", ["is-active", "restart"])
+@pytest.mark.parametrize("hang", ["is-active", "try-restart"])
 def test_systemctl_calls_are_bounded(home, capsys, hang):
     systemctl = Systemctl(hang=hang)
     assert profile_cli.main(["api"], run=systemctl) == 1
@@ -267,3 +267,16 @@ def test_a_restart_that_cannot_run_is_an_error(home, capsys):
 
     assert profile_cli.main(["api"], run=run) == 1
     assert "restarting TalkType failed" in capsys.readouterr().err
+
+
+def test_the_active_name_is_the_resolved_files_as_talktype_reports_it(home):
+    os.symlink("real.yaml", home / "profiles" / "alias.yaml")
+    (home / "profiles" / "real.yaml").write_text("{}\n")
+    os.symlink("profiles/alias.yaml", link(home))
+    assert profile_cli.active(home) == ("real", "link")
+
+
+def test_use_without_a_name_says_so(home, capsys):
+    with pytest.raises(SystemExit):
+        profile_cli.main(["use"], run=Systemctl())
+    assert "use needs a profile name" in capsys.readouterr().err

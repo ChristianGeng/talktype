@@ -702,6 +702,14 @@ The calls' arguments are collected in `calls'."
 (ert-deftest talktype-test-profiles-refuses-a-failing-command ()
   (cl-letf (((symbol-function 'call-process) (lambda (&rest _) 1)))
     (should-error (talktype--profiles) :type 'user-error))
+  ;; The command's stderr is part of the error.
+  (cl-letf (((symbol-function 'call-process)
+             (lambda (_program _infile destination &rest _)
+               (with-temp-file (cadr destination) (insert "broken\n"))
+               1)))
+    (should (equal (cadr (should-error (talktype--profiles)
+                                       :type 'user-error))
+                   "TalkType: talktype-profile --json failed (1): broken")))
   (let ((talktype-profile-command "talktype-profile-does-not-exist"))
     (should-error (talktype--profiles) :type 'user-error))
   (talktype-test--listing "Traceback"
