@@ -57,6 +57,8 @@ def test_every_entry_uses_the_stated_values():
         assert entry.vocabulary_hint in capabilities.HINTS + (None,)
         assert entry.cost_per_min is None or entry.cost_per_min >= 0
         assert entry.balance is None  # #138 adds them
+        # A price of its own only where something is sent for no language.
+        assert (entry.auto_cost_per_min is None) == (entry.auto_language is None)
 
 
 def test_local_engines_are_local_and_free_and_cloud_engines_are_not():
@@ -352,6 +354,40 @@ def test_the_retry_key_uses_whisper_unless_the_api_transcribes_after_the_stop():
     ) == ("parakeet", "openai-api", "openai-api")
 
 
+@pytest.mark.parametrize(
+    "transcription",
+    [{"stream_engine": "bogus"}, {"stream_engine": "api", "api_url": OPENAI},
+     {"stream_engine": ""}, {"final_engine": ""}, {"final_engine": "deepgram-realtime"}],
+)
+def test_an_engine_the_app_refuses_is_an_error(transcription):
+    with pytest.raises(ValueError, match="must be one of"):
+        capabilities_for({"transcription": transcription})
+
+
+def test_an_engine_that_failed_to_load_falls_back():
+    setup = capabilities_for(
+        {"transcription": {"streaming": True, "stream_engine": "nemotron"}},
+        failed={"nemotron": "broken"},
+    )
+    assert names(setup) == ("parakeet", "parakeet", "whisper")
+
+
+def test_a_key_is_set_as_the_app_asks():
+    def config(**transcription):
+        return {"transcription": transcription}
+
+    assert capabilities.key_set(config(api_key_command="gopass show -o x"), {})
+    assert not capabilities.key_set(config(api_key_command="  "), {})
+    assert capabilities.key_set(config(api_key_env="K"), {"K": "secret"})
+    assert not capabilities.key_set(config(api_key_env="K"), {"K": " "})
+    assert not capabilities.key_set(config(api_key_env="K"), {})
+    assert not capabilities.key_set(config(), {"K": "secret"})
+    # Without a key the cloud engine falls back, as at start.
+    live = config(streaming=True, stream_engine="mistral-realtime", api_key_env="K")
+    setup = capabilities_for(live, api_key=capabilities.key_set(live, {}))
+    assert names(setup)[0] == "nemotron"
+
+
 def test_nothing_installed_is_an_error():
     with pytest.raises(ValueError, match="faster-whisper is not installed"):
         capabilities_for({}, installed=lambda extra: False)
@@ -475,6 +511,8 @@ CONFIGS = [
     },
     {"streaming": False, "final_engine": "api"},
     {"streaming": False, "final_engine": "parakeet"},
+    # No key: the cloud engine falls back.
+    {"streaming": True, "stream_engine": "mistral-realtime", "api_key_env": "TT_UNSET_KEY"},
 ]
 
 
@@ -489,6 +527,7 @@ def test_the_app_starts_with_the_engines_capabilities_for_names(
         t, "load_config_file", lambda: {"transcription": dict(transcription)}
     )
     monkeypatch.setattr(sys, "argv", ["talktype"])
+    monkeypatch.delenv("TT_UNSET_KEY", raising=False)
     config = t.parse_args()
     monkeypatch.setattr(t, "config", config, raising=False)
     if config.stream and config.api:  # as main() does
@@ -498,12 +537,13 @@ def test_the_app_starts_with_the_engines_capabilities_for_names(
     except SystemExit:  # not even faster-whisper here
         with pytest.raises(ValueError, match="faster-whisper is not installed"):
             capabilities_for(
-                {"transcription": transcription}, installed=engines.installed
+                {"transcription": transcription},
+                installed=engines.installed,
+                api_key=capabilities.key_set({"transcription": transcription}),
             )
         return
-    setup = capabilities_for(
-        {"transcription": transcription}, installed=engines.installed
-    )
+    merged = {"transcription": transcription}
+    setup = capabilities_for(merged, installed=engines.installed, api_key=capabilities.key_set(merged))
     assert (setup.stream is not None) == bool(config.stream)
     if config.stream:
         assert setup.stream.name == config.stream_engine

@@ -26,6 +26,7 @@ Nothing reads it yet but `cost_per_min()`; #138 tracks the cost.
 
 import dataclasses
 import math
+import os
 import urllib.parse
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -333,19 +334,40 @@ def _text(value) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
+def key_set(config: Mapping, environ: Mapping[str, str] = os.environ) -> bool:
+    """Whether an API key is configured, as app.resolve_engines asks:
+    api_key_command set, or api_key_env naming a variable that is set
+    and not empty. The command runs on first use, so it counts as a key."""
+    trans = config.get("transcription") or {}
+    command, env = trans.get("api_key_command"), trans.get("api_key_env")
+    return bool(_text(command)) or bool(env and environ.get(env, "").strip())
+
+
 def capabilities_for(
     config: Mapping,
     installed: Callable[[str], bool] = lambda extra: True,
     api_key: bool = True,
+    failed: Mapping[str, str] | None = None,
 ) -> Setup:
     """The entries `config` (config.yaml with the profile merged, as
     app.load_config_file returns it) uses, as app.main decides them.
 
     By default every extra counts as installed and a key as set: the
-    engines configured. Pass `installed` (engines.installed) and `api_key`
-    for the engines a start here would fall back to.
+    engines configured. Pass `installed` (engines.installed), `api_key`
+    (key_set(config)) and `failed` (engines that failed to load, as
+    engines.choose takes them) for the engines a start here runs.
+    ValueError for an engine name the app refuses, or nothing to run.
     """
     trans = config.get("transcription") or {}
+    stream_engine = trans.get("stream_engine")
+    stream_engine = "whisper" if stream_engine is None else stream_engine
+    final_engine = trans.get("final_engine")
+    for key, value, allowed in (
+        ("stream_engine", stream_engine, engines.ENGINES),
+        ("final_engine", final_engine, engines.FINAL_ENGINES + (None,)),
+    ):
+        if value not in allowed:
+            raise ValueError(f"transcription.{key} must be one of {', '.join(a for a in allowed if a)}, got {value!r}")
     language = _text(trans.get("language"))
     api_url = _text(trans.get("api_url"))
     if trans.get("mode") == "api" and api_url:
@@ -355,9 +377,10 @@ def capabilities_for(
     stream = bool(trans.get("streaming", False))
     choice = engines.choose(
         stream,
-        trans.get("stream_engine") or "whisper",
-        trans.get("final_engine"),
+        stream_engine,
+        final_engine,
         installed=installed,
+        failed=failed,
         api_url=api_url,
         api_key=api_key,
     )
