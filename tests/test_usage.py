@@ -254,7 +254,7 @@ def test_the_text_names_config_prices_and_unpriced_minutes():
 def test_no_records_yet():
     text = usage.render(usage.summary([], TODAY), [])
     assert "No dictations counted yet" in text
-    assert "none configured" in text
+    assert "none: no provider used here tells its balance" in text
 
 
 # === Settings ===
@@ -343,6 +343,25 @@ def test_a_failed_query_is_shown_without_the_key(billing_key):
     ((_, shown),) = usage.balances(billing_key, [], queries)
     assert shown.startswith("not read: refused for")
     assert SECRET not in shown
+
+
+def test_a_short_key_does_not_garble_the_message(monkeypatch):
+    # Local Devin review on #143: "a" replaced in every word.
+    monkeypatch.setenv("TT_SHORT", "a")
+    queries, _ = fake_queries(error="request failed")
+    ((_, shown),) = usage.balances(
+        {"deepgram_billing_key_env": "TT_SHORT"}, [], queries
+    )
+    assert shown.startswith("not read: request failed")
+
+
+def test_a_bug_in_a_query_is_one_line(billing_key):
+    def broken(key, timeout, project=None):
+        raise KeyError("projects")
+
+    assert usage.balances(billing_key, [], {"deepgram": broken}) == [
+        ("Deepgram", "not read: KeyError")
+    ]
 
 
 def test_a_failing_key_command_is_shown(tmp_path):

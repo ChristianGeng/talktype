@@ -319,7 +319,7 @@ def render(data: dict, balances: list[tuple[str, str]] | None, days: int = DAYS)
         lines.append("")
         lines.append("Balances")
         if not balances:
-            lines.append("  none configured (usage.deepgram_billing_key_command, ...)")
+            lines.append("  none: no provider used here tells its balance")
         for label, shown in balances:
             lines.append(f"  {label:<12} {shown}")
     return "\n".join(lines)
@@ -406,7 +406,10 @@ def query(
     try:
         return queries[name](secret, **kwargs)
     except balance.BalanceError as e:
-        raise balance.BalanceError(str(e).replace(secret, "[redacted]")) from None
+        message = str(e)
+        if len(secret) >= 8:  # a short one would garble the words, not hide a key
+            message = message.replace(secret, "[redacted]")
+        raise balance.BalanceError(message) from None
 
 
 def balances(
@@ -426,6 +429,8 @@ def balances(
                 shown.append((label, str(query(name, checked, queries))))
             except balance.BalanceError as e:
                 shown.append((label, f"not read: {e}"))
+            except Exception as e:  # a bug: one line, not a traceback mid-report
+                shown.append((label, f"not read: {type(e).__name__}"))
         elif name in used:
             command_key = KEY_SETTINGS[name][0]
             shown.append((label, f"set {SECTION}.{command_key} to see it"))
