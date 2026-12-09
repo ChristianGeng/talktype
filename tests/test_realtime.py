@@ -585,3 +585,9 @@ def test_a_refusal_when_entering_the_connection_still_counts_as_refused(monkeypa
         realtime.connect("wss://api.openai.com/v1/realtime?intent=transcription", "sk-x")
     assert error.value.refused
     assert str(error.value) == "wss://api.openai.com/v1/realtime answered HTTP 401"
+
+
+def test_control_characters_in_an_error_become_spaces():
+    tr = realtime.Transcript()
+    tr.feed({"type": "error", "error": {"message": "bad\x1b[2Jthing", "code": "c\n"}})
+    assert tr.error == "bad [2Jthing (c )"

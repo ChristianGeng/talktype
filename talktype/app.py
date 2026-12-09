@@ -2470,6 +2470,8 @@ class RealtimeSession:
             audio = self._resampler.feed(np.concatenate(chunks).flatten())
             if len(audio):
                 for event in self._appends(realtime.pcm16(audio)):
+                    if self.failure is not None:  # the rest of a backlog stays here
+                        return
                     self._conn.send(event)
                 self._sent(len(audio) / self.RATE)
 
@@ -2593,6 +2595,7 @@ class MistralRealtimeSession(RealtimeSession):
 
     def __init__(self):
         self._pause = streaming.Pause(NUMBER_PAUSE_S)  # audio sent without words
+        self._sent_at = 0.0  # when audio last went out, or the session was set up
         super().__init__()
 
     def _url(self) -> str:
@@ -2602,6 +2605,7 @@ class MistralRealtimeSession(RealtimeSession):
         return mistral_realtime.Transcript()
 
     def _setup(self) -> dict:
+        self._sent_at = time.monotonic()
         return mistral_realtime.session_update(
             config.mistral_realtime_delay_ms, config.language, self._prompt()
         )
@@ -2621,6 +2625,10 @@ class MistralRealtimeSession(RealtimeSession):
             self._pause.heard(0.0, words=True)
 
     def _sent(self, seconds: float):
+        # Audio recorded while connecting goes out at once, faster than the
+        # model hears it: it counts only as long as sending took.
+        now = time.monotonic()
+        seconds, self._sent_at = min(seconds, now - self._sent_at), now
         with self._changed:
             if self._ended or not self._pause.heard(seconds, words=False):
                 return

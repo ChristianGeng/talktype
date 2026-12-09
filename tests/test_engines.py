@@ -442,6 +442,7 @@ def test_without_faster_whisper_or_a_key_the_mistral_error_says_both():
         True, "mistral-realtime", "api", only("realtime"), api_url="https://api.mistral.ai/v1/audio/transcriptions"
     )
     assert choice.error.startswith("stream_engine mistral-realtime needs an API key")
+    assert "\nfaster-whisper is not installed" in choice.error
 
 
 def test_mistral_realtime_is_a_cloud_stream_engine_only():

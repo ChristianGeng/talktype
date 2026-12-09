@@ -946,7 +946,8 @@ transcription:
   vocabulary goes along as `context_bias` (up to 100 terms). Routes,
   undo, history and the re-paste key work as with Nemotron; line breaks
   in the answer become spaces.
-- **Model.** `mistral_realtime_model` is separate from `api_model`, which
+- **Model.** `mistral_realtime_model` (`--mistral-realtime-model`) is
+  separate from `api_model`, which
   the retry uses (`voxtral-mini-transcribe-3`, Mistral's batch model).
 
 A failed stream (no network, the key refused, a server error, or the rest

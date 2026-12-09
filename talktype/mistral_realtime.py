@@ -129,11 +129,13 @@ class Transcript:
                 return []
             self.final_commit = "answered"
             final = clean(event.get("text"))
-            written = self.text.strip()
+            # The deltas as written, a space they end with included: the
+            # rest then starts after it, not with a second one.
+            written = self.text.lstrip()
             rest = ""
-            if written and final.strip().startswith(written):
+            if written.strip() and final.strip().startswith(written):
                 rest = final.strip()[len(written) :]
-            elif not written:
+            elif not written.strip():
                 rest = final.strip()
             self.text += rest
             return [(rest, True)]
@@ -159,7 +161,8 @@ class Transcript:
 
 def _reason(error) -> str:
     """An error object's message, for the log, with anything that looks
-    like a key cut out. `message` may be text or an object with `detail`."""
+    like a key cut out and control characters as spaces (it goes to the
+    terminal). `message` may be text or an object with `detail`."""
     if not isinstance(error, dict):
         return "unknown error"
     message = error.get("message")
@@ -168,4 +171,5 @@ def _reason(error) -> str:
     message = str(message or "unknown error")
     message = _KEY_LIKE.sub("[redacted]", message)
     code = error.get("code")
-    return f"{message} ({code})" if code is not None else message
+    text = f"{message} ({code})" if code is not None else message
+    return clean(text)

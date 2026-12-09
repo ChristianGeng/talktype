@@ -171,3 +171,17 @@ def test_flush_writes_nothing_as_every_delta_is_written():
     tr = m.Transcript()
     tr.handle(delta("Half"))
     assert tr.flush() == ""
+
+
+def test_done_after_deltas_ending_in_a_space_adds_no_second_one():
+    tr = m.Transcript()
+    tr.handle(delta("Please"))
+    tr.handle(delta(" send"))
+    tr.handle(delta(" "))
+    assert tr.feed(done("Please send 22.")) == [("22.", True)]
+
+
+def test_control_characters_in_an_error_become_spaces():
+    tr = m.Transcript()
+    tr.feed({"type": "error", "error": {"message": "bad\x1b[2Jthing\n", "code": "x\x07"}})
+    assert tr.error == "bad [2Jthing  (x )"

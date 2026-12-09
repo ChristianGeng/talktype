@@ -280,7 +280,8 @@ def _reason(error) -> str:
     message = str(error.get("message") or error.get("type") or "unknown error")
     message = _KEY_LIKE.sub("sk-[redacted]", message)
     code = error.get("code")
-    return f"{message} ({code})" if code else message
+    # Control characters as spaces: the message goes to the terminal.
+    return clean(f"{message} ({code})" if code else message)
 
 
 def redacted(url: str) -> str:

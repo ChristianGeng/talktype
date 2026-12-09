@@ -176,18 +176,27 @@ def test_the_replacements_apply(api):
     ]
 
 
+def speak(seconds):
+    """Record `seconds` of audio as the microphone does: in real time."""
+    for _ in range(round(seconds / 0.05)):
+        add_audio(0.05)
+        time.sleep(0.05)
+
+
+def connected(api):
+    wait_for(lambda: api.conn.sent)  # set up: the pause counts from here
+
+
 def test_a_number_is_written_after_a_pause_while_recording(api, monkeypatch):
     monkeypatch.setattr(t, "numbers", numerals.Numerals("en"))
     session = t.MistralRealtimeSession()
+    connected(api)
     api.conn.push(delta("I owe you twenty"))
     wait_for(lambda: typed(api) == " I owe you")  # twenty waits: twenty two?
-    add_audio(0.5)
-    time.sleep(4 * t.REALTIME_SEND_S)
+    speak(0.5)
     assert typed(api) == " I owe you"  # half a second is no pause yet
-    add_audio(0.6)
-    wait_for(
-        lambda: typed(api) == " I owe you 20"
-    )  # the pause: written, still recording
+    speak(0.6)
+    wait_for(lambda: typed(api) == " I owe you 20")  # the pause: written, still recording
     api.conn.at_commit = [done("I owe you twenty")]
     session.finish()
     assert typed(api) == " I owe you 20"
@@ -196,17 +205,72 @@ def test_a_number_is_written_after_a_pause_while_recording(api, monkeypatch):
 def test_words_end_the_pause(api, monkeypatch):
     monkeypatch.setattr(t, "numbers", numerals.Numerals("en"))
     session = t.MistralRealtimeSession()
-    add_audio(0.8)  # silence before speaking counts for nothing then
-    wait_for(lambda: len(api.conn.audio()) == 0.8 * 16000)
+    connected(api)
+    speak(0.8)  # silence before speaking counts for nothing then
     api.conn.push(delta("twenty"))
-    add_audio(0.5)
-    wait_for(lambda: len(api.conn.audio()) == 1.3 * 16000)
-    time.sleep(4 * t.REALTIME_SEND_S)
+    wait_for(lambda: session._transcript.text == "twenty")
+    speak(0.5)
+    time.sleep(2 * t.REALTIME_SEND_S)
     assert typed(api) == ""  # held: 0.5 s since the words
     api.conn.push(delta(" two"))
     api.conn.at_commit = [done("twenty two")]
     session.finish()
     assert typed(api) == " 22"
+
+
+def test_audio_recorded_while_connecting_is_no_pause(api, monkeypatch):
+    monkeypatch.setattr(t, "numbers", numerals.Numerals("en"))
+    gate = threading.Event()
+    connect = t.realtime.connect
+
+    def slow_connect(url, key, timeout=10):
+        gate.wait(5)
+        return connect(url, key)
+
+    monkeypatch.setattr(t.realtime, "connect", slow_connect)
+    session = t.MistralRealtimeSession()
+    api.conn.push(delta("I owe you twenty"))  # read right after the set-up
+    add_audio(3.0)
+    gate.set()
+    wait_for(lambda: len(api.conn.audio()) == 3 * 16000)  # the backlog went out at once
+    time.sleep(2 * t.REALTIME_SEND_S)
+    assert typed(api) == " I owe you"  # the model has not heard it yet
+    api.conn.push(delta(" two"))
+    api.conn.at_commit = [done("I owe you twenty two")]
+    session.finish()
+    assert typed(api) == " I owe you 22"
+
+
+def test_a_failure_stops_a_backlog_going_out(api, monkeypatch):
+    gate = threading.Event()
+    connect = t.realtime.connect
+
+    def slow_connect(url, key, timeout=10):
+        gate.wait(5)
+        return connect(url, key)
+
+    monkeypatch.setattr(t.realtime, "connect", slow_connect)
+    session = t.MistralRealtimeSession()
+    send = api.conn.send
+
+    def failing_after_one_append(event):
+        send(event)
+        if event["type"] == "input_audio.append":
+            session._fail("connection lost: ConnectionClosedError")
+
+    api.conn.send = failing_after_one_append
+    add_audio(3.0)  # three messages
+    gate.set()
+    session.finish()
+    assert [e["type"] for e in api.conn.sent].count("input_audio.append") == 1
+
+
+def test_a_space_ending_the_deltas_is_not_doubled_by_done(api):
+    session = t.MistralRealtimeSession()
+    api.conn.push(delta("Please"), delta(" send"), delta(" "))
+    api.conn.at_commit = [done("Please send 22.")]
+    assert session.finish() == "Please send 22."
+    assert typed(api) == " Please send 22."
 
 
 def test_done_adds_what_the_deltas_missed(api):
