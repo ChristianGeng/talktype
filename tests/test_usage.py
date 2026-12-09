@@ -645,3 +645,17 @@ def test_a_named_profile_that_is_missing_is_an_error(home, tmp_path, capsys):
     assert usage.load_config(environ={}) == {}  # profile.yaml is optional
     assert usage.main(["--profile", missing], today=TODAY, queries={}) == 1
     assert "Balances not read: config: profile" in capsys.readouterr().out
+
+
+def test_an_unreadable_usage_file_is_one_line(home, usage_file_of_the_test, capsys):
+    # Local Devin review on #143: a directory in its place gave a traceback.
+    usage_file_of_the_test.mkdir(parents=True)
+    assert usage.main(["--no-balance"], today=TODAY) == 1
+    assert capsys.readouterr().err.startswith("talktype-usage: can't read ")
+
+
+def test_settings_are_stripped():
+    # Local Devin review on #143: " abc " went to Deepgram as is.
+    assert usage.settings({"usage": {"deepgram_project": " abc "}}) == {
+        "deepgram_project": "abc"
+    }

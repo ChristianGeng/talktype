@@ -342,7 +342,7 @@ def settings(config: Mapping) -> dict:
                 continue
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{SECTION}.{key} must be text, got {value!r}")
-            checked[key] = value
+            checked[key] = value.strip()
         elif key == "low_balance":
             checked[key] = _thresholds(value)
         else:
@@ -559,7 +559,12 @@ def main(argv=None, today: dt.date | None = None, queries=balance.QUERIES) -> in
     args = parser().parse_args(argv)
     if args.days < 1:
         parser().error("--days must be 1 or more")
-    data = summary(read(), today or dt.date.today(), args.days)
+    try:
+        records = read()
+    except OSError as e:  # a directory in its place, no permission
+        print(f"talktype-usage: can't read {usage_file()}: {e.strerror or e}", file=sys.stderr)
+        return 1
+    data = summary(records, today or dt.date.today(), args.days)
     shown = None
     problem = None
     if not args.no_balance:
