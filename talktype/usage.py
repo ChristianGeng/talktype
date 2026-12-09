@@ -112,7 +112,7 @@ def record(
     if entry.location == "local":
         model = None
     usd, source = price(entry, overrides, model, language)
-    when = (now or dt.datetime.now()).astimezone()
+    when = now if now is not None and now.tzinfo else (now or dt.datetime.now()).astimezone()
     return {
         "time": when.isoformat(timespec="seconds"),
         "kind": kind,
@@ -140,13 +140,16 @@ def append(entry: dict, path: Path | None = None) -> None:
     except OSError:
         pass
     data = (json.dumps(entry) + "\n").encode("utf-8")
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    # Not through a link someone else may have placed there.
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, 0o600)
     try:
         if hasattr(os, "fchmod"):  # not on Windows
             os.fchmod(fd, 0o600)
         if not _ends_a_line(path):
             data = b"\n" + data
-        os.write(fd, data)
+        while data:  # a short write goes on with the rest
+            data = data[os.write(fd, data) :]
     finally:
         os.close(fd)
 
@@ -166,7 +169,10 @@ def _ends_a_line(path: Path) -> bool:
 def _number(value) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    value = float(value)
+    try:
+        value = float(value)
+    except OverflowError:  # an int too large for a float
+        return None
     return value if math.isfinite(value) and value >= 0 else None
 
 
@@ -185,7 +191,14 @@ def valid(entry) -> dict | None:
     usd = entry.get("usd_per_min")
     if usd is not None and _number(usd) is None:
         return None
-    return entry
+    if not isinstance(entry.get("price", ""), (str, type(None))):
+        return None
+    # The numbers as floats, so the sums never meet an int too large for one.
+    return {
+        **entry,
+        "seconds": _number(entry["seconds"]),
+        "usd_per_min": None if usd is None else _number(usd),
+    }
 
 
 def read(path: Path | None = None) -> list[dict]:
@@ -467,11 +480,13 @@ def config_dir() -> Path:
 
 
 def load_config(
-    directory: Path | None = None, environ: Mapping[str, str] = os.environ
+    directory: Path | None = None,
+    environ: Mapping[str, str] = os.environ,
+    profile: str | None = None,
 ) -> dict:
     """config.yaml with the profile merged, as the app reads them:
-    $TALKTYPE_PROFILE (a path, or `none`), else profile.yaml if present.
-    ValueError if either can't be read."""
+    `profile` (--profile: a path, or `none`), else $TALKTYPE_PROFILE, else
+    profile.yaml if present. ValueError if either can't be read."""
     directory = directory or config_dir()
     config: dict = {}
     path = directory / "config.yaml"
@@ -482,7 +497,7 @@ def load_config(
             raise ValueError(f"{path} can't be read: {e}") from None
         if not isinstance(config, dict):
             raise ValueError(f"{path} must be a mapping")
-    chosen = environ.get("TALKTYPE_PROFILE")
+    chosen = profile if profile is not None else environ.get("TALKTYPE_PROFILE")
     if chosen is not None and chosen.strip().lower() in ("", "none"):
         return config
     profile_path = Path(chosen).expanduser() if chosen else directory / "profile.yaml"
@@ -514,6 +529,11 @@ def parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--no-balance", action="store_true", help="don't ask the providers")
     p.add_argument("--json", action="store_true", help="print JSON")
+    p.add_argument(
+        "--profile",
+        metavar="PATH",
+        help="the profile TalkType runs with, if started with --profile (none: no profile)",
+    )
     return p
 
 
@@ -526,7 +546,7 @@ def main(argv=None, today: dt.date | None = None, queries=balance.QUERIES) -> in
     problem = None
     if not args.no_balance:
         try:
-            config = load_config()
+            config = load_config(profile=args.profile)
             checked = settings(config)
         except ValueError as e:
             problem = f"config: {e}"

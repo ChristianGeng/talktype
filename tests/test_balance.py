@@ -1,5 +1,6 @@
 """Provider balances through fake HTTP (#138): nothing reaches the network."""
 
+import argparse
 import pytest
 import requests
 
@@ -21,11 +22,16 @@ class Response:
 
 
 def fake(answers):
-    """A `requests.get` answering by URL; records (url, headers, timeout)."""
+    """A `requests.get` answering by URL; records (url, headers, timeout),
+    the headers as the request's auth sets them. No header may go as
+    `headers=` (netrc would replace it), and no redirect is followed."""
     calls = []
 
-    def get(url, headers, timeout):
-        calls.append((url, headers, timeout))
+    def get(url, auth, timeout, allow_redirects):
+        assert allow_redirects is False
+        request = argparse.Namespace(headers={})
+        auth(request)
+        calls.append((url, request.headers, timeout))
         answer = answers[url]
         if isinstance(answer, Exception):
             raise answer
@@ -107,6 +113,8 @@ def test_deepgram_names_each_of_several_projects():
     [
         ({PROJECTS: Response({}, 403)}, "the key was refused (HTTP 403)"),
         ({PROJECTS: Response({}, 500)}, "HTTP 500"),
+        # A redirect would take the key elsewhere: refused, not followed.
+        ({PROJECTS: Response({}, 302)}, "HTTP 302"),
         ({PROJECTS: Response(ValueError("no json"))}, "not JSON"),
         (
             {PROJECTS: requests.ConnectionError(f"to {KEY}")},
@@ -150,3 +158,22 @@ def test_openai_and_mistral_have_no_query_but_a_console():
     assert set(balance.QUERIES) == {"deepgram", "elevenlabs"}
     assert set(balance.CONSOLE_ONLY) == {"openai", "mistral"}
     assert all(url.startswith("https://") for url in balance.CONSOLE_ONLY.values())
+
+
+def test_a_redirect_from_elevenlabs_is_refused():
+    get = fake({SUBSCRIPTION: Response({}, 307)})
+    with pytest.raises(BalanceError, match="HTTP 307"):
+        balance.elevenlabs(KEY, get=get)
+
+
+def test_the_real_requests_call_takes_auth_and_no_redirects(monkeypatch):
+    seen = {}
+
+    def get(url, **kwargs):
+        seen.update(kwargs)
+        return Response({"character_count": 1, "character_limit": 2})
+
+    monkeypatch.setattr(balance.requests, "get", get)
+    balance.elevenlabs(KEY, get=balance.requests.get)
+    assert set(seen) == {"auth", "timeout", "allow_redirects"}
+    assert seen["allow_redirects"] is False

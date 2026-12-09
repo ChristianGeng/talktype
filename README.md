@@ -569,6 +569,7 @@ talktype-usage               # the last 7 days and every month, then the balance
 talktype-usage --days 30     # the last 30 days
 talktype-usage --no-balance  # no network: the counts alone
 talktype-usage --json        # the same as JSON
+talktype-usage --profile PATH  # the balance keys of that profile, as talktype --profile
 ```
 
 ```
@@ -595,8 +596,9 @@ Balances
   then. A cloud stream counts the audio it sent; an API request the
   recording it sent, once the API answered. Streaming and an API final
   pass or retry in one dictation are two lines. Local engines (Whisper,
-  Parakeet, Nemotron, a server on this machine) count as free. The file
-  holds no key and no text.
+  Parakeet, Nemotron, a server on this machine) count as free, one line
+  per dictation (a local stream and its local final pass are one), and a
+  local retry is a line of its own. The file holds no key and no text.
 - **Not counted:** dictations from before this feature (the file starts
   with the first dictation after the update), and API requests that
   failed (a cloud stream that fails counts the audio it sent).
@@ -643,7 +645,12 @@ Balances
 - **Low balance.** With `low_balance`, TalkType asks once at start, in
   the background (a short timeout; the start never waits for it), and
   prints a warning for each balance below its threshold, or one it
-  could not read.
+  could not read. So the billing key's command runs at start too (a
+  locked password store may ask for its passphrase then); leave
+  `low_balance` unset to run it only for `talktype-usage`.
+- **Another profile.** `talktype-usage` reads `config.yaml` and the
+  profile as TalkType does (`TALKTYPE_PROFILE`, else `profile.yaml`); for a
+  TalkType started with `--profile PATH`, pass the same `--profile PATH`.
 
 ### Profiles
 

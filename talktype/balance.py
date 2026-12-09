@@ -50,13 +50,20 @@ Get = Callable[..., requests.Response]
 
 
 def _json(get: Get, url: str, headers: dict, timeout: float, what: str):
+    # The key as auth, not a header: requests would replace an Authorization
+    # header with matching ~/.netrc credentials. No redirects: requests
+    # would carry a custom header such as xi-api-key to any host.
+    def auth(request):
+        request.headers.update(headers)
+        return request
+
     try:
-        resp = get(url, headers=headers, timeout=timeout)
+        resp = get(url, auth=auth, timeout=timeout, allow_redirects=False)
     except requests.RequestException as e:
         raise BalanceError(f"{what}: request failed ({type(e).__name__})") from None
     if resp.status_code in (401, 403):
         raise BalanceError(f"{what}: the key was refused (HTTP {resp.status_code})")
-    if resp.status_code >= 400:
+    if resp.status_code >= 300:
         raise BalanceError(f"{what}: HTTP {resp.status_code}")
     try:
         return resp.json()

@@ -1509,7 +1509,8 @@ def record_dictation(audio: np.ndarray, live) -> None:
             record_usage("stream", stream_entry(), live.seconds_sent)
         elif live is not None:
             record_usage("stream", stream_entry(), len(audio) / SAMPLE_RATE)
-        elif not uses_api_after_stop():
+        elif not uses_api_after_stop() and len(audio) >= SAMPLE_RATE * 0.5 and has_speech(audio):
+            # Only what transcribe() passes to the engine: not a short or silent take.
             record_usage("final", capabilities.ENTRIES[config.final_engine], len(audio) / SAMPLE_RATE)
     except Exception as e:
         log_stream_safely(f"usage not recorded: {type(e).__name__}: {e}")
@@ -1564,6 +1565,8 @@ def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = Non
                 raise
             log_stream(f"API failed ({e}); final pass with local Whisper instead")
             engine = "whisper"
+            if not getattr(config, "stream", False):  # streaming counted the dictation already
+                record_usage("final", capabilities.ENTRIES["whisper"], len(audio) / SAMPLE_RATE)
     if engine == "api":
         pass
     elif engine == "parakeet":
@@ -2636,11 +2639,14 @@ class RealtimeSession:
         if chunks:
             audio = self._resampler.feed(np.concatenate(chunks).flatten())
             if len(audio):
-                for event in self._appends(realtime.pcm16(audio)):
+                events = self._appends(realtime.pcm16(audio))
+                for event in events:
                     if self.failure is not None:  # the rest of a backlog stays here
                         return
                     self._conn.send(event)
-                self.seconds_sent += len(audio) / self.RATE
+                    # Counted per message: what went out before a failure
+                    # was heard, and is billed (#138).
+                    self.seconds_sent += len(audio) / self.RATE / len(events)
                 self._sent(len(audio) / self.RATE)
 
     def _receive(self):
@@ -3441,6 +3447,7 @@ def create_retry_handler(retry_key):
                         audio, language=config.language, hotwords=hotwords
                     )
                     text = " ".join(seg.text for seg in segments).strip()
+                    record_usage("retry", capabilities.ENTRIES["whisper"], len(audio) / SAMPLE_RATE)
 
                 # Only a kept recording is retried, and it was loud: a short
                 # "Thank you." from the API is what was said.

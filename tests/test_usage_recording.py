@@ -18,7 +18,7 @@ if not os.environ.get("DISPLAY"):
     )
 
 from test_final_api import URL, Response, api  # noqa: E402,F401
-from test_nemotron_pending import LOUD, PendingHistory, run  # noqa: E402,F401
+from test_nemotron_pending import LOUD, QUIET, PendingHistory, run  # noqa: E402,F401
 from test_realtime_session import EMPTY_COMMIT, turn  # noqa: E402
 from test_realtime_session import api as realtime_api  # noqa: E402,F401
 from test_replacements_session import add_audio, env  # noqa: E402,F401
@@ -231,3 +231,87 @@ def test_the_start_checks_the_balance_after_the_banner():
         < source.index("usage.warn_at_start(")
         < source.index("load_whisper_model()")
     )
+
+
+# Review findings on #143
+
+
+class LocalWhisper:
+    def transcribe(self, audio, **kw):
+        import argparse
+
+        return [argparse.Namespace(text=" local words")], None
+
+
+def test_a_local_retry_is_counted(env, monkeypatch, usage_file_of_the_test):  # noqa: F811
+    quiet(monkeypatch)
+    t.history.pending = t.to_wav(LOUD).read()
+    monkeypatch.setattr(t, "whisper_model", LocalWhisper())
+    monkeypatch.setattr(t, "hotwords", None, raising=False)
+    monkeypatch.setattr(t, "state", t.State.IDLE)
+    monkeypatch.setattr(t, "get_active_window", lambda: None)
+    t.create_retry_handler("scroll_lock")("scroll_lock").join(5)
+    (line,) = records(usage_file_of_the_test)
+    assert (line["kind"], line["engine"], line["usd_per_min"]) == (
+        "retry",
+        "whisper",
+        0.0,
+    )
+    assert line["seconds"] == pytest.approx(2.0, abs=0.01)
+
+
+@pytest.mark.parametrize("audio", [QUIET, LOUD[: t.SAMPLE_RATE // 4]])
+def test_a_silent_or_short_local_take_is_not_counted(
+    env,
+    monkeypatch,
+    usage_file_of_the_test,
+    audio,  # noqa: F811
+):
+    monkeypatch.setattr(t, "whisper_model", LocalWhisper())
+    quiet(monkeypatch)
+    t.transcribe_and_paste(audio)
+    assert records(usage_file_of_the_test) == []
+
+
+def test_whisper_after_a_failed_api_final_pass_is_counted(
+    api,
+    env,
+    monkeypatch,
+    usage_file_of_the_test,  # noqa: F811
+):
+    def down(*a, **kw):
+        raise ConnectionError("no network")
+
+    env.config.stream = False
+    monkeypatch.setattr(t.requests, "post", down)
+    monkeypatch.setattr(t, "whisper_model", LocalWhisper())
+    monkeypatch.setattr(t, "hotwords", None, raising=False)
+    quiet(monkeypatch)
+    t.transcribe_and_paste(LOUD)
+    assert [(r["kind"], r["engine"]) for r in records(usage_file_of_the_test)] == [
+        ("final", "whisper")
+    ]
+
+
+def test_a_stream_failing_inside_a_backlog_counts_what_went_out(env):  # noqa: F811
+    from talktype import realtime
+
+    session = t.RealtimeSession.__new__(t.RealtimeSession)
+    session._fed, session.seconds_sent, session.failure = 0, 0.0, None
+    session._resampler = realtime.Resampler(t.SAMPLE_RATE, session.RATE)
+    session._appends = lambda pcm: ["a", "b", "c", "d"]
+    session._sent = lambda seconds: None
+
+    class Conn:
+        sent = 0
+
+        def send(self, event):
+            self.sent += 1
+            if self.sent == 2:
+                session.failure = "gone"
+
+    session._conn = Conn()
+    add_audio(1.0)
+    session._send_new()
+    # Two of four messages of about a second of audio went out.
+    assert session.seconds_sent == pytest.approx(0.5, abs=0.01)

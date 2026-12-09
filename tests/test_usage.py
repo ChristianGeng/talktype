@@ -529,3 +529,74 @@ def test_the_module_runs_as_a_script(home, usage_file_of_the_test):
     )
     assert done.returncode == 0
     assert "No dictations counted yet" in done.stdout
+
+
+# === Review findings ===
+
+
+def test_the_time_keeps_its_offset_whatever_the_machine_zone(monkeypatch):
+    # CI runs in UTC: a given time must not be converted to it.
+    import time
+
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    try:
+        line = usage.record("final", ENTRIES["whisper"], 1, None, None, {}, WHEN)
+        assert line["time"] == "2026-12-09T10:11:12+01:00"
+        now = usage.record("final", ENTRIES["whisper"], 1, None, None, {})
+        assert now["time"].endswith("+00:00")
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+def test_append_does_not_follow_a_link(tmp_path):
+    target = tmp_path / "elsewhere"
+    target.write_text("")
+    path = tmp_path / "cache" / "usage.jsonl"
+    path.parent.mkdir()
+    path.symlink_to(target)
+    with pytest.raises(OSError):
+        usage.append(rec(), path)
+    assert target.read_text() == ""
+
+
+def test_a_short_write_goes_on_with_the_rest(tmp_path, monkeypatch):
+    real = os.write
+    monkeypatch.setattr(usage.os, "write", lambda fd, data: real(fd, data[:5]))
+    path = tmp_path / "usage.jsonl"
+    usage.append(rec(seconds=7), path)
+    monkeypatch.undo()
+    assert [r["seconds"] for r in usage.read(path)] == [7]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"price": ["2026-12"]},
+        {"price": {"a": 1}},
+        {"seconds": 10**400},
+        {"usd_per_min": 10**400},
+    ],
+)
+def test_malformed_numbers_and_prices_are_skipped(tmp_path, change):
+    path = tmp_path / "usage.jsonl"
+    path.write_text(json.dumps({**rec(), **change}) + "\n" + json.dumps(rec()) + "\n")
+    records = usage.read(path)
+    assert len(records) == 1
+    usage.summary(records, TODAY)  # no TypeError, no OverflowError
+
+
+def test_the_command_takes_the_profile_talktype_runs_with(
+    home, capsys, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("TT_BILLING", SECRET)
+    profile = tmp_path / "chosen.yaml"
+    profile.write_text("usage:\n  deepgram_billing_key_env: TT_BILLING\n")
+    queries, asked = fake_queries()
+    usage.main(["--profile", str(profile)], today=TODAY, queries=queries)
+    assert asked and "$172.54" in capsys.readouterr().out
+    assert (
+        usage.load_config(environ={"TALKTYPE_PROFILE": str(profile)}, profile="none")
+        == {}
+    )
