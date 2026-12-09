@@ -423,6 +423,9 @@ def test_the_price_comes_from_the_config_else_the_default():
         ({"openai-api": True}, "must be a finite number >= 0"),
         ({"openai-api": float("nan")}, "must be a finite number >= 0"),
         ({"openai-api": float("inf")}, "must be a finite number >= 0"),
+        ({"openai-api": 10**400}, "must be a finite number >= 0"),
+        ({"openai-api": None}, "must be a finite number >= 0"),
+        ({"openai-api": "0.5"}, "must be a finite number >= 0"),
     ],
 )
 def test_a_bad_price_is_a_config_error(given, message):
@@ -565,6 +568,10 @@ def test_a_cloud_engine_on_this_machine_is_local_and_free():
         assert capabilities.cost_per_min(setup.stream, config) == 0
         default = {"transcription": {"streaming": True, "stream_engine": engine}}
         assert capabilities_for(default).stream.location == "cloud"
+        # Not a WebSocket URL: the app refuses it; nothing local about it.
+        other = {"transcription": {"streaming": True, "stream_engine": engine,
+                                   key: "http://127.0.0.1:9000/v1"}}
+        assert capabilities_for(other).stream.location == "cloud"
 
 
 def test_the_model_and_language_come_from_the_config():

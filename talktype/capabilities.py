@@ -67,7 +67,9 @@ class Capability:
     languages: tuple[str, ...] | None
     detects_language: bool  # without transcription.language
     # What is sent instead of a language when none is set, if anything
-    # (Deepgram's `multi`); None: the language is left out.
+    # (Deepgram's `multi`) that the config could set as a language too;
+    # None: the language is left out, or (Nemotron) the model's own
+    # auto-detect slot is used.
     auto_language: str | None
     # USD per minute of audio as of PRICE_DATE with the default model;
     # 0 for local, None if unknown.
@@ -269,6 +271,13 @@ STREAM_URLS = {
 }
 
 
+def _scheme(url: str | None) -> str:
+    try:
+        return urllib.parse.urlsplit(url or "").scheme.lower()
+    except ValueError:
+        return ""
+
+
 def _host(url: str | None) -> str:
     try:
         return (urllib.parse.urlsplit(url or "").hostname or "").lower()
@@ -355,7 +364,8 @@ def _entry(engine: str, trans: Mapping, api_url: str | None) -> Capability:
             entry = dataclasses.replace(entry, vocabulary_hint=None)
     if engine in STREAM_URLS:
         key, default = STREAM_URLS[engine]
-        if _host(trans.get(key) or default) in LOCAL_HOSTS:  # ws:// to this machine
+        url = trans.get(key) or default
+        if _scheme(url) in ("ws", "wss") and _host(url) in LOCAL_HOSTS:  # a server here
             entry = _on_this_machine(entry)
     return entry
 
@@ -387,8 +397,8 @@ def capabilities_for(
     (key_set(config)) and `failed` (engines that failed to load, as
     engines.choose takes them) for the engines a start here runs.
     ValueError for an engine name the app refuses, or nothing to run.
-    Other values are taken as parse_args accepted them (it refuses a
-    non-text api_url, model or key setting before this matters).
+    Other values are taken as valid: parse_args refuses most bad ones
+    (a non-text api_url, a stream URL other than wss://) before a start.
     """
     trans = config.get("transcription") or {}
     stream_engine = trans.get("stream_engine")
@@ -441,11 +451,16 @@ def cost_overrides(config: Mapping) -> dict[str, float]:
             raise ValueError(
                 f"{CONFIG_KEY}: unknown engine {name!r}; one of {', '.join(ENTRIES)}"
             )
-        if isinstance(price, bool) or not isinstance(price, (int, float)) or not math.isfinite(price) or price < 0:
+        try:  # an int too large for a float is not finite either
+            ok = isinstance(price, (int, float)) and not isinstance(price, bool)
+            price = float(price) if ok else None
+        except OverflowError:
+            price = None
+        if price is None or not math.isfinite(price) or price < 0:
             raise ValueError(
-                f"{CONFIG_KEY}.{name} must be a finite number >= 0, got {price!r}"
+                f"{CONFIG_KEY}.{name} must be a finite number >= 0, got {given[name]!r}"
             )
-        prices[name] = float(price)
+        prices[name] = price
     return prices
 
 
