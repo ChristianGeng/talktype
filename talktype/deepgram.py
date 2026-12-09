@@ -41,8 +41,10 @@ RATE = 16000  # linear16 at the rate TalkType records: no resampling
 # One binary message per second of audio at most: a backlog after a slow
 # connect goes out in pieces, as for Mistral.
 MEDIA_BYTES = RATE * 2
-# "Focus on the most important 20-50 terms" (500 tokens at most).
+# "Focus on the most important 20-50 terms"; at most 500 tokens in all,
+# which 1000 characters stay well under (a token is a few characters).
 KEYTERMS = 50
+KEYTERM_CHARS = 1000
 # Fixed by how TalkType sends the audio and reads the answer: a URL's own
 # value for these is replaced.
 FIXED = {
@@ -81,7 +83,7 @@ def _with(base: str, fixed: dict, defaults: dict, keyterms: list[str]) -> str:
     given = {k for k, _ in query}
     query += [(k, v) for k, v in defaults.items() if k not in given]
     query += list(fixed.items())
-    query += [("keyterm", term) for term in keyterms[:KEYTERMS]]
+    query += [("keyterm", term) for term in keyterms]
     return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
 
 
@@ -91,7 +93,19 @@ def stream_url(
     """The WebSocket URL: model, language, the audio format and the defaults
     in the query, the URL's other parameters kept."""
     fixed = {"model": model, "language": language(code), **FIXED}
-    return _with(base, fixed, DEFAULTS, list(keyterms or []))
+    return _with(base, fixed, DEFAULTS, keyterms_that_fit(keyterms or []))
+
+
+def keyterms_that_fit(terms: list[str]) -> list[str]:
+    """Whole terms in their order, at most KEYTERMS and KEYTERM_CHARS in all:
+    the first ones listed are the ones kept."""
+    kept, chars = [], 0
+    for term in terms[:KEYTERMS]:
+        chars += len(term)
+        if chars > KEYTERM_CHARS:
+            break
+        kept.append(term)
+    return kept
 
 
 def media(pcm: bytes) -> list[bytes]:
@@ -119,8 +133,10 @@ class Transcript:
 
     Final results (is_final) are never revised and come in order, one per
     stretch of audio: each is written as it arrives, a space before it.
-    Interim results are kept in `interim` for the Emacs tail. A pause ends
-    a turn (speech_final, or UtteranceEnd), which releases a held number.
+    Interim results are kept in `interim` for the Emacs tail. UtteranceEnd
+    (utterance_end_ms, a second without words, as long as the pause after
+    which the other engines release a held number) ends a turn; speech_final
+    does not: endpointing fires after 300 ms, within "twenty ... two".
     The Metadata after CloseStream ends the transcript. Same interface as
     `realtime.Transcript`.
     """
@@ -140,10 +156,7 @@ class Transcript:
                 self.interim = text
                 return []
             self.interim = ""
-            ends = bool(event.get("speech_final"))
-            if text:
-                return [(" " + text, ends)]
-            return [("", True)] if ends else []
+            return [(" " + text, False)] if text else []
         if kind == "UtteranceEnd":
             return [("", True)]
         if kind == "Metadata" and self.final_commit == "sent":
@@ -199,7 +212,7 @@ def listen_url(
     """The pre-recorded request's URL: model, language and smart_format in the
     query, the URL's other parameters kept. The WAV body says its format."""
     fixed = {"model": model or DEFAULT_MODEL, "language": language(code)}
-    return _with(base, fixed, {"smart_format": "true"}, list(keyterms or []))
+    return _with(base, fixed, {"smart_format": "true"}, keyterms_that_fit(keyterms or []))
 
 
 def transcript(body: str) -> str:

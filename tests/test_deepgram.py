@@ -103,7 +103,7 @@ def test_final_results_are_written_with_a_space_before_each():
     tr = d.Transcript()
     assert tr.feed(results("Hello there.")) == [(" Hello there.", False)]
     assert tr.feed(results("How are you?", speech_final=True)) == [
-        (" How are you?", True)
+        (" How are you?", False)
     ]
 
 
@@ -117,10 +117,22 @@ def test_interim_results_are_not_written_but_kept_for_the_tail():
     assert tr.interim == ""
 
 
-def test_an_empty_final_result_at_a_pause_ends_a_turn_only():
+def test_speech_final_ends_no_turn():
+    # Endpointing fires after 300 ms, within "twenty ... two".
     tr = d.Transcript()
-    assert tr.feed(results("", speech_final=True)) == [("", True)]
+    assert tr.feed(results("", speech_final=True)) == []
     assert tr.feed(results("")) == []
+
+
+def test_keyterms_stop_at_the_character_budget():
+    terms = ["a" * 400, "b" * 400, "c" * 300, "d"]
+    assert d.keyterms_that_fit(terms) == ["a" * 400, "b" * 400]
+    assert d.keyterms_that_fit(["x" * 1001]) == []
+    assert d.keyterms_that_fit(["x" * 1000]) == ["x" * 1000]
+    got = query(d.stream_url(d.DEFAULT_URL, "nova-3", "en", terms))
+    assert [v for k, v in got if k == "keyterm"] == ["a" * 400, "b" * 400]
+    got = query(d.listen_url("https://api.deepgram.com/v1/listen", None, "en", terms))
+    assert [v for k, v in got if k == "keyterm"] == ["a" * 400, "b" * 400]
 
 
 def test_utterance_end_ends_a_turn():

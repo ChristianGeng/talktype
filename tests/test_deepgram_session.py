@@ -174,9 +174,13 @@ def test_a_number_is_written_at_a_pause(api, monkeypatch):
     api.conn.push(results("Send twenty"))
     time.sleep(0.2)
     assert typed(api) == " Send"  # "twenty" may become "twenty two"
-    api.conn.push(results("", speech_final=True))
-    wait_for(lambda: typed(api) == " Send 20")
+    api.conn.push(results("", speech_final=True))  # 300 ms: no pause yet
+    time.sleep(0.2)
+    assert typed(api) == " Send"
+    api.conn.push(results("two"))
+    api.conn.at_commit = [METADATA]
     session.finish()
+    assert typed(api) == " Send 22"
 
 
 def test_utterance_end_releases_a_held_number(api, monkeypatch):
@@ -360,6 +364,80 @@ def test_what_queued_up_during_a_slow_write_goes_in_one_call(api, emacs, monkeyp
     assert emacs[2] == (" Fine.", "")
 
 
+def test_a_final_result_goes_out_with_its_tail_in_one_item(api, emacs, monkeypatch):
+    session = t.DeepgramRealtimeSession()
+    api.conn.push(interim("Hello"))
+    wait_for(lambda: emacs == [("", " Hello")])
+    queued = []
+    put = session._queue.put
+    monkeypatch.setattr(
+        session._queue, "put", lambda item: queued.append(item) or put(item)
+    )
+    api.conn.push(results("Hello."))
+    wait_for(lambda: len(emacs) == 2)
+    assert [(u.text, u.tail) for u in queued] == [(" Hello.", "")]
+    session.finish()
+
+
+def test_a_cleared_tail_stays_cleared_when_more_text_queues_behind_it(
+    api, emacs, monkeypatch
+):
+    gate = threading.Event()
+    write = t.stream_write
+
+    def slow(text, route, kitty_window=None, tail=None):
+        if not emacs:
+            gate.wait(5)  # Emacs is busy with the first tail
+        return write(text, route, kitty_window, tail)
+
+    monkeypatch.setattr(t, "stream_write", slow)
+    session = t.DeepgramRealtimeSession()
+    api.conn.push(interim("Hello"))
+    wait_for(lambda: session._queued_tail == " Hello")
+    api.conn.push(results("Hello."), results("Bye."))  # the second leaves the tail as is
+    wait_for(lambda: session.text == " Hello. Bye.")
+    gate.set()
+    wait_for(lambda: len(emacs) == 2)
+    assert emacs[1] == (" Hello. Bye.", "")
+    session.finish()
+
+
+def test_the_last_words_after_the_stop_clear_the_tail(api, emacs, monkeypatch):
+    monkeypatch.setattr(t, "numbers", numerals.Numerals("en"))
+    gate = threading.Event()
+    write = t.stream_write
+
+    def slow(text, route, kitty_window=None, tail=None):
+        if not emacs:
+            gate.wait(5)  # Emacs is busy with the first tail
+        return write(text, route, kitty_window, tail)
+
+    monkeypatch.setattr(t, "stream_write", slow)
+    session = t.DeepgramRealtimeSession()
+    api.conn.push(interim("Hello"))
+    wait_for(lambda: session._queued_tail == " Hello")
+    api.conn.push(results("Send twenty"))  # "twenty" held: the tail shows 20
+    wait_for(lambda: session._queued_tail == " 20")
+
+    def release():
+        wait_for(lambda: session._ended)
+        gate.set()
+
+    threading.Thread(target=release, daemon=True).start()
+    session.finish()  # writes the held 20 as text
+    assert emacs[1:] == [(" Send 20", "")]
+
+
+def test_a_failure_clears_the_tail(api, emacs):
+    session = t.DeepgramRealtimeSession()
+    api.conn.push(interim("Hello"))
+    wait_for(lambda: emacs == [("", " Hello")])
+    api.conn.push(realtime.RealtimeError("connection lost: OSError"))
+    wait_for(lambda: len(emacs) == 2)
+    assert emacs[1] == ("", "") and session.tail == ""
+    session.finish()
+
+
 def test_an_unchanged_tail_is_not_sent_again(api, emacs):
     session = t.DeepgramRealtimeSession()
     api.conn.push(interim("Hello"))
@@ -416,6 +494,28 @@ def test_auto_with_another_route_stops_sending_tails(api, emacs, monkeypatch):
     wait_for(lambda: len(emacs) == 2)
     session.finish()
     assert emacs == [(" Hello.", None), (" More.", None)]
+
+
+def test_an_interim_result_pins_no_kitty_window(api, emacs, monkeypatch):
+    # The recording's kitty window lost the focus; the words must still go
+    # there, so only the first text after the stop pins the window, after
+    # refocusing.
+    events = []
+    monkeypatch.setattr(t, "choose_route", lambda: events.append("route") or "kitty")
+    monkeypatch.setattr(t, "kitty_window", lambda *a: events.append("pin") or (None, "s", 9))
+    monkeypatch.setattr(t, "window_is_kitty", lambda window: True)
+    monkeypatch.setattr(
+        t, "refocus", lambda session, pinning=False: events.append(("refocus", pinning))
+    )
+    session = t.DeepgramRealtimeSession()
+    api.conn.push(interim("Hello"))
+    wait_for(lambda: events == ["route"])  # Emacs? No: no tail, no pinning
+    api.conn.push(interim("Hello there"))
+    time.sleep(0.2)
+    api.conn.at_commit = [results("Hello there."), METADATA]
+    session.finish()
+    assert events == ["route", ("refocus", True), "route", "pin"]
+    assert emacs == [(" Hello there.", None)]
 
 
 def test_no_stream_tail_sends_no_tail(api, emacs):
@@ -546,6 +646,7 @@ def test_the_api_vocabulary_line_for_deepgram():
         t.api_vocabulary_line(url, [])
         == "API vocabulary: none sent, text.vocabulary is empty"
     )
+    assert t.api_vocabulary_line(url, ["x" * 1001]) == "API vocabulary: none sent, the first term is too long"
 
 
 # --- start-up ---

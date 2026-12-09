@@ -415,13 +415,14 @@ Examples:
     parser.add_argument(
         "--api-model",
         default=trans.get("api_model"),
-        help=f"Model name for OpenAI-compatible APIs (default: {trans.get('api_model') or 'whisper-1'})"
+        help="Model name for OpenAI-compatible APIs and Deepgram "
+             f"(default: {trans.get('api_model') or 'whisper-1'}; Deepgram: {deepgram.DEFAULT_MODEL})"
     )
     parser.add_argument(
         "--api-key-env",
         default=trans.get("api_key_env"),
         help="Environment variable with the API key, sent as 'Authorization: Bearer' "
-             "(e.g. MISTRAL_API_KEY)"
+             "('Token' to Deepgram) (e.g. MISTRAL_API_KEY)"
     )
     parser.add_argument(
         "--api-key-command",
@@ -476,7 +477,7 @@ Examples:
         "--stream",
         action=argparse.BooleanOptionalAction,
         default=trans.get("streaming", False),
-        help="Type words while you are still speaking (local model only)"
+        help="Type words while you are still speaking (mode local; see --stream-engine)"
     )
     parser.add_argument(
         "--cpu-threads",
@@ -510,7 +511,8 @@ Examples:
         action=argparse.BooleanOptionalAction,
         default=trans.get("stream_tail", True),
         help="In Emacs, show the words a whisper or parakeet pass has not settled "
-             "on yet, dimmed after the settled text, rewritten every pass (default: on)"
+             "on yet, or deepgram-realtime's interim result, dimmed after the settled "
+             "text, rewritten every pass (default: on)"
     )
     parser.add_argument(
         "--numbers",
@@ -1430,7 +1432,9 @@ def deepgram_vocabulary_line(label: str, terms: list[str]) -> str:
     sent as keyterm, live or to the pre-recorded endpoint."""
     if not terms:
         return f"{label}: none sent, text.vocabulary is empty"
-    fit = min(len(terms), deepgram.KEYTERMS)
+    if not deepgram.keyterms_that_fit(terms):
+        return f"{label}: none sent, the first term is too long"
+    fit = len(deepgram.keyterms_that_fit(terms))
     rest = f"; the other {len(terms) - fit} don't fit" if fit < len(terms) else ""
     return f"{label}: {fit} terms as keyterm{rest}"
 
@@ -2754,8 +2758,14 @@ class MistralRealtimeSession(RealtimeSession):
                 self._put(self._replacing.release())
 
 
-class _Tail(str):
-    """The Emacs tail to show, as it goes through the paste queue."""
+class _Update:
+    """What one Deepgram message changes on screen, as it goes through the
+    paste queue: the text to write and the Emacs tail (None: unchanged).
+    One item, so the paste thread never writes the text without the tail
+    that replaces the interim result it settles."""
+
+    def __init__(self, text: str, tail: str | None):
+        self.text, self.tail = text, tail
 
 
 class DeepgramRealtimeSession(RealtimeSession):
@@ -2765,10 +2775,10 @@ class DeepgramRealtimeSession(RealtimeSession):
     with Deepgram's protocol: the settings in the URL's query, the key as
     `Authorization: Token`, 16 kHz PCM16 as binary messages, and
     CloseStream at the stop, answered by Metadata. Only final results are
-    typed, so nothing typed is revised; a pause (speech_final or
-    UtteranceEnd) ends a turn and releases a held number. On the emacs
-    route (config.stream_tail) the latest interim result shows as the
-    dictation's tail, as StreamingSession shows its unsettled words.
+    typed, so nothing typed is revised; UtteranceEnd (a second without
+    words, as NUMBER_PAUSE_S) ends a turn and releases a held number. On
+    the emacs route (config.stream_tail) the latest interim result shows as
+    the dictation's tail, as StreamingSession shows its unsettled words.
     """
 
     ENGINE = "deepgram-realtime"
@@ -2779,6 +2789,7 @@ class DeepgramRealtimeSession(RealtimeSession):
         self.tails = getattr(config, "stream_tail", False) and config.stream_output in ("auto", "emacs")
         self.tail = ""  # the tail Emacs shows (write() keeps it)
         self._queued_tail = ""  # the last tail queued for the paste thread
+        self._pending: list[str] | None = None  # _handle collects its text here
         super().__init__()
 
     def _url(self) -> str:
@@ -2803,26 +2814,55 @@ class DeepgramRealtimeSession(RealtimeSession):
 
     def _prompt(self) -> list[str]:
         """The vocabulary as keyterm, with text.api_vocabulary."""
-        return api_vocabulary_terms()[: deepgram.KEYTERMS]
+        return deepgram.keyterms_that_fit(api_vocabulary_terms())
+
+    def _put(self, text: str):
+        if text:
+            self.text += text
+            if self._pending is not None:  # in _handle: queued with its tail
+                self._pending.append(text)
+            else:
+                self._queue.put(text)
 
     def _handle(self, event: dict):
-        super()._handle(event)
-        if not self.tails:
-            return
+        # Under the lock (reentrant) as a whole: the text and the tail it
+        # brings are queued as one item.
         with self._changed:
-            if self._ended or self.failure is not None or self.route not in (None, "emacs"):
-                return
-            interim = self._transcript.interim
-            # Held words (a number, a phrase) first, then the interim result.
-            tail = self._replacing.preview(" " + interim if interim else "")
-            if tail != self._queued_tail:
-                self._queued_tail = tail
-                self._queue.put(_Tail(tail))
+            self._pending = []
+            try:
+                super()._handle(event)
+            finally:
+                text, self._pending = "".join(self._pending), None
+                tail = self._next_tail()
+                if text or tail is not None:
+                    self._queue.put(_Update(text, tail))
+
+    def _next_tail(self) -> str | None:
+        """The tail to show now, None if it is unchanged or not shown."""
+        if not self.tails or self._ended or self.failure is not None:
+            return None
+        if self.route not in (None, "emacs"):
+            return None
+        interim = self._transcript.interim
+        # Held words (a number, a phrase) first, then the interim result.
+        shown = self._replacing.preview(" " + interim if interim else "")
+        if shown == self._queued_tail:
+            return None
+        self._queued_tail = shown
+        return shown
+
+    def _fail(self, reason: str):
+        super()._fail(reason)
+        with self._changed:
+            # No more results: an interim result on screen will not be settled.
+            if self.tails and self._queued_tail and not self._ended:
+                self._queued_tail = ""
+                self._queue.put(_Update("", ""))
 
     def _paste_loop(self):
         """NemotronSession's, with tails: what queued up goes in one write,
-        with the last tail if no text came after it (else the text's own,
-        which follows it)."""
+        with the last tail queued. Text after it (finish()'s last words)
+        leaves the tail to write(), which removes it after the stop."""
         done = False
         while not done:
             parts = [self._queue.get()]
@@ -2831,10 +2871,27 @@ class DeepgramRealtimeSession(RealtimeSession):
             if None in parts:
                 done = True
                 parts = parts[:parts.index(None)]
-            text = "".join(p for p in parts if not isinstance(p, _Tail))
-            tail = parts[-1] if parts and isinstance(parts[-1], _Tail) else None
+            text, tail, after = "", None, False
+            for part in parts:
+                if isinstance(part, _Update):
+                    text += part.text
+                    if part.tail is not None:
+                        tail, after = part.tail, False
+                    elif part.text:
+                        after = True
+                else:
+                    text += part
+                    after = True
+            if after and self._ended:
+                tail = None
+            if not text and self.route is None and choose_route() != "emacs":
+                # Only Emacs shows a tail. Another route waits for text, so
+                # a kitty window is pinned (and a clipboard saved) only then,
+                # after the refocus a write after the stop does (#92).
+                self.tails = False
+                tail = None
             if text or tail is not None:
-                self.write(text, tail=None if tail is None else str(tail))
+                self.write(text, tail=tail)
                 if text and not self.failure:  # a failed stream's status stays
                     show_status("📝 TYPING", text.strip()[:50])
 

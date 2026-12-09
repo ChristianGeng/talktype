@@ -1036,11 +1036,13 @@ transcription:
   `smart_format` Deepgram punctuates and writes numbers, dates and the like
   as digits itself. Numbers, replacements and the vocabulary apply as with
   the other engines; a number held back ("twenty" may become "twenty two")
-  is written at the next pause (`speech_final`, or
-  [UtteranceEnd](https://developers.deepgram.com/docs/utterance-end) after
-  a second without words). With `text.api_vocabulary` the vocabulary goes
+  is written after a second without words
+  ([UtteranceEnd](https://developers.deepgram.com/docs/utterance-end)),
+  as with the other engines; the 300 ms endpointing pause is too short
+  for that. With `text.api_vocabulary` the vocabulary goes
   along as [`keyterm`](https://developers.deepgram.com/docs/keyterm)
-  (up to 50 terms, one parameter each). Routes, undo, history and the
+  (whole terms, up to 50 and 1000 characters, which keeps them under
+  Deepgram's limit of 500 tokens). Routes, undo, history and the
   re-paste key work as with Nemotron; line breaks in the answer become
   spaces.
 - **Tail.** With `stream_tail` (default on) and the emacs route, the
