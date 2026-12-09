@@ -171,8 +171,9 @@ def choices(setup: capabilities.Setup) -> tuple[list[str], bool]:
     return list(COMMON), False
 
 
-def check(setup: capabilities.Setup, value: str) -> None:
-    """LanguageError if an engine of `setup` can't take `value`."""
+def check(setup: capabilities.Setup, value: str, retry: bool = True) -> None:
+    """LanguageError if an engine of `setup` can't take `value`; the retry
+    engine counts only with `retry` (a retry key bound)."""
     if value == AUTO:
         cannot = [e.label for e in used(setup) if not e.detects_language]
         if cannot:
@@ -182,7 +183,8 @@ def check(setup: capabilities.Setup, value: str) -> None:
         return
     # faster-whisper takes bare codes only (`en`, not `en-GB`) and raises
     # on any other; it also does the retry when no API does.
-    whisper = [e for e in used(setup) + [setup.retry] if e.name == "whisper"]
+    engines_run = used(setup) + ([setup.retry] if retry else [])
+    whisper = [e for e in engines_run if e.name == "whisper"]
     if whisper and base(value) != value.lower():
         raise LanguageError(
             f"Whisper takes no region: {base(value)}, not {value}"
@@ -240,6 +242,13 @@ def line(
         parts.extend(notes(setup, value, numbers))
     shown = value or "auto-detect"
     return f"Language: {shown}" + (f" ({'; '.join(parts)})" if parts else "")
+
+
+def retry_bound(config: Mapping) -> bool:
+    """Whether `config` binds the retry key (hotkeys.retry), the only way
+    the retry engine transcribes when no API does the final pass."""
+    keys = config.get("hotkeys")
+    return isinstance(keys, Mapping) and bool(keys.get("retry"))
 
 
 def describe(config: Mapping, override: str | None) -> dict:

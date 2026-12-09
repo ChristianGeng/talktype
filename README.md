@@ -822,7 +822,8 @@ shell's); a config TalkType would not start with is refused:
   start-up line says it has no effect (with Whisper's final pass, Whisper
   uses it).
 - **Whisper** takes a code without a region (`en`, not `en-GB`, which
-  faster-whisper refuses); that holds wherever it runs, the retry included.
+  faster-whisper refuses); that holds wherever it runs, the retry too
+  when `hotkeys.retry` is bound.
 - **The cloud engines and APIs** take any code and pass it on.
 - **`auto`** leaves the language unset; Deepgram then gets `multi`, its
   multilingual mode (priced higher, see [Usage and cost](#usage-and-cost)).

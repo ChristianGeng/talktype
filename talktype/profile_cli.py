@@ -213,7 +213,7 @@ def set_language(directory: Path, value: str) -> dict:
         raise SwitchError(str(e)) from None
     try:
         setup = languages.setup_for(languages.apply(config, value))
-        languages.check(setup, value)
+        languages.check(setup, value, retry=languages.retry_bound(config))
         languages.write(directory, value)
     except languages.LanguageError as e:
         raise SwitchError(str(e)) from None

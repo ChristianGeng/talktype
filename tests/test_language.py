@@ -502,3 +502,17 @@ def test_a_switch_with_an_unreadable_language_file_says_so(home, capsys):
     (home / "language.yaml").write_text("language: [de]\n")
     assert profile_cli.main(["nemotron", "--no-restart"], run=Systemctl()) == 0
     assert "language: unknown (" in capsys.readouterr().out.lower()
+
+
+def test_the_retry_engine_counts_only_with_a_retry_key(home, capsys):
+    # Devin review on #144: Deepgram streams en-GB; Whisper only retries.
+    use(home, "deepgram")
+    assert profile_cli.main(["language", "en-GB", "--no-restart"], run=Systemctl()) == 0
+    assert language.read(home) == "en-GB"
+    (home / "config.yaml").write_text(LOCAL + "hotkeys:\n  retry: scroll_lock\n")
+    assert profile_cli.main(["language", "en-GB", "--no-restart"], run=Systemctl()) == 1
+    assert "Whisper takes no region" in capsys.readouterr().err
+    # Whisper streaming refuses it with or without the key.
+    use(home, "german")
+    (home / "config.yaml").write_text(LOCAL)
+    assert profile_cli.main(["language", "en-GB", "--no-restart"], run=Systemctl()) == 1
