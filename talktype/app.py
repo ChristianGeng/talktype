@@ -579,12 +579,13 @@ Examples:
     )
     parser.add_argument(
         "--realtime-model",
-        default=trans.get("realtime_model") or realtime.DEFAULT_MODEL,
+        # Only absent or null means the default: `false` must be a config error.
+        default=realtime.DEFAULT_MODEL if trans.get("realtime_model") is None else trans.get("realtime_model"),
         help=f"Transcription model for --stream-engine openai-realtime (default: {realtime.DEFAULT_MODEL})"
     )
     parser.add_argument(
         "--realtime-url",
-        default=trans.get("realtime_url") or realtime.DEFAULT_URL,
+        default=realtime.DEFAULT_URL if trans.get("realtime_url") is None else trans.get("realtime_url"),
         help=f"WebSocket URL for --stream-engine openai-realtime (default: {realtime.DEFAULT_URL})"
     )
     parser.add_argument(
@@ -673,7 +674,8 @@ Examples:
             parser.error(f"transcription.{key} must be text, got {value!r}")
     if args.stream_engine == "openai-realtime":
         try:
-            safe = safe_for_key(args.realtime_url) and urllib.parse.urlsplit(args.realtime_url).scheme in ("wss", "ws")
+            parts = urllib.parse.urlsplit(args.realtime_url)
+            safe = safe_for_key(args.realtime_url) and parts.scheme in ("wss", "ws") and bool(parts.hostname)
         except ValueError:
             safe = False
         if not safe:
@@ -1267,6 +1269,20 @@ def api_vocabulary_line(url: str, terms: list[str]) -> str:
         )
     rest = f"; the other {len(terms) - fit} don't fit" if fit < len(terms) else ""
     return f"API vocabulary: {fit} terms as {next(iter(sent))}{rest}"
+
+
+def realtime_vocabulary_line(terms: list[str]) -> str:
+    """The start-up line for text.api_vocabulary with openai-realtime: what
+    RealtimeSession sends as the model's prompt, or why nothing."""
+    if config.realtime_model == "gpt-realtime-whisper":
+        return "Realtime vocabulary: none sent, gpt-realtime-whisper takes no prompt"
+    sent, fit = apiprompt.fields(config.realtime_url, terms)
+    if not sent:
+        return "Realtime vocabulary: none sent, " + (
+            "text.vocabulary is empty" if not terms else "the first term is too long"
+        )
+    rest = f"; the other {len(terms) - fit} don't fit" if fit < len(terms) else ""
+    return f"Realtime vocabulary: {fit} terms as the prompt{rest}"
 
 
 def to_wav(audio: np.ndarray) -> io.BytesIO:
@@ -2227,7 +2243,8 @@ class NemotronSession:
             if parts:
                 text = "".join(parts)
                 self.write(text)
-                show_status("📝 TYPING", text.strip()[:50])
+                if not getattr(self, "failure", None):  # a failed stream's status stays
+                    show_status("📝 TYPING", text.strip()[:50])
 
     def finish(self) -> str:
         """Recording stopped: decode and paste the rest; return all text."""
@@ -2326,9 +2343,12 @@ class RealtimeSession:
             while not self._stop.wait(REALTIME_SEND_S) and self.failure is None:
                 self._send_new()
             if self.failure is None:
-                # Stopped: the rest of the recording, then the last commit.
+                # Stopped: the rest of the recording, then the last commit,
+                # unless the stream failed meanwhile.
                 self._send_new()
                 with self._changed:
+                    if self.failure is not None:
+                        return
                     self._transcript.committing()
                 conn.send(realtime.commit())
         except realtime.RealtimeError as e:
@@ -2510,7 +2530,8 @@ def transcribe_and_paste(
                     log_stream("openai-realtime heard no words; asking the API")
                 else:
                     log_stream("nemotron heard no words; asking the API")
-                heard = transcribe_api(to_wav(audio))
+                # No line breaks into a terminal route, as for the stream.
+                heard = realtime.clean(transcribe_api(to_wav(audio)))
                 # No hallucination check: the recording was loud, so a short
                 # "Thank you." from the API is what was said.
                 if heard:
@@ -2530,6 +2551,11 @@ def transcribe_and_paste(
                 # recording stays for the retry key.
                 if text and history:
                     history.add(text, raw=live.raw.strip())
+                if history and not kept and len(audio):
+                    # Kept also when short or quiet: the stream failed, so
+                    # nobody knows yet whether it held words.
+                    history.save_pending_audio(to_wav(audio))
+                    kept = True
                 if not live.error_beeped:
                     beep_error()
                 set_terminal_title("TalkType ❌")
@@ -3223,9 +3249,12 @@ def print_banner(engine_warning: str | None = None):
         else:
             print(f"Final pass and retry: {where}")
     if getattr(config, "api_vocabulary", False):
+        realtime_streams = config.stream and config.stream_engine == "openai-realtime"
+        if realtime_streams:
+            print(realtime_vocabulary_line(api_vocabulary_terms()))
         if uses_api_after_stop():
             print(api_vocabulary_line(api_endpoint(), api_vocabulary_terms()))
-        else:
+        elif not realtime_streams:
             print("API vocabulary: on, but no API is in use (mode api or final_engine api)")
     if config.stream and config.stream_engine == "nemotron":
         print("Streaming: types while you speak (nemotron, each chunk decoded once)")

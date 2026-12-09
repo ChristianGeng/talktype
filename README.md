@@ -582,9 +582,9 @@ transcription:
 ```
 
 A profile inherits the keys it doesn't set. If `config.yaml` sets
-`api_key_env` for another provider, that variable wins over the profile's
-`api_key_command` (see [API key](#api-key)), and its key would go to
-OpenAI: set `api_key_env` to the OpenAI variable in the profile, or keep
+`api_key_env` for another provider and that variable holds a value (not
+unset or blank), it wins over the profile's `api_key_command` (see
+[API key](#api-key)), and its key would go to OpenAI: set `api_key_env` to the OpenAI variable in the profile, or keep
 the key settings out of `config.yaml`.
 
 ```bash
@@ -606,7 +606,8 @@ With `--stream` (or `streaming: true` under `transcription:`), words appear
 while you are still talking instead of all at once when you stop. Streaming
 runs in mode local (not `--api`). Four engines are available: three local
 models, and [OpenAI's Realtime API](#openai-realtime-streaming-from-the-cloud),
-which needs no local model.
+which needs no local model when `final_engine` is `api` with an `api_url`
+(otherwise the retry key uses local Whisper, which needs the `local` extra).
 
 When the extra of the configured `stream_engine` or `final_engine` is not
 installed, TalkType does not exit: it warns in the start-up lines (and the

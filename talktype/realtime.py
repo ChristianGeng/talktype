@@ -46,6 +46,7 @@ FINAL_COMMIT_ID = "talktype-final-commit"
 CLOSE_TIMEOUT_S = 2  # the closing handshake, after the last turn
 # The error code of a commit with (almost) no audio in the buffer.
 EMPTY_COMMIT = "input_audio_buffer_commit_empty"
+_KEY_LIKE = re.compile(r"\bsk-[\w*.\-]+")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")  # one space each: deltas split runs
 
 
@@ -189,12 +190,12 @@ class Transcript:
                 self.final_commit = "answered"
         elif kind == "conversation.item.input_audio_transcription.delta" and item_id:
             item = self.items.setdefault(item_id, _Item())
-            item.text += _clean(event.get("delta"))
+            item.text += clean(event.get("delta"))
             if item_id not in self.order and self.written == len(self.order):
                 self.order.append(item_id)
         elif kind == "conversation.item.input_audio_transcription.completed" and item_id:
             item = self.items.setdefault(item_id, _Item())
-            item.done, item.final = True, _clean(event.get("transcript"))
+            item.done, item.final = True, clean(event.get("transcript"))
         elif kind == "conversation.item.input_audio_transcription.failed" and item_id:
             item = self.items.setdefault(item_id, _Item())
             item.done = True
@@ -265,17 +266,19 @@ class Transcript:
         return text
 
 
-def _clean(text) -> str:
+def clean(text) -> str:
     """Text without line breaks or other control characters: in a terminal
     route a line break would run what was typed so far."""
     return _CONTROL.sub(" ", text) if isinstance(text, str) else ""
 
 
 def _reason(error) -> str:
-    """An error object's message, for the log (it never holds the key)."""
+    """An error object's message, for the log, with anything that looks
+    like a key (sk-..., even partly masked) cut out."""
     if not isinstance(error, dict):
         return "unknown error"
-    message = error.get("message") or error.get("type") or "unknown error"
+    message = str(error.get("message") or error.get("type") or "unknown error")
+    message = _KEY_LIKE.sub("sk-[redacted]", message)
     code = error.get("code")
     return f"{message} ({code})" if code else message
 
@@ -324,11 +327,15 @@ class Connection:
             return None
         except Exception as e:
             raise RealtimeError(f"connection lost: {type(e).__name__}") from None
+        # A garbled frame may have been the answer finish() waits for:
+        # fail now, not at the deadline.
         try:
             event = json.loads(message)
         except (TypeError, ValueError):
-            return {}
-        return event if isinstance(event, dict) else {}
+            raise RealtimeError("malformed message from the server") from None
+        if not isinstance(event, dict):
+            raise RealtimeError("malformed message from the server")
+        return event
 
     def close(self):
         """Close with the closing handshake (at most CLOSE_TIMEOUT_S)."""

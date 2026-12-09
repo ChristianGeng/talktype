@@ -288,8 +288,7 @@ def test_a_lost_connection_mid_dictation_keeps_the_recording_for_retry(api):
     session = t.RealtimeSession()
     api.conn.push(*turn("a", "Written."))
     api.conn.push(realtime.RealtimeError("connection lost: ConnectionClosedError"))
-    wait_for(lambda: session.failure is not None)
-    assert ("⚠️ STREAM FAILED", "Recording goes on, for the retry key") in api.shown
+    wait_for(lambda: ("⚠️ STREAM FAILED", "Recording goes on, for the retry key") in api.shown)
     sent = len(api.conn.sent)
     add_audio()
     time.sleep(4 * t.REALTIME_SEND_S)  # a sender still running would send it
@@ -374,6 +373,7 @@ def test_the_key_never_goes_over_plain_ws_to_another_host(api):
 
 
 def test_the_key_never_reaches_the_output(api, capsys, monkeypatch):
+    pytest.importorskip("websockets")
     monkeypatch.setattr(t.realtime, "connect", REAL_CONNECT)  # the real client
     api.env.config.realtime_url = "ws://localhost:9/v1/realtime?intent=transcription"
     session = t.RealtimeSession()
@@ -469,6 +469,49 @@ def test_a_key_read_after_the_deadline_opens_no_connection(api, monkeypatch):
     gate.set()
     session._thread.join(5)
     assert api.opened == []  # the key never went out
+
+
+def test_a_short_failed_recording_is_kept_for_retry(api):
+    api.conn.refuse = realtime.RealtimeError("could not connect to wss://api.openai.com/v1/realtime: OSError")
+    session = t.RealtimeSession()
+    t.transcribe_and_paste(np.full(t.SAMPLE_RATE // 4, 0.05, np.float32), session)  # 250 ms
+    assert api.history.pending is not None
+    assert ("❌ STREAM FAILED", "scroll_lock retries it") in api.shown
+
+
+def test_no_last_commit_after_a_failure_during_the_last_append(api):
+    session = t.RealtimeSession()
+    add_audio()
+    wait_for(lambda: api.conn.audio().size)
+    send = api.conn.send
+
+    def failing_last_append(event):
+        if event["type"] == "input_audio_buffer.append" and session._stop.is_set():
+            session._fail("connection lost: ConnectionClosedError")
+        send(event)
+
+    api.conn.send = failing_last_append
+    add_audio()
+    session.finish()
+    assert [e["type"] for e in api.conn.sent].count("input_audio_buffer.commit") == 0
+
+
+def test_a_failed_stream_keeps_its_status_while_queued_words_are_typed(api):
+    session = t.RealtimeSession()
+    api.conn.push({"type": "error", "error": {"message": "boom"}})
+    wait_for(lambda: session.failure is not None)
+    api.conn.push(*turn("a", "Late words."))
+    session.finish()
+    statuses = [status for status, _ in api.shown]
+    assert "📝 TYPING" not in statuses[statuses.index("⚠️ STREAM FAILED") :]
+
+
+def test_the_api_rescue_types_no_line_breaks(api, monkeypatch):
+    api.env.config.final_engine = "api"
+    api.conn.refuse = realtime.RealtimeError("could not connect to wss://api.openai.com/v1/realtime: OSError")
+    monkeypatch.setattr(t, "transcribe_api", lambda wav: "ls\nrm x")
+    t.transcribe_and_paste(LOUD, t.RealtimeSession())
+    assert typed(api) == " ls rm x"
 
 
 def test_a_malformed_event_fails_at_once(api):
@@ -605,6 +648,22 @@ def test_a_set_key_variable_streams_with_openai_realtime(cloud, monkeypatch):
     assert cloud.stream_engine == "openai-realtime"
 
 
+def test_the_banner_names_the_vocabulary_sent_to_the_realtime_api(cloud, capsys):
+    cloud.api_vocabulary, cloud.vocabulary = True, ["ONNX", "LiveKit"]
+    cloud.final_engine = "whisper"
+    t.print_banner()
+    out = capsys.readouterr().out
+    assert "Realtime vocabulary: 2 terms as the prompt" in out
+    assert "no API is in use" not in out
+
+
+def test_the_banner_says_gpt_realtime_whisper_gets_no_prompt(cloud, capsys):
+    cloud.api_vocabulary, cloud.vocabulary = True, ["ONNX"]
+    cloud.realtime_model = "gpt-realtime-whisper"
+    t.print_banner()
+    assert "Realtime vocabulary: none sent, gpt-realtime-whisper takes no prompt" in capsys.readouterr().out
+
+
 def parse(monkeypatch, transcription):
     monkeypatch.setattr(t, "load_config_file", lambda: {"transcription": transcription})
     monkeypatch.setattr(sys, "argv", ["talktype"])
@@ -619,6 +678,19 @@ def test_the_realtime_settings_default(monkeypatch):
     )
 
 
+@pytest.mark.parametrize("key", ["realtime_url", "realtime_model"])
+@pytest.mark.parametrize("value", [False, 0, ""])
+def test_a_realtime_setting_that_is_not_text_is_a_config_error(monkeypatch, capsys, key, value):
+    with pytest.raises(SystemExit):
+        parse(monkeypatch, {"stream_engine": "openai-realtime", key: value})
+    assert f"transcription.{key} must be text" in capsys.readouterr().err
+
+
+def test_null_realtime_settings_are_the_defaults(monkeypatch):
+    args = parse(monkeypatch, {"realtime_url": None, "realtime_model": None})
+    assert (args.realtime_model, args.realtime_url) == (realtime.DEFAULT_MODEL, realtime.DEFAULT_URL)
+
+
 def test_the_realtime_model_is_configurable(monkeypatch):
     args = parse(monkeypatch, {"realtime_model": "gpt-4o-transcribe"})
     assert args.realtime_model == "gpt-4o-transcribe"
@@ -630,6 +702,7 @@ def test_the_realtime_model_is_configurable(monkeypatch):
         "ws://example.com/v1/realtime",
         "https://api.openai.com/v1/realtime",
         "wss://[::1",
+        "wss:///v1/realtime",
     ],
 )
 def test_a_realtime_url_the_key_may_not_go_to_is_a_config_error(
@@ -653,13 +726,12 @@ def test_ws_to_this_machine_is_allowed(monkeypatch):
 
 # --- the real client against a local server playing the API ---
 
-websockets = pytest.importorskip("websockets")
-from websockets.sync.server import serve  # noqa: E402
-
-
 @pytest.fixture
 def local_api(api, monkeypatch):
     """A WebSocket server that transcribes each commit as "heard N samples"."""
+    pytest.importorskip("websockets")
+    from websockets.sync.server import serve
+
     monkeypatch.setattr(t.realtime, "connect", REAL_CONNECT)
     seen = {"events": []}
 

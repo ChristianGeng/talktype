@@ -502,11 +502,19 @@ def test_a_server_that_is_not_there_is_a_realtime_error():
     assert "could not connect to ws://localhost:9/v1/realtime" in str(error.value)
 
 
-def test_a_non_json_message_is_an_empty_event(server):
-    url, _ = server(lambda socket: socket.send("not json"))
+@pytest.mark.parametrize("message", ["not json", "[1, 2]"])
+def test_a_malformed_message_is_an_error(server, message):
+    url, _ = server(lambda socket: socket.send(message))
     conn = realtime.connect(url, "k")
-    assert conn.recv() == {}
+    with pytest.raises(realtime.RealtimeError, match="malformed message from the server"):
+        conn.recv()
     conn.close()
+
+
+def test_a_key_in_a_server_error_message_is_cut_out():
+    transcript = realtime.Transcript()
+    transcript.handle({"type": "error", "error": {"message": "Bad key sk-proj-ab12***yz9 given", "code": "x"}})
+    assert transcript.error == "Bad key sk-[redacted] given (x)"
 
 
 def test_redacted_drops_credentials_and_query():
