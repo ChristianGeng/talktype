@@ -584,8 +584,40 @@ transcription:
 A profile inherits the keys it doesn't set. If `config.yaml` sets
 `api_key_env` for another provider and that variable holds a value (not
 unset or blank), it wins over the profile's `api_key_command` (see
-[API key](#api-key)), and its key would go to OpenAI: set `api_key_env` to the OpenAI variable in the profile, or keep
-the key settings out of `config.yaml`.
+[API key](#api-key)), and its key would go to OpenAI: set `api_key_env`
+to the OpenAI variable in the profile, or keep the key settings out of
+`config.yaml`.
+
+`talktype-profile`, installed with `talktype`, lists the profiles and
+switches between them:
+
+```bash
+talktype-profile               # list profiles/*.yaml, the active one marked with *
+talktype-profile use api       # switch to profiles/api.yaml (or just: talktype-profile api)
+talktype-profile none          # back to config.yaml alone (also: off, use none)
+talktype-profile --json        # the list as JSON: {"active": ..., "state": ..., "profiles": [...]}
+```
+
+Switching reads the profile first, as TalkType does, and refuses one
+that isn't valid YAML, isn't a mapping or has a section that isn't one.
+The values themselves are checked only when TalkType starts: a profile
+with, say, an unknown `stream_engine` stops the restarted service with a
+config error (`journalctl --user -u talktype`); switch back and fix it.
+It then links `profile.yaml` to `profiles/NAME.yaml` (it never replaces
+a `profile.yaml` that is a file of its own, not a link) and restarts the
+`talktype` user service if it is running or starting, which it says; a
+stopped service is not started, and `--no-restart` leaves it alone.
+Choosing the active profile again restarts too, which applies edits to
+its file. The
+restart drops a recording in progress, so switch between dictations. A
+TalkType not run as a systemd service needs a restart by hand, and one
+started with `--profile` or `TALKTYPE_PROFILE` keeps that profile. It is
+a command of its own, so it runs while TalkType does. Profile names that
+start with `.` or `-`, and `none` and `off`, can't be chosen and aren't
+listed. In Emacs, `M-x talktype-switch-profile` does the same (see
+[Emacs](#emacs)).
+
+By hand, that is:
 
 ```bash
 ln -sfn profiles/api.yaml ~/.config/talktype/profile.yaml   # switch
@@ -982,6 +1014,14 @@ instead of using a clone: in Doom's `packages.el`
 and `(use-package! talktype)` in `config.el`, then `doom sync` and restart
 Emacs (`doom/reload` does not add a newly installed package to the
 `load-path`).
+
+`M-x talktype-switch-profile` switches [profiles](#profiles): it offers
+the profiles `talktype-profile --json` lists and `none`, the active one
+marked and the default, then runs `talktype-profile use NAME` in the
+background, so Emacs does not wait for TalkType's restart, and shows its
+answer in the echo area (`TalkType: Profile: api. TalkType restarted.`).
+`talktype-profile-command` names the command; set it to the full path
+(`~/.local/bin/talktype-profile`) if Emacs's `exec-path` does not have it.
 
 The five functions TalkType calls are also commands, so `M-x
 talktype-begin`, `talktype-append`, `talktype-set-tail`,
