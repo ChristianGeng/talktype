@@ -113,8 +113,8 @@ ENTRIES: dict[str, Capability] = {
         # The codes with a prompt slot; a regional one (en-GB) takes its
         # base's. Another code, or none, is lang_id AUTO: detection.
         _local("nemotron", "Nemotron", "word", tuple(nemotron.LANG_IDS)),
-        # Turns cut by server VAD (after a 0.5 s pause), each typed whole;
-        # the models without VAD are "word" (capabilities_for).
+        # Text per turn: server VAD commits a turn after a 0.5 s pause, its
+        # transcript follows; the models without VAD are "word" (_entry).
         Capability(
             "openai-realtime",
             "OpenAI Realtime",
@@ -318,7 +318,9 @@ def for_api(url: str | None) -> Capability:
 
 
 def _on_this_machine(entry: Capability) -> Capability:
-    return dataclasses.replace(entry, location="local", cost_per_min=0.0, model_prices={})
+    return dataclasses.replace(
+        entry, location="local", cost_per_min=0.0, auto_cost_per_min=None, model_prices={}
+    )
 
 
 class Setup(NamedTuple):
@@ -354,17 +356,17 @@ def _entry(engine: str, trans: Mapping, api_url: str | None) -> Capability:
         return for_api(api_url)
     entry = ENTRIES[engine]
     if engine == "openai-realtime":
-        model = trans.get("realtime_model") or realtime.DEFAULT_MODEL
+        model = _text(trans.get("realtime_model")) or realtime.DEFAULT_MODEL
         if model in realtime.NO_VAD_MODELS:  # no turns: text as the audio arrives
             entry = dataclasses.replace(entry, output="word")
         # RealtimeSession._prompt: the prompt field for this URL, if any;
         # gpt-realtime-whisper takes none.
-        url = trans.get("realtime_url") or realtime.DEFAULT_URL
+        url = _text(trans.get("realtime_url")) or realtime.DEFAULT_URL
         if model == "gpt-realtime-whisper" or "prompt" not in apiprompt.fields(url, ["x"])[0]:
             entry = dataclasses.replace(entry, vocabulary_hint=None)
     if engine in STREAM_URLS:
         key, default = STREAM_URLS[engine]
-        url = trans.get(key) or default
+        url = _text(trans.get(key)) or default
         if _scheme(url) in ("ws", "wss") and _host(url) in LOCAL_HOSTS:  # a server here
             entry = _on_this_machine(entry)
     return entry

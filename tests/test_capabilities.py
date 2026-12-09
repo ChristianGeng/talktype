@@ -566,6 +566,10 @@ def test_a_cloud_engine_on_this_machine_is_local_and_free():
         setup = capabilities_for(config)
         assert setup.stream.location == "local"
         assert capabilities.cost_per_min(setup.stream, config) == 0
+        assert setup.stream.auto_cost_per_min is None and not setup.stream.model_prices
+        # parse_args refuses a URL that isn't text; here it is the default.
+        odd = {"transcription": {"streaming": True, "stream_engine": engine, key: 5}}
+        assert capabilities_for(odd).stream.location == "cloud"
         default = {"transcription": {"streaming": True, "stream_engine": engine}}
         assert capabilities_for(default).stream.location == "cloud"
         # Not a WebSocket URL: the app refuses it; nothing local about it.
