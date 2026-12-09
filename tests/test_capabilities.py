@@ -394,18 +394,36 @@ def test_a_bad_price_is_a_config_error(given, message):
         capabilities.cost_overrides({"cost_per_min": given})
 
 
-def test_a_model_other_than_the_priced_one_has_no_known_price():
+def test_each_model_has_its_own_price():
     live = ENTRIES["openai-realtime"]
-    assert capabilities.cost_per_min(live, {}) == live.cost_per_min
-    assert capabilities.cost_per_min(live, {}, model=realtime.DEFAULT_MODEL) == live.cost_per_min
-    assert capabilities.cost_per_min(live, {}, model="gpt-live-transcribe") is None
+    assert capabilities.cost_per_min(live, {}) == live.cost_per_min == 0.003
+    assert capabilities.cost_per_min(live, {}, model="gpt-live-transcribe") == 0.017
+    assert capabilities.cost_per_min(live, {}, model="some-new-model") is None
     # The config's price holds for whatever model.
-    config = {"cost_per_min": {"openai-realtime": 0.017}}
-    assert capabilities.cost_per_min(live, config, model="gpt-live-transcribe") == 0.017
-    # The Mistral API without api_model is asked for whisper-1: not the priced model.
-    assert capabilities.cost_per_min(ENTRIES["mistral-api"], {}) is None
-    mistral = capabilities.cost_per_min(ENTRIES["mistral-api"], {}, model="voxtral-mini-latest")
-    assert mistral == ENTRIES["mistral-api"].cost_per_min
+    config = {"cost_per_min": {"openai-realtime": 0.02}}
+    assert capabilities.cost_per_min(live, config, model="some-new-model") == 0.02
+    # README's Mistral retry model; without api_model whisper-1 is asked for.
+    mistral = ENTRIES["mistral-api"]
+    assert capabilities.cost_per_min(mistral, {}, model="voxtral-mini-transcribe-3") == 0.0035
+    assert capabilities.cost_per_min(mistral, {}) is None
+    assert capabilities.cost_per_min(mistral, {}, model="voxtral-mini-latest") is None
+    # Deepgram's multilingual price is for nova-3 with `multi`, set or not.
+    dg = ENTRIES["deepgram-api"]
+    assert capabilities.cost_per_min(dg, {}, "multi") == dg.auto_cost_per_min
+    assert capabilities.cost_per_min(dg, {}, "multi", "nova-3") == dg.auto_cost_per_min
+    assert capabilities.cost_per_min(dg, {}, "de", "nova-3") == dg.cost_per_min
+    assert capabilities.cost_per_min(dg, {}, None, "nova-2") is None
+
+
+def test_cost_per_min_is_the_default_models_price():
+    for entry in ENTRIES.values():
+        if entry.model_prices:
+            first = next(iter(entry.model_prices.values()))
+            assert entry.cost_per_min == first
+            if entry.default_model in entry.model_prices:
+                assert entry.cost_per_min == entry.model_prices[entry.default_model]
+        if entry.location == "local":
+            assert not entry.model_prices
 
 
 def test_the_default_models_are_the_ones_the_code_asks_for():

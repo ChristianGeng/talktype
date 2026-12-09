@@ -28,7 +28,7 @@ import dataclasses
 import math
 import urllib.parse
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import NamedTuple
 
 from talktype import apiprompt, deepgram, engines, mistral_realtime, nemotron, realtime
@@ -68,13 +68,14 @@ class Capability:
     # What is sent instead of a language when none is set, if anything
     # (Deepgram's `multi`); None: the language is left out.
     auto_language: str | None
-    # USD per minute of audio as of PRICE_DATE; 0 for local, None if unknown.
+    # USD per minute of audio as of PRICE_DATE with the default model (the
+    # first in model_prices); 0 for local, None if unknown.
     cost_per_min: float | None
-    # The price with auto_language sent, where it differs.
+    # The default model's price with auto_language sent, where it differs.
     auto_cost_per_min: float | None = None
-    # The model the prices are for (the default one); another model's price
-    # is unknown unless the config gives it. None: every model (local).
-    priced_model: str | None = None
+    # USD per minute by model, as of PRICE_DATE; a model not listed has no
+    # known price unless the config gives it. Empty: every model (local).
+    model_prices: Mapping[str, float] = field(default_factory=dict)
     # The model the code asks for when none is configured.
     default_model: str | None = None
     balance: Balance | None = None
@@ -118,7 +119,12 @@ ENTRIES: dict[str, Capability] = {
             True,
             None,
             0.003,
-            priced_model=realtime.DEFAULT_MODEL,
+            model_prices={
+                "gpt-4o-mini-transcribe": 0.003,
+                "gpt-4o-transcribe": 0.006,
+                "gpt-live-transcribe": 0.017,
+                "gpt-realtime-whisper": 0.017,
+            },
             default_model=realtime.DEFAULT_MODEL,
             vocabulary_hint="prompt",
         ),
@@ -132,7 +138,7 @@ ENTRIES: dict[str, Capability] = {
             True,
             None,
             0.008,
-            priced_model=mistral_realtime.DEFAULT_MODEL,
+            model_prices={"voxtral-mini-transcribe-realtime-3": 0.008},
             default_model=mistral_realtime.DEFAULT_MODEL,
             vocabulary_hint="context_bias",
         ),
@@ -147,7 +153,7 @@ ENTRIES: dict[str, Capability] = {
             "multi",
             0.0048,
             auto_cost_per_min=0.0058,
-            priced_model=deepgram.DEFAULT_MODEL,
+            model_prices={"nova-3": 0.0048},
             default_model=deepgram.DEFAULT_MODEL,
             vocabulary_hint="keyterm",
         ),
@@ -160,7 +166,11 @@ ENTRIES: dict[str, Capability] = {
             True,
             None,
             0.006,
-            priced_model=OPENAI_FORM_MODEL,
+            model_prices={
+                "whisper-1": 0.006,
+                "gpt-4o-transcribe": 0.006,
+                "gpt-4o-mini-transcribe": 0.003,
+            },
             default_model=OPENAI_FORM_MODEL,
             vocabulary_hint="prompt",
         ),
@@ -173,7 +183,12 @@ ENTRIES: dict[str, Capability] = {
             True,
             None,
             0.0035,
-            priced_model="voxtral-mini-latest",
+            # Mistral's batch models; voxtral-mini-latest is an alias whose
+            # target may change, so it has no price of its own.
+            model_prices={
+                "voxtral-mini-transcribe-3": 0.0035,
+                "voxtral-small-transcribe-3": 0.004,
+            },
             default_model=OPENAI_FORM_MODEL,
             vocabulary_hint="context_bias",
         ),
@@ -187,7 +202,7 @@ ENTRIES: dict[str, Capability] = {
             "multi",
             0.0043,
             auto_cost_per_min=0.0052,
-            priced_model=deepgram.DEFAULT_MODEL,
+            model_prices={"nova-3": 0.0043},
             default_model=deepgram.DEFAULT_MODEL,
             vocabulary_hint="keyterm",
         ),
@@ -387,13 +402,16 @@ def cost_per_min(
 ) -> float | None:
     """USD per minute of audio for `entry` with the configured `model`
     (None: the one the code asks for): the config's price, else the
-    default as of PRICE_DATE, the auto-language price without `language`;
-    None if unknown, as for a model other than the priced one."""
+    model's as of PRICE_DATE; with the default model and `language` unset
+    or the auto language (Deepgram's `multi`), the auto-language price.
+    None if unknown, as for a model without a listed price."""
     overrides = cost_overrides(config)
     if entry.name in overrides:
         return overrides[entry.name]
-    if entry.priced_model is not None and (model or entry.default_model) != entry.priced_model:
-        return None
-    if not language and entry.auto_cost_per_min is not None:
+    if not entry.model_prices:
+        return entry.cost_per_min
+    model = model or entry.default_model
+    auto = not language or language == entry.auto_language
+    if auto and model == entry.default_model and entry.auto_cost_per_min is not None:
         return entry.auto_cost_per_min
-    return entry.cost_per_min
+    return entry.model_prices.get(model)
