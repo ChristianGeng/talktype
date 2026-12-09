@@ -112,7 +112,11 @@ def record(
     if entry.location == "local":
         model = None
     usd, source = price(entry, overrides, model, language)
-    when = now if now is not None and now.tzinfo else (now or dt.datetime.now()).astimezone()
+    when = (
+        now
+        if now is not None and now.tzinfo
+        else (now or dt.datetime.now()).astimezone()
+    )
     return {
         "time": when.isoformat(timespec="seconds"),
         "kind": kind,
@@ -511,6 +515,9 @@ def load_config(
         profile = profiles.read(profile_path, directory / "profiles")
     except profiles.ProfileError as e:
         raise ValueError(str(e)) from None
+    if profile is None and chosen:
+        # Named, as for talktype: a missing one is an error, not no profile.
+        raise ValueError(f"profile {profile_path} does not exist")
     return profiles.merge(config, profile.data) if profile else config
 
 

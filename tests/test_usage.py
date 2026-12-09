@@ -614,3 +614,15 @@ def test_the_command_takes_the_profile_talktype_runs_with(
         usage.load_config(environ={"TALKTYPE_PROFILE": str(profile)}, profile="none")
         == {}
     )
+
+
+def test_a_named_profile_that_is_missing_is_an_error(home, tmp_path, capsys):
+    # Devin Review on #143: it showed the balances of config.yaml alone.
+    missing = str(tmp_path / "gone.yaml")
+    with pytest.raises(ValueError, match="does not exist"):
+        usage.load_config(environ={}, profile=missing)
+    with pytest.raises(ValueError, match="does not exist"):
+        usage.load_config(environ={"TALKTYPE_PROFILE": missing})
+    assert usage.load_config(environ={}) == {}  # profile.yaml is optional
+    assert usage.main(["--profile", missing], today=TODAY, queries={}) == 1
+    assert "Balances not read: config: profile" in capsys.readouterr().out
