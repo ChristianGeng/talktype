@@ -818,4 +818,20 @@ Return the messages it showed, once the process has ended."
            (lambda (&rest _) (error "Must not ask"))))
       (should-error (talktype--read-profile) :type 'user-error))))
 
+(ert-deftest talktype-test-read-profile-does-not-mark-a-missing-profile ()
+  (talktype-test--listing
+      "{\"active\": \"gone\", \"state\": \"missing\", \"profiles\": [\"api\"]}"
+    (let (seen)
+      (let ((completing-read-function
+             (lambda (prompt _collection _pred _require-match _initial _hist def
+                             &rest _)
+               (setq seen (list prompt def
+                                (funcall (plist-get completion-extra-properties
+                                                    :annotation-function)
+                                         "none")))
+               "api")))
+        (talktype--read-profile))
+      (should (equal seen '("TalkType profile (active: none, gone is missing): "
+                            "none" "  (active)"))))))
+
 ;;; talktype-test.el ends here

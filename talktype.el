@@ -455,12 +455,18 @@ Synchronous: listing only reads a directory."
          (_ (when (equal (alist-get 'state data) "file")
               (user-error "TalkType: profile.yaml is a file, not a link; \
 move it away to switch profiles")))
-         (active (or (alist-get 'active data) "none"))
+         ;; A dangling link loads no profile: none is what is active.
+         (missing (equal (alist-get 'state data) "missing"))
+         (active (or (and (not missing) (alist-get 'active data)) "none"))
          (choices (append (alist-get 'profiles data) '("none")))
          (completion-extra-properties
           (list :annotation-function
                 (lambda (name) (when (equal name active) "  (active)")))))
-    (completing-read (format "TalkType profile (active: %s): " active)
+    (completing-read (format "TalkType profile (active: %s): "
+                             (if missing
+                                 (format "none, %s is missing"
+                                         (alist-get 'active data))
+                               active))
                      choices nil t nil nil
                      (and (member active choices) active))))
 

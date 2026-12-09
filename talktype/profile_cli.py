@@ -187,6 +187,10 @@ def restart(run=subprocess.run) -> str:
         raise SwitchError(
             "the profile is switched, but restarting TalkType timed out"
         ) from None
+    except OSError as e:
+        raise SwitchError(
+            f"the profile is switched, but restarting TalkType failed: {e}"
+        ) from None
     if done.returncode != 0:
         detail = (done.stderr or "").strip()
         raise SwitchError(

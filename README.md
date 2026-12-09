@@ -583,7 +583,9 @@ config error (`journalctl --user -u talktype`); switch back and fix it.
 It then links `profile.yaml` to `profiles/NAME.yaml` (it never replaces
 a `profile.yaml` that is a file of its own, not a link) and restarts the
 `talktype` user service if it is running or starting, which it says; a
-stopped service is not started, and `--no-restart` leaves it alone. The
+stopped service is not started, and `--no-restart` leaves it alone.
+Choosing the active profile again restarts too, which applies edits to
+its file. The
 restart drops a recording in progress, so switch between dictations. A
 TalkType not run as a systemd service needs a restart by hand, and one
 started with `--profile` or `TALKTYPE_PROFILE` keeps that profile. It is

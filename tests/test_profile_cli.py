@@ -257,3 +257,13 @@ def test_a_dash_name_is_refused_also_without_argparse(home):
     (home / "profiles" / "-x.yaml").write_text("{}\n")
     with pytest.raises(profile_cli.SwitchError, match="not a profile name"):
         profile_cli.use(home, "-x")
+
+
+def test_a_restart_that_cannot_run_is_an_error(home, capsys):
+    def run(cmd, **kwargs):
+        if "is-active" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "active\n", "")
+        raise PermissionError(13, "Permission denied")
+
+    assert profile_cli.main(["api"], run=run) == 1
+    assert "restarting TalkType failed" in capsys.readouterr().err
