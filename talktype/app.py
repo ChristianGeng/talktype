@@ -2251,12 +2251,10 @@ class NemotronSession:
     end = StreamingSession.end
 
 
-# After the stop, the last turn's transcript may take this long; then what
-# arrived is written and the recording is kept for the retry key.
+# After the stop, sending the rest and the last turn's transcript may take
+# this long; then what arrived is written and the recording is kept for
+# the retry key.
 REALTIME_FINISH_S = 15.0
-# A commit answered, all turns complete: a commit answered just before ours
-# may have been the server's; ours answers within this time.
-REALTIME_SETTLE_S = 0.3
 REALTIME_SEND_S = 0.05  # how often new audio goes out
 
 
@@ -2314,12 +2312,22 @@ class RealtimeSession:
             except apikey.ApiKeyError as e:
                 raise realtime.RealtimeError(f"API key: {e}") from None
             conn = realtime.connect(url, key)
-            self._conn = conn
+            with self._changed:
+                if self._closing:  # finish() gave up waiting for the key or the connection
+                    conn.close()
+                    return
+                self._conn = conn
             conn.send(realtime.session_update(config.realtime_model, config.language, self._prompt()))
             self._receiver = threading.Thread(target=self._receive, daemon=True)
             self._receiver.start()
             while not self._stop.wait(REALTIME_SEND_S) and self.failure is None:
                 self._send_new()
+            if self.failure is None:
+                # Stopped: the rest of the recording, then the last commit.
+                self._send_new()
+                with self._changed:
+                    self._transcript.committing()
+                conn.send(realtime.commit())
         except realtime.RealtimeError as e:
             if e.refused:
                 api_key.forget()  # read it again next time
@@ -2352,12 +2360,13 @@ class RealtimeSession:
                     self._fail("the server closed the connection")
                 return
             with self._changed:
-                turns = self._transcript.turns
-                self._emit(self._transcript.handle(event))
-                if self._transcript.turns > turns and self._replacing.holds_number:
-                    # A turn ends at a pause in speech: a number before it
-                    # is likely complete (#93).
-                    self._put(self._replacing.release())
+                for text, turn_ends in self._transcript.feed(event):
+                    self._emit(text)
+                    if turn_ends and self._replacing.holds_number:
+                        # A turn ends at a pause in speech: a number before
+                        # it is likely complete (#93). In the order spoken,
+                        # so a later turn completing first releases nothing.
+                        self._put(self._replacing.release())
                 if self._transcript.error:
                     self._fail(self._transcript.error)
                 self._changed.notify_all()
@@ -2374,45 +2383,36 @@ class RealtimeSession:
         self.error_beeped = True
         show_status("⚠️ STREAM FAILED", "Recording goes on, for the retry key")
 
-    def _wait_for_the_last_turn(self):
-        deadline = time.monotonic() + REALTIME_FINISH_S
-        transcript = self._transcript
-        with self._changed:
-            while self.failure is None:
-                if not self._changed.wait_for(
+    def finish(self) -> str:
+        """Recording stopped: send the rest, wait for its words; return all text.
+
+        Everything after the stop, the sending included, shares one deadline:
+        a stalled network ends in a failure, not in a TalkType that stays busy.
+        """
+        started = time.monotonic()
+        deadline = started + REALTIME_FINISH_S
+        self._stop.set()
+        # Words from now on go to the recording's window, also if the focus
+        # moved since the stop (#92).
+        self.late = True
+        self._thread.join(REALTIME_FINISH_S)  # it sends the rest and the last commit
+        if self._thread.is_alive():
+            self._fail(f"sending did not finish within {REALTIME_FINISH_S:g} s after the stop")
+        elif self.failure is None and self._conn is not None:
+            transcript = self._transcript
+            with self._changed:
+                self._changed.wait_for(
                     lambda: self.failure is not None or transcript.done(),
                     deadline - time.monotonic(),
-                ):
-                    break
-                if self.failure is not None:
-                    return
-                turns = len(transcript.order)
-                self._changed.wait_for(
-                    lambda: self.failure is not None or len(transcript.order) != turns,
-                    REALTIME_SETTLE_S,
                 )
-                if len(transcript.order) == turns:
-                    return
-        if self.failure is None:
-            self._fail(f"no transcript within {REALTIME_FINISH_S:g} s after the stop")
-
-    def finish(self) -> str:
-        """Recording stopped: send the rest, wait for its words; return all text."""
-        started = time.monotonic()
-        self._stop.set()
-        self._thread.join()
-        if self.failure is None and self._conn is not None:
-            try:
-                self._send_new()
-                with self._changed:
-                    self._transcript.committing()
-                self._conn.send(realtime.commit())
-            except realtime.RealtimeError as e:
-                self._fail(str(e))
-            self._wait_for_the_last_turn()
-        self._closing = True
-        if self._conn is not None:
-            self._conn.close()
+            if self.failure is None and not transcript.done():
+                self._fail(f"no transcript within {REALTIME_FINISH_S:g} s after the stop")
+        with self._changed:
+            self._closing = True
+            conn = self._conn
+        if conn is not None:
+            # After a failure the network may be stalled: no closing handshake.
+            conn.abort() if self.failure else conn.close()
         if self._receiver is not None:
             self._receiver.join(5)
         with self._changed:

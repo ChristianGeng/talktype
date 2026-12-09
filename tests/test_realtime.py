@@ -241,10 +241,87 @@ def test_a_leading_blank_delta_still_gets_one_space():
     assert feed(transcript, committed("a"), delta("a", " "), delta("a", "Hi")) == " Hi"
 
 
-def test_deltas_before_the_commit_event_wait_for_it():
+def test_deltas_before_any_commit_are_written_at_once():
+    # Models without turn detection commit only at the stop.
     transcript = realtime.Transcript()
-    assert transcript.handle(delta("a", "early")) == ""
-    assert transcript.handle(committed("a")) == " early"
+    assert transcript.handle(delta("a", "live")) == " live"
+    assert transcript.handle(delta("a", " words")) == " words"
+    transcript.committing()
+    assert feed(transcript, committed("a"), completed("a", "live words.")) == "."
+    assert transcript.done() and transcript.order == ["a"]
+
+
+def test_deltas_of_an_uncommitted_item_wait_while_a_turn_is_open():
+    transcript = realtime.Transcript()
+    assert feed(transcript, committed("a"), delta("a", "one")) == " one"
+    assert transcript.handle(delta("b", "two")) == ""
+    assert transcript.handle(completed("a", "one")) == ""
+    assert transcript.handle(committed("b")) == " two"
+
+
+def stopped(item):
+    return {
+        "type": "input_audio_buffer.speech_stopped",
+        "item_id": item,
+        "audio_end_ms": 1000,
+    }
+
+
+def test_a_vad_commit_after_ours_was_sent_is_not_its_answer():
+    transcript = realtime.Transcript()
+    transcript.committing()
+    feed(transcript, stopped("a"), committed("a"), completed("a", "One."))
+    assert not transcript.done()  # ours is still to come
+    feed(transcript, committed("b"))
+    assert not transcript.done()
+    feed(transcript, completed("b", "Two."))
+    assert transcript.done()
+
+
+def test_a_refused_last_commit_with_audio_is_an_error():
+    transcript = realtime.Transcript()
+    transcript.committing()
+    transcript.handle(
+        {
+            "type": "error",
+            "error": {
+                "code": "server_error",
+                "message": "try again",
+                "event_id": realtime.FINAL_COMMIT_ID,
+            },
+        }
+    )
+    assert transcript.error == "try again (server_error)"
+    assert not transcript.done()
+
+
+def test_line_breaks_and_control_characters_become_spaces():
+    transcript = realtime.Transcript()
+    text = feed(
+        transcript,
+        committed("a"),
+        delta("a", "rm -rf x\n"),
+        completed("a", "rm -rf x\nmore\x1b[A"),
+    )
+    assert "\n" not in text and "\x1b" not in text
+    assert text == " rm -rf x more [A"
+
+
+def test_turns_count_in_the_order_spoken():
+    transcript = realtime.Transcript()
+    pieces = [
+        transcript.feed(e)
+        for e in (committed("a"), committed("b"), completed("b", "two"))
+    ]
+    assert transcript.turns == 0 and pieces[-1] == []
+    assert transcript.feed(completed("a", "one")) == [(" one", True), (" two", True)]
+    assert transcript.turns == 2
+
+
+def test_an_open_turn_piece_does_not_end_the_turn():
+    transcript = realtime.Transcript()
+    transcript.feed(committed("a"))
+    assert transcript.feed(delta("a", "twenty")) == [(" twenty", False)]
 
 
 def test_a_repeated_commit_event_is_one_turn():
@@ -437,3 +514,35 @@ def test_redacted_drops_credentials_and_query():
         realtime.redacted("wss://u:p@host:1/v1/realtime?intent=transcription")
         == "wss://host:1/v1/realtime"
     )
+
+
+def test_plain_ws_to_this_machine_bypasses_a_proxy_from_the_environment(server, monkeypatch):
+    # The key goes over plain ws only to this machine; a proxy would see it.
+    for name in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    url, seen = server(lambda socket: None)
+    realtime.connect(url, "k", timeout=2).close()
+    assert seen["authorization"] == "Bearer k"
+
+
+def test_abort_ends_a_blocked_receive(server):
+    gate = threading.Event()
+    url, _ = server(lambda socket: gate.wait(5))
+    conn = realtime.connect(url, "k")
+    results = []
+    reader = threading.Thread(target=lambda: results.append(_recv(conn)))
+    reader.start()
+    conn.abort()
+    reader.join(3)
+    gate.set()
+    assert not reader.is_alive()
+    assert results and results[0] in (None, "error")
+
+
+def _recv(conn):
+    try:
+        return conn.recv()
+    except realtime.RealtimeError:
+        return "error"

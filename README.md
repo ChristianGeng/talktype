@@ -581,6 +581,12 @@ transcription:
   api_key_command: gopass show -o work/openai_api_key
 ```
 
+A profile inherits the keys it doesn't set. If `config.yaml` sets
+`api_key_env` for another provider, that variable wins over the profile's
+`api_key_command` (see [API key](#api-key)), and its key would go to
+OpenAI: set `api_key_env` to the OpenAI variable in the profile, or keep
+the key settings out of `config.yaml`.
+
 ```bash
 ln -sfn profiles/api.yaml ~/.config/talktype/profile.yaml   # switch
 systemctl --user restart talktype                           # as a service
@@ -777,7 +783,9 @@ transcription:
   turns at pauses (0.5 s of silence) and transcribes each turn; its words
   are typed as they arrive, in the order spoken. So text appears after
   each pause rather than word by word. When you stop, the rest is
-  committed as the last turn and TalkType waits for its words.
+  committed as the last turn and TalkType waits for its words. Line
+  breaks and other control characters in the answer become spaces, so a
+  terminal never gets an Enter from it.
 - **Text.** Numbers, replacements and the vocabulary apply as with the
   other engines; a number held back ("twenty" may become "twenty two") is
   written when its turn ends. With `text.api_vocabulary` the vocabulary
@@ -790,8 +798,9 @@ transcription:
   transcribe without turns (TalkType sends them no turn detection, as
   OpenAI requires); untested.
 
-If the stream fails (no network, the key refused, a server error, or no
-words within 15 s after you stop), you hear the error beep and see
+If the stream fails (no network, the key refused, a server error, or the
+rest of the recording and its words not through within 15 s after you
+stop), you hear the error beep and see
 `STREAM FAILED` right away. The recording goes on until you stop it, but
 nothing more is sent. The words typed so far stay, and the whole recording
 is kept for the retry key, which sends it to the API with

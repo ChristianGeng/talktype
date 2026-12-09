@@ -19,6 +19,7 @@ https://developers.openai.com/api/reference/resources/realtime/server-events
 
 import base64
 import json
+import re
 import urllib.parse
 from dataclasses import dataclass, field
 
@@ -42,6 +43,10 @@ VAD = {
 # the audio arrives, and the last commit ends the only turn.
 NO_VAD_MODELS = ("gpt-live-transcribe", "gpt-realtime-whisper")
 FINAL_COMMIT_ID = "talktype-final-commit"
+CLOSE_TIMEOUT_S = 2  # the closing handshake, after the last turn
+# The error code of a commit with (almost) no audio in the buffer.
+EMPTY_COMMIT = "input_audio_buffer_commit_empty"
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 
 
 def session_update(
@@ -151,51 +156,62 @@ class Transcript:
     completion events from different speech turns isn't guaranteed", so a
     later turn's text waits until the turns before it are complete; the
     first open turn's deltas are written right away. Turns are separated by
-    a space. `handle` returns the text to write now.
+    a space. `feed` returns the pieces to write now, `handle` their text.
+
+    Deltas for an item not committed yet, when no turn is open, start the
+    next turn at once: models without turn detection (NO_VAD_MODELS)
+    transcribe while the audio arrives and commit only at the stop.
     """
 
     order: list[str] = field(default_factory=list)  # item_ids, as committed
     items: dict[str, _Item] = field(default_factory=dict)
     written: int = 0  # turns in `order` written in full
     open_text: str = ""  # what was written of order[written]
-    turns: int = 0  # turns completed (pauses in speech)
+    turns: int = 0  # turns written in full, in order (pauses in speech)
     error: str | None = None  # the first error that ends the session
     # "no", "sent", then "answered" once the last commit has its answer
     final_commit: str = "no"
+    # Items the server's VAD ends (speech_stopped): their commit is not ours.
+    announced: set[str] = field(default_factory=set)
 
-    def handle(self, event: dict) -> str:
+    def feed(self, event: dict) -> list[tuple[str, bool]]:
+        """The event's pieces to write: (text, whether a turn ends after it)."""
         kind = event.get("type", "")
         item_id = event.get("item_id")
-        if kind == "input_audio_buffer.committed" and item_id:
+        if kind == "input_audio_buffer.speech_stopped" and item_id:
+            self.announced.add(item_id)
+        elif kind == "input_audio_buffer.committed" and item_id:
             if item_id not in self.order:
                 self.order.append(item_id)
                 self.items.setdefault(item_id, _Item())
-            if self.final_commit == "sent":
-                # The last commit's answer, or a VAD commit just before it;
-                # either way the server has taken all the audio there was.
+            if self.final_commit == "sent" and item_id not in self.announced:
+                # VAD commits follow their speech_stopped; this one is ours.
                 self.final_commit = "answered"
         elif kind == "conversation.item.input_audio_transcription.delta" and item_id:
             item = self.items.setdefault(item_id, _Item())
-            item.text += event.get("delta") or ""
-        elif (
-            kind == "conversation.item.input_audio_transcription.completed" and item_id
-        ):
+            item.text += _clean(event.get("delta"))
+            if item_id not in self.order and self.written == len(self.order):
+                self.order.append(item_id)
+        elif kind == "conversation.item.input_audio_transcription.completed" and item_id:
             item = self.items.setdefault(item_id, _Item())
-            item.done, item.final = True, event.get("transcript") or ""
-            self.turns += 1
+            item.done, item.final = True, _clean(event.get("transcript"))
         elif kind == "conversation.item.input_audio_transcription.failed" and item_id:
             item = self.items.setdefault(item_id, _Item())
             item.done = True
-            self.turns += 1
             self.error = self.error or f"a turn failed: {_reason(event.get('error'))}"
         elif kind == "error":
             error = event.get("error") or {}
-            if error.get("event_id") == FINAL_COMMIT_ID:
+            if error.get("event_id") == FINAL_COMMIT_ID and error.get("code") == EMPTY_COMMIT:
                 # Nothing left after the last turn: no text was lost.
                 self.final_commit = "answered"
             else:
+                # Any other refusal of the last commit loses its audio.
                 self.error = self.error or _reason(error)
         return self._advance()
+
+    def handle(self, event: dict) -> str:
+        """The text to write for the event."""
+        return "".join(text for text, _ in self.feed(event))
 
     def committing(self):
         """The last commit was sent; done() waits for its answer."""
@@ -217,21 +233,26 @@ class Transcript:
             self.open_text = ""
         return "".join(out)
 
-    def _advance(self) -> str:
+    def _advance(self) -> list[tuple[str, bool]]:
         out = []
         while self.written < len(self.order):
             item = self.items[self.order[self.written]]
             # The full text of this turn so far: the transcript once complete.
             text = item.final if item.final is not None else item.text
+            piece = ""
             if text.startswith(self.open_text):
-                out.append(self._piece(text[len(self.open_text) :]))
+                piece = self._piece(text[len(self.open_text) :])
                 self.open_text = text
             # else the transcript differs from the deltas written: those stay.
             if not item.done:
+                if piece:
+                    out.append((piece, False))
                 break
+            out.append((piece, True))
             self.written += 1
+            self.turns += 1
             self.open_text = ""
-        return "".join(out)
+        return out
 
     def _piece(self, text: str) -> str:
         """A space before each turn's first words."""
@@ -242,6 +263,12 @@ class Transcript:
             if text == " ":
                 return ""
         return text
+
+
+def _clean(text) -> str:
+    """Text without line breaks or other control characters: in a terminal
+    route a line break would run what was typed so far."""
+    return _CONTROL.sub(" ", text) if isinstance(text, str) else ""
 
 
 def _reason(error) -> str:
@@ -304,10 +331,22 @@ class Connection:
         return event if isinstance(event, dict) else {}
 
     def close(self):
+        """Close with the closing handshake (at most CLOSE_TIMEOUT_S)."""
         try:
             self._socket.close()
         except Exception:
             pass
+
+    def abort(self):
+        """Drop the connection without a handshake: a send or recv blocked
+        on a stalled network returns (with an error) at once."""
+        import socket
+
+        try:
+            self._socket.socket.shutdown(socket.SHUT_RDWR)
+        except Exception:
+            pass
+        self.close()
 
 
 def connect(url: str, key: str, timeout: float = 10) -> Connection:
@@ -315,13 +354,23 @@ def connect(url: str, key: str, timeout: float = 10) -> Connection:
     from websockets.exceptions import InvalidStatus
     from websockets.sync.client import connect as ws_connect
 
+    options = {
+        "additional_headers": {"Authorization": f"Bearer {key}"},
+        "open_timeout": timeout,
+        "close_timeout": CLOSE_TIMEOUT_S,
+        "max_size": None,
+    }
+    if urllib.parse.urlsplit(url).scheme == "ws":
+        # Plain ws goes only to this machine (safe_for_key); a proxy from
+        # the environment would see the key. websockets < 15 has no proxy
+        # support and no `proxy` option.
+        options["proxy"] = None
     try:
-        socket = ws_connect(
-            url,
-            additional_headers={"Authorization": f"Bearer {key}"},
-            open_timeout=timeout,
-            max_size=None,
-        )
+        try:
+            socket = ws_connect(url, **options)
+        except TypeError:
+            options.pop("proxy", None)
+            socket = ws_connect(url, **options)
     except InvalidStatus as e:
         status = e.response.status_code
         raise RealtimeError(

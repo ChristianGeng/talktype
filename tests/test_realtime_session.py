@@ -53,6 +53,10 @@ def completed(item, text):
     }
 
 
+def stopped(item):
+    return {"type": "input_audio_buffer.speech_stopped", "item_id": item, "audio_end_ms": 900}
+
+
 def turn(item, text):
     return [committed(item), delta(item, text), completed(item, text)]
 
@@ -94,6 +98,10 @@ class FakeConnection:
     def close(self):
         self.closed = True
         self.inbox.put(None)
+
+    def abort(self):
+        self.aborted = True
+        self.close()
 
     def audio(self):
         """The audio sent, as 16-bit samples."""
@@ -252,11 +260,11 @@ def test_the_last_turn_is_awaited_after_the_stop(api):
 def test_a_server_commit_just_before_ours_does_not_cut_the_last_turn(api):
     session = t.RealtimeSession()
     # The server's VAD commits a turn right as we commit; ours answers later.
-    api.conn.at_commit = [*turn("a", "One.")]
+    api.conn.at_commit = [stopped("a"), *turn("a", "One.")]
 
     def answer_late():
         wait_for(lambda: typed(api) == " One.")
-        time.sleep(t.REALTIME_SETTLE_S / 3)  # within the settle time, after done()
+        time.sleep(0.5)
         api.conn.push(*turn("b", "Two."))
 
     threading.Thread(target=answer_late, daemon=True).start()
@@ -383,6 +391,96 @@ def test_a_bug_in_the_session_thread_does_not_hang_the_stop(api, monkeypatch):
     session = t.RealtimeSession()
     session.finish()
     assert session.failure == "unexpected ZeroDivisionError"
+
+
+def test_a_refused_last_commit_keeps_the_recording(api):
+    session = t.RealtimeSession()
+    api.conn.push(*turn("a", "Send it"))
+    api.conn.at_commit = [
+        {"type": "error", "error": {"code": "server_error", "message": "busy", "event_id": realtime.FINAL_COMMIT_ID}}
+    ]
+    t.transcribe_and_paste(LOUD, session)
+    assert session.failure == "busy (server_error)"
+    assert typed(api) == " Send it"
+    assert api.history.pending is not None
+
+
+def test_a_later_turn_completing_first_does_not_cut_a_number(api, monkeypatch):
+    monkeypatch.setattr(t, "numbers", numerals.Numerals("en"))
+    session = t.RealtimeSession()
+    api.conn.push(committed("a"), delta("a", "I owe you twenty"), committed("b"), completed("b", "Thanks."))
+    wait_for(lambda: typed(api) == " I owe you")
+    api.conn.push(delta("a", " two"), completed("a", "I owe you twenty two"))
+    api.conn.at_commit = [EMPTY_COMMIT]
+    session.finish()
+    assert typed(api) == " I owe you 22 Thanks."
+
+
+def test_a_model_without_turns_types_before_the_stop(api):
+    api.env.config.realtime_model = "gpt-live-transcribe"
+    session = t.RealtimeSession()
+    api.conn.push(delta("x", "Live"), delta("x", " words"))
+    wait_for(lambda: typed(api) == " Live words")  # nothing committed yet
+    api.conn.at_commit = [committed("x"), completed("x", "Live words.")]
+    assert session.finish() == "Live words."
+    assert api.conn.sent[0]["session"]["audio"]["input"]["turn_detection"] is None
+
+
+class StallingConnection(FakeConnection):
+    """A network that stops taking data: send blocks until abort()."""
+
+    def __init__(self):
+        super().__init__()
+        self.released = threading.Event()
+
+    def send(self, event):
+        if event["type"] != "session.update":
+            self.released.wait(10)
+            raise realtime.RealtimeError("sending failed: ConnectionClosedError")
+        super().send(event)
+
+    def abort(self):
+        self.released.set()
+        super().abort()
+
+
+def test_a_stalled_network_does_not_keep_talktype_busy(api, monkeypatch):
+    monkeypatch.setattr(t, "REALTIME_FINISH_S", 0.3)
+    stalled = StallingConnection()
+    monkeypatch.setattr(t.realtime, "connect", lambda url, key, timeout=10: stalled)
+    session = t.RealtimeSession()
+    add_audio()
+    wait_for(lambda: session._fed)  # the sender is blocked in send
+    started = time.monotonic()
+    t.transcribe_and_paste(LOUD, session)
+    assert time.monotonic() - started < 3
+    assert session.failure == "sending did not finish within 0.3 s after the stop"
+    assert stalled.released.is_set()  # aborted
+    assert api.history.pending is not None
+
+
+def test_a_key_read_after_the_deadline_opens_no_connection(api, monkeypatch):
+    monkeypatch.setattr(t, "REALTIME_FINISH_S", 0.2)
+    gate = threading.Event()
+    monkeypatch.setattr(t.api_key, "get", lambda: gate.wait(5) and KEY)
+    session = t.RealtimeSession()
+    session.finish()
+    assert session.failure.startswith("sending did not finish")
+    gate.set()
+    session._thread.join(5)
+    assert api.conn.closed and api.conn.sent == []
+
+
+def test_words_after_the_stop_go_back_to_the_recording_window(api, monkeypatch):
+    refocused = []
+    monkeypatch.setattr(t, "refocus", lambda live, pinning=False: refocused.append(len(api.env.written)))
+    session = t.RealtimeSession()
+    api.conn.push(*turn("a", "Before."))
+    wait_for(lambda: typed(api) == " Before.")
+    api.conn.at_commit = [*turn("b", "After.")]
+    session.finish()
+    assert typed(api) == " Before. After."
+    assert refocused == [1]  # once, before the words after the stop
 
 
 # --- start-up ---
