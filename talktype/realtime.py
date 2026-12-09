@@ -47,6 +47,7 @@ CLOSE_TIMEOUT_S = 2  # the closing handshake, after the last turn
 # The error code of a commit with (almost) no audio in the buffer.
 EMPTY_COMMIT = "input_audio_buffer_commit_empty"
 _KEY_LIKE = re.compile(r"\bsk-[\w*.\-]+")
+_LONG_RUN = re.compile(r"\b[A-Za-z0-9]{24,}\b")  # a key of any provider, say
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")  # one space each: deltas split runs
 
 
@@ -315,14 +316,16 @@ class Connection:
     def __init__(self, socket):
         self._socket = socket
 
-    def send(self, event: dict):
+    def send(self, event: dict | bytes):
+        """A JSON event as a text message; bytes as a binary one."""
+        message = event if isinstance(event, bytes) else json.dumps(event)
         try:
-            self._socket.send(json.dumps(event))
+            self._socket.send(message)
         except Exception as e:
             raise RealtimeError(f"sending failed: {type(e).__name__}") from None
 
     def recv(self, timeout: float | None = None) -> dict | None:
-        from websockets.exceptions import ConnectionClosedOK
+        from websockets.exceptions import ConnectionClosedError, ConnectionClosedOK
 
         try:
             message = self._socket.recv(timeout)
@@ -330,6 +333,9 @@ class Connection:
             return None
         except TimeoutError:
             raise RealtimeError(f"no answer within {timeout:g} s", timeout=True) from None
+        except ConnectionClosedError as e:
+            # The server may say why in its close frame (Deepgram: "NET-0001 ...").
+            raise RealtimeError(f"connection lost: {_closed(e)}") from None
         except Exception as e:
             raise RealtimeError(f"connection lost: {type(e).__name__}") from None
         # A garbled frame may have been the answer finish() waits for:
@@ -361,13 +367,26 @@ class Connection:
         self.close()
 
 
-def connect(url: str, key: str, timeout: float = 10) -> Connection:
-    """Open the WebSocket, with the key as `Authorization: Bearer`."""
+def _closed(error) -> str:
+    """A lost connection's error type, with the close frame's code and
+    reason if the server sent one: shortened, key-like runs and control
+    characters cut (it goes to the log)."""
+    name = type(error).__name__
+    frame = getattr(error, "rcvd", None)
+    if frame is None:
+        return name
+    reason = clean(_LONG_RUN.sub("[redacted]", str(frame.reason or "")))[:120].strip()
+    return f"{name} ({frame.code}{' ' + reason if reason else ''})"
+
+
+def connect(url: str, key: str, timeout: float = 10, scheme: str = "Bearer") -> Connection:
+    """Open the WebSocket, with the key as `Authorization: <scheme> <key>`:
+    Bearer, or Token for Deepgram."""
     from websockets.exceptions import InvalidStatus
     from websockets.sync.client import connect as ws_connect
 
     options = {
-        "additional_headers": {"Authorization": f"Bearer {key}"},
+        "additional_headers": {"Authorization": f"{scheme} {key}"},
         "open_timeout": timeout,
         "close_timeout": CLOSE_TIMEOUT_S,
         "max_size": None,

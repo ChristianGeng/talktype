@@ -46,6 +46,7 @@ import yaml
 from talktype import apikey
 from talktype import apiprompt
 from talktype import autostop
+from talktype import deepgram
 from talktype import engines
 from talktype import mistral_realtime
 from talktype import nemotron
@@ -487,10 +488,11 @@ Examples:
         "--stream-engine",
         choices=engines.ENGINES,
         default=trans.get("stream_engine", "whisper"),
-        help="Engine for streaming (default: whisper). parakeet, nemotron, openai-realtime "
-             "and mistral-realtime need their extras; nemotron streams natively, each chunk "
-             "decoded once; openai-realtime and mistral-realtime send the audio to OpenAI's "
-             "Realtime API or Mistral's Voxtral Realtime while you speak"
+        help="Engine for streaming (default: whisper). parakeet, nemotron, openai-realtime, "
+             "mistral-realtime and deepgram-realtime need their extras; nemotron streams "
+             "natively, each chunk decoded once; openai-realtime, mistral-realtime and "
+             "deepgram-realtime send the audio to OpenAI's Realtime API, Mistral's Voxtral "
+             "Realtime or Deepgram while you speak"
     )
     parser.add_argument(
         "--stream-output",
@@ -623,6 +625,25 @@ Examples:
              f"(default: {mistral_realtime.DEFAULT_DELAY_MS})"
     )
     parser.add_argument(
+        "--deepgram-realtime-model",
+        default=(
+            deepgram.DEFAULT_MODEL
+            if trans.get("deepgram_realtime_model") is None
+            else trans.get("deepgram_realtime_model")
+        ),
+        help=f"Model for --stream-engine deepgram-realtime (default: {deepgram.DEFAULT_MODEL})"
+    )
+    parser.add_argument(
+        "--deepgram-realtime-url",
+        default=(
+            deepgram.DEFAULT_URL
+            if trans.get("deepgram_realtime_url") is None
+            else trans.get("deepgram_realtime_url")
+        ),
+        help="WebSocket URL for --stream-engine deepgram-realtime; its query may set "
+             f"Deepgram options such as endpointing (default: {deepgram.DEFAULT_URL})"
+    )
+    parser.add_argument(
         "--stream-interval",
         type=float,
         default=trans.get("stream_interval", 1.0),
@@ -702,11 +723,18 @@ Examples:
         value = getattr(args, key)
         if value is not None and not (isinstance(value, str) and value.strip()):
             parser.error(f"transcription.{key} must be text, got {value!r}")
-    for key in ("realtime_model", "realtime_url", "mistral_realtime_model", "mistral_realtime_url"):
+    for key in (
+        "realtime_model", "realtime_url", "mistral_realtime_model", "mistral_realtime_url",
+        "deepgram_realtime_model", "deepgram_realtime_url",
+    ):
         value = getattr(args, key)
         if not (isinstance(value, str) and value.strip()):
             parser.error(f"transcription.{key} must be text, got {value!r}")
-    url_key = {"openai-realtime": "realtime_url", "mistral-realtime": "mistral_realtime_url"}
+    url_key = {
+        "openai-realtime": "realtime_url",
+        "mistral-realtime": "mistral_realtime_url",
+        "deepgram-realtime": "deepgram_realtime_url",
+    }
     if args.stream_engine in url_key:
         key = url_key[args.stream_engine]
         url = getattr(args, key)
@@ -1163,6 +1191,7 @@ def start_recording():
             "nemotron": NemotronSession,
             "openai-realtime": RealtimeSession,
             "mistral-realtime": MistralRealtimeSession,
+            "deepgram-realtime": DeepgramRealtimeSession,
         }.get(config.stream_engine, StreamingSession)()
     beep_start()
     set_terminal_title("🎤 RECORDING...")
@@ -1280,6 +1309,8 @@ def transcribe_api(wav_buffer: io.BytesIO) -> str:
     """Transcribe using API (supports OpenAI-compatible and custom APIs)."""
     wav_buffer.seek(0)
     url = api_endpoint()
+    if deepgram.is_deepgram(url):
+        return transcribe_deepgram(url, wav_buffer)
 
     if is_openai_api(url):
         # OpenAI-compatible API format
@@ -1318,6 +1349,34 @@ def transcribe_api(wav_buffer: io.BytesIO) -> str:
         return resp.text.strip()
 
 
+def transcribe_deepgram(url: str, wav_buffer: io.BytesIO) -> str:
+    """Transcribe with Deepgram's pre-recorded endpoint (#135): the WAV as
+    the body, the settings in the query, the key as `Authorization: Token`."""
+    if not api_key:
+        raise RuntimeError("Deepgram needs an API key (transcription.api_key_env or api_key_command)")
+    if not safe_for_key(url):
+        raise RuntimeError(f"refusing to send the API key over plain http to {redacted(url)}; use https")
+    try:
+        auth = api_key.auth(scheme="Token")  # as auth, not a header: see ApiKey.auth
+    except apikey.ApiKeyError as e:
+        raise RuntimeError(f"API key: {e}") from None
+    request_url = deepgram.listen_url(url, config.api_model, config.language, api_vocabulary_terms())
+    headers = {"Content-Type": "audio/wav"}
+    try:
+        resp = requests.post(request_url, data=wav_buffer.read(), headers=headers, auth=auth, timeout=240)
+    except requests.RequestException as e:
+        raise RuntimeError(f"API request to {redacted(url)} failed: {type(e).__name__}") from None
+    if resp.status_code in (401, 403):
+        api_key.forget()  # read it again next time
+        raise RuntimeError(f"API refused the key (HTTP {resp.status_code}) from {api_key.describe()}")
+    if resp.status_code >= 400:
+        raise RuntimeError(f"API at {redacted(url)} answered HTTP {resp.status_code}")
+    try:
+        return deepgram.transcript(resp.text)
+    except ValueError as e:
+        raise RuntimeError(f"API at {redacted(url)}: {e}") from None
+
+
 def api_vocabulary_terms() -> list[str]:
     """The terms that go with each API request: none unless text.api_vocabulary."""
     if not getattr(config, "api_vocabulary", False):
@@ -1327,6 +1386,8 @@ def api_vocabulary_terms() -> list[str]:
 
 def api_vocabulary_line(url: str, terms: list[str]) -> str:
     """The start-up line for text.api_vocabulary: what goes, or why nothing."""
+    if deepgram.is_deepgram(url):
+        return deepgram_vocabulary_line("API vocabulary", terms)
     if not is_openai_api(url):
         return "API vocabulary: none sent, the custom server takes no hint"
     sent, fit = apiprompt.fields(url, terms)
@@ -1362,6 +1423,16 @@ def mistral_vocabulary_line(terms: list[str]) -> str:
     fit = min(len(terms), apiprompt.CONTEXT_BIAS_TERMS)
     rest = f"; the other {len(terms) - fit} don't fit" if fit < len(terms) else ""
     return f"Realtime vocabulary: {fit} terms as context_bias{rest}"
+
+
+def deepgram_vocabulary_line(label: str, terms: list[str]) -> str:
+    """The start-up line for text.api_vocabulary with Deepgram: the terms
+    sent as keyterm, live or to the pre-recorded endpoint."""
+    if not terms:
+        return f"{label}: none sent, text.vocabulary is empty"
+    fit = min(len(terms), deepgram.KEYTERMS)
+    rest = f"; the other {len(terms) - fit} don't fit" if fit < len(terms) else ""
+    return f"{label}: {fit} terms as keyterm{rest}"
 
 
 def to_wav(audio: np.ndarray) -> io.BytesIO:
@@ -2411,14 +2482,16 @@ class RealtimeSession:
                 raise realtime.RealtimeError(f"API key: {e}") from None
             if self._closing:  # finish() gave up while the key was read
                 return
-            conn = realtime.connect(url, key)
+            conn = self._connect(url, key)
             with self._changed:
                 if self._closing:  # finish() gave up waiting for the key or the connection
                     conn.close()
                     return
                 self._conn = conn
             self._ready(conn)
-            conn.send(self._setup())
+            setup = self._setup()
+            if setup is not None:
+                conn.send(setup)
             self._receiver = threading.Thread(target=self._receive, daemon=True)
             self._receiver.start()
             while not self._stop.wait(REALTIME_SEND_S) and self.failure is None:
@@ -2446,12 +2519,15 @@ class RealtimeSession:
     def _new_transcript(self):
         return realtime.Transcript()
 
-    def _setup(self) -> dict:
-        """The first event: the session's set-up."""
+    def _connect(self, url: str, key: str):
+        return realtime.connect(url, key)
+
+    def _setup(self) -> dict | None:
+        """The first event: the session's set-up (None: nothing to send)."""
         return realtime.session_update(config.realtime_model, config.language, self._prompt())
 
-    def _appends(self, pcm: bytes) -> list[dict]:
-        """The events that send the audio (PCM16 at RATE)."""
+    def _appends(self, pcm: bytes) -> list[dict | bytes]:
+        """The messages that send the audio (PCM16 at RATE)."""
         return [realtime.append(pcm)]
 
     def _last(self) -> dict:
@@ -2676,6 +2752,91 @@ class MistralRealtimeSession(RealtimeSession):
             if self._replacing.holds_number:
                 # A pause after a number: it is likely complete (#93).
                 self._put(self._replacing.release())
+
+
+class _Tail(str):
+    """The Emacs tail to show, as it goes through the paste queue."""
+
+
+class DeepgramRealtimeSession(RealtimeSession):
+    """Types what Deepgram transcribes while you speak (#135).
+
+    RealtimeSession (threads, key, failures, the deadline after the stop)
+    with Deepgram's protocol: the settings in the URL's query, the key as
+    `Authorization: Token`, 16 kHz PCM16 as binary messages, and
+    CloseStream at the stop, answered by Metadata. Only final results are
+    typed, so nothing typed is revised; a pause (speech_final or
+    UtteranceEnd) ends a turn and releases a held number. On the emacs
+    route (config.stream_tail) the latest interim result shows as the
+    dictation's tail, as StreamingSession shows its unsettled words.
+    """
+
+    ENGINE = "deepgram-realtime"
+    RATE = deepgram.RATE
+
+    def __init__(self):
+        # As StreamingSession: only routes that may turn out to be emacs.
+        self.tails = getattr(config, "stream_tail", False) and config.stream_output in ("auto", "emacs")
+        self.tail = ""  # the tail Emacs shows (write() keeps it)
+        self._queued_tail = ""  # the last tail queued for the paste thread
+        super().__init__()
+
+    def _url(self) -> str:
+        return deepgram.stream_url(
+            config.deepgram_realtime_url, config.deepgram_realtime_model, config.language, self._prompt()
+        )
+
+    def _connect(self, url: str, key: str):
+        return realtime.connect(url, key, scheme="Token")
+
+    def _new_transcript(self):
+        return deepgram.Transcript()
+
+    def _setup(self) -> None:
+        return None  # the URL carries the settings
+
+    def _appends(self, pcm: bytes) -> list[bytes]:
+        return deepgram.media(pcm)
+
+    def _last(self) -> dict:
+        return deepgram.close_stream()
+
+    def _prompt(self) -> list[str]:
+        """The vocabulary as keyterm, with text.api_vocabulary."""
+        return api_vocabulary_terms()[: deepgram.KEYTERMS]
+
+    def _handle(self, event: dict):
+        super()._handle(event)
+        if not self.tails:
+            return
+        with self._changed:
+            if self._ended or self.failure is not None or self.route not in (None, "emacs"):
+                return
+            interim = self._transcript.interim
+            # Held words (a number, a phrase) first, then the interim result.
+            tail = self._replacing.preview(" " + interim if interim else "")
+            if tail != self._queued_tail:
+                self._queued_tail = tail
+                self._queue.put(_Tail(tail))
+
+    def _paste_loop(self):
+        """NemotronSession's, with tails: what queued up goes in one write,
+        with the last tail if no text came after it (else the text's own,
+        which follows it)."""
+        done = False
+        while not done:
+            parts = [self._queue.get()]
+            while not self._queue.empty():
+                parts.append(self._queue.get())
+            if None in parts:
+                done = True
+                parts = parts[:parts.index(None)]
+            text = "".join(p for p in parts if not isinstance(p, _Tail))
+            tail = parts[-1] if parts and isinstance(parts[-1], _Tail) else None
+            if text or tail is not None:
+                self.write(text, tail=None if tail is None else str(tail))
+                if text and not self.failure:  # a failed stream's status stays
+                    show_status("📝 TYPING", text.strip()[:50])
 
 
 # === Main Logic ===
@@ -3451,6 +3612,8 @@ def print_banner(engine_warning: str | None = None):
         url = api_endpoint()
         # transcribe_api sends a model only to OpenAI-compatible endpoints.
         model = f"{getattr(config, 'api_model', None) or 'whisper-1'} " if is_openai_api(url) else ""
+        if deepgram.is_deepgram(url):
+            model = f"{getattr(config, 'api_model', None) or deepgram.DEFAULT_MODEL} "
         where = f"API {model}({redacted(url)})"
         if config.stream and config.stream_engine == "nemotron":
             # Nemotron's finish stays the final pass; the API doesn't correct it.
@@ -3463,6 +3626,8 @@ def print_banner(engine_warning: str | None = None):
         realtime_streams = config.stream and config.stream_engine in engines.CLOUD
         if realtime_streams and config.stream_engine == "mistral-realtime":
             print(mistral_vocabulary_line(api_vocabulary_terms()))
+        elif realtime_streams and config.stream_engine == "deepgram-realtime":
+            print(deepgram_vocabulary_line("Realtime vocabulary", api_vocabulary_terms()))
         elif realtime_streams:
             print(realtime_vocabulary_line(api_vocabulary_terms()))
         if uses_api_after_stop():
@@ -3480,6 +3645,11 @@ def print_banner(engine_warning: str | None = None):
         print(
             f"Streaming: types while you speak (mistral-realtime, {config.mistral_realtime_model} "
             f"at {redacted(config.mistral_realtime_url)}, delay {config.mistral_realtime_delay_ms} ms)"
+        )
+    elif config.stream and config.stream_engine == "deepgram-realtime":
+        print(
+            f"Streaming: types while you speak (deepgram-realtime, {config.deepgram_realtime_model} "
+            f"at {redacted(config.deepgram_realtime_url)})"
         )
     elif config.stream:
         print(f"Streaming: types while you speak, every {config.stream_interval:g} s ({config.stream_engine})")
