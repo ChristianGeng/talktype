@@ -142,7 +142,7 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
 - New behaviour comes with tests (pytest, and ERT for `talktype.el`).
   Keep logic that can be tested without audio or X11 in its own module in
   `talktype/`, as
-  `apikey.py`, `engines.py`, `profiles.py`, `streaming.py`, `numerals.py`,
+  `apikey.py`, `engines.py`, `profiles.py`, `profile_cli.py`, `streaming.py`, `numerals.py`,
   `replacements.py`, `hotkey.py`, `autostop.py`, `undo.py` and
   `wizard_config.py` do.
 - `requirements.txt` is the older all-in-one list: the core dependencies
@@ -179,6 +179,14 @@ loads neither pynput, sounddevice nor X11
   `ProfileError` into a config error; `tests/conftest.py` sets
   `TALKTYPE_PROFILE=none` so a developer's own profile never reaches the
   tests.
+- **`talktype/profile_cli.py`** — the `talktype-profile` command
+  (`talktype.profile_cli:main`, behaviour in the README's
+  [Profiles](README.md#profiles)): `selectable` names, `listing` (also
+  `--json`, which `talktype-switch-profile` reads), `use` / `remove`
+  (validated with `profiles.read`, the link replaced atomically) and
+  `restart` (`systemctl --user is-active`, `run` injected for tests).
+  Imports no app, pynput or sounddevice (`tests/test_package_imports.py`),
+  so it runs beside a running TalkType; the instance lock is the app's.
 - **`talktype/engines.py`** — which engines run (`choose`): a configured
   `stream_engine` or `final_engine` whose extra is missing falls back to
   an installed one (stream: nemotron, else parakeet, else whisper; final:
@@ -264,7 +272,9 @@ In the repository root:
 
 - **`talktype.el`** — Emacs side of the emacs route: `talktype-begin`,
   `talktype-append`, `talktype-set-tail`, `talktype-replace-region`,
-  `talktype-end`, called via `emacsclient --eval`. The tail is a second
+  `talktype-end`, called via `emacsclient --eval`; also
+  `talktype-switch-profile`, which runs `talktype-profile` (the list
+  synchronously, the switch in the background). The tail is a second
   overlay at the end of the dictation overlay; append and replace work
   before it, and `talktype-end` deletes it inside the change group before
   remembering the text for `talktype-undo-last`.

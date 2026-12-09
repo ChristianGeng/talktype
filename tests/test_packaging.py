@@ -61,8 +61,11 @@ def test_every_package_directory_is_listed():
         assert (ROOT / package.replace(".", "/") / "__init__.py").is_file(), package
 
 
-def test_the_command_runs_the_app():
-    assert config()["project"]["scripts"] == {"talktype": "talktype.app:main"}
+def test_the_commands_run_the_app_and_the_profile_switch():
+    assert config()["project"]["scripts"] == {
+        "talktype": "talktype.app:main",
+        "talktype-profile": "talktype.profile_cli:main",
+    }
 
 
 @pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="pynput needs an X display")

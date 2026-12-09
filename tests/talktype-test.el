@@ -671,4 +671,175 @@ Point is at the end of CONTENT."
     (talktype-end)
     (should (equal (buffer-string) "x alt neu"))))
 
+;;; Profiles (#125)
+
+(defmacro talktype-test--listing (json &rest body)
+  "Run BODY with `call-process' printing JSON as `talktype-profile' would.
+The calls' arguments are collected in `calls'."
+  (declare (indent 1))
+  `(let ((calls nil))
+     (cl-letf (((symbol-function 'call-process)
+                (lambda (program _infile _destination _display &rest args)
+                  (push (cons program args) calls)
+                  (insert ,json)
+                  0)))
+       ,@body)))
+
+(ert-deftest talktype-test-profiles-reads-the-json-listing ()
+  (talktype-test--listing
+      "{\"active\": \"api\", \"state\": \"link\", \"profiles\": [\"api\", \"local\"]}\n"
+    (let ((talktype-profile-command "my-profile"))
+      (let ((data (talktype--profiles)))
+        (should (equal (alist-get 'active data) "api"))
+        (should (equal (alist-get 'profiles data) '("api" "local"))))
+      (should (equal calls '(("my-profile" "--json")))))))
+
+(ert-deftest talktype-test-profiles-reads-null-as-no-active-profile ()
+  (talktype-test--listing
+      "{\"active\": null, \"state\": \"none\", \"profiles\": []}"
+    (should (null (alist-get 'active (talktype--profiles))))))
+
+(ert-deftest talktype-test-profiles-refuses-a-failing-command ()
+  (cl-letf (((symbol-function 'call-process) (lambda (&rest _) 1)))
+    (should-error (talktype--profiles) :type 'user-error))
+  ;; The command's stderr is part of the error.
+  (cl-letf (((symbol-function 'call-process)
+             (lambda (_program _infile destination &rest _)
+               (with-temp-file (cadr destination) (insert "broken\n"))
+               1)))
+    (should (equal (cadr (should-error (talktype--profiles)
+                                       :type 'user-error))
+                   "TalkType: talktype-profile --json failed (1): broken")))
+  (let ((talktype-profile-command "talktype-profile-does-not-exist"))
+    (should-error (talktype--profiles) :type 'user-error))
+  (talktype-test--listing "Traceback"
+    (should-error (talktype--profiles) :type 'user-error)))
+
+(ert-deftest talktype-test-read-profile-offers-profiles-and-none ()
+  (talktype-test--listing
+      "{\"active\": \"local\", \"state\": \"link\", \"profiles\": [\"api\", \"local\"]}"
+    (let (seen)
+      (let ((completing-read-function
+             (lambda (prompt collection _pred require-match _initial _hist def
+                             &rest _)
+               (let ((annotate (plist-get completion-extra-properties
+                                          :annotation-function)))
+                 (setq seen (list prompt collection require-match def
+                                  (funcall annotate "local")
+                                  (funcall annotate "api"))))
+               "api")))
+        (should (equal (talktype--read-profile) "api")))
+      (should (equal seen '("TalkType profile (active: local): "
+                            ("api" "local" "none") t "local"
+                            "  (active)" nil))))))
+
+(ert-deftest talktype-test-read-profile-marks-none-without-a-profile ()
+  (talktype-test--listing
+      "{\"active\": null, \"state\": \"none\", \"profiles\": [\"api\"]}"
+    (let (seen)
+      (let ((completing-read-function
+             (lambda (prompt _collection _pred _require-match _initial _hist def
+                             &rest _)
+               (setq seen (list prompt def))
+               "none")))
+        (talktype--read-profile))
+      (should (equal seen '("TalkType profile (active: none): " "none"))))))
+
+(ert-deftest talktype-test-switch-profile-runs-the-command-in-the-background ()
+  (let ((talktype-profile-command "my-profile")
+        args)
+    (cl-letf (((symbol-function 'make-process)
+               (lambda (&rest plist) (setq args plist) nil))
+              ((symbol-function 'message) #'ignore))
+      (talktype-switch-profile "api"))
+    (should (equal (plist-get args :command) '("my-profile" "use" "api")))
+    (should (eq (plist-get args :sentinel) #'talktype--profile-sentinel))
+    (should (plist-get args :noquery))
+    (kill-buffer (plist-get args :buffer))))
+
+(ert-deftest talktype-test-switch-profile-refuses-an-empty-name ()
+  (cl-letf (((symbol-function 'make-process)
+             (lambda (&rest _) (error "Must not run"))))
+    (should-error (talktype-switch-profile "") :type 'user-error)))
+
+(ert-deftest talktype-test-switch-profile-reports-a-missing-command ()
+  (let ((talktype-profile-command "talktype-profile-does-not-exist")
+        (before (length (buffer-list))))
+    (should-error (talktype-switch-profile "api") :type 'user-error)
+    (should (= (length (buffer-list)) before))))
+
+(defun talktype-test--switch-with-script (script)
+  "Run `talktype-switch-profile' \"api\" with SCRIPT as the command.
+Return the messages it showed, once the process has ended."
+  (let* ((file (make-temp-file "talktype-profile-" nil ".sh" script))
+         (talktype-profile-command file)
+         (messages nil))
+    (unwind-protect
+        (progn
+          (set-file-modes file #o700)
+          (cl-letf (((symbol-function 'message)
+                     (lambda (format-string &rest args)
+                       (push (apply #'format format-string args) messages))))
+            (let ((process (talktype-test--switch-process "api")))
+              (while (process-live-p process)
+                (accept-process-output process 0.1))
+              ;; The sentinel runs once more output is accepted.
+              (accept-process-output nil 0.1)
+              (should-not (buffer-live-p (process-buffer process)))))
+          (nreverse messages))
+      (delete-file file))))
+
+(defun talktype-test--switch-process (name)
+  "Call `talktype-switch-profile' with NAME; return the process it started."
+  (let (process)
+    (cl-letf* ((make (symbol-function 'make-process))
+               ((symbol-function 'make-process)
+                (lambda (&rest args) (setq process (apply make args)))))
+      (talktype-switch-profile name))
+    process))
+
+(ert-deftest talktype-test-switch-profile-shows-the-commands-output ()
+  (should (equal (talktype-test--switch-with-script
+                  "#!/bin/sh\necho \"Profile: $2. TalkType restarted.\"\n")
+                 '("TalkType: switching to profile api..."
+                   "TalkType: Profile: api. TalkType restarted."))))
+
+(ert-deftest talktype-test-switch-profile-shows-an-error-or-the-exit-code ()
+  (should (equal (cadr (talktype-test--switch-with-script
+                        "#!/bin/sh\necho \"talktype-profile: no profile 'api'\" >&2\nexit 1\n"))
+                 "TalkType: talktype-profile: no profile 'api'"))
+  (should (string-match-p
+           "exited with 3\\'"
+           (cadr (talktype-test--switch-with-script "#!/bin/sh\nexit 3\n")))))
+
+;; json-null is nil unless someone set it.
+(ert-deftest talktype-test-profiles-reads-null-as-nil-whatever-json-null-is ()
+  (let ((json-null :null))
+    (talktype-test--listing
+        "{\"active\": null, \"state\": \"none\", \"profiles\": []}"
+      (should (null (alist-get 'active (talktype--profiles)))))))
+
+(ert-deftest talktype-test-read-profile-refuses-a-profile-yaml-file ()
+  (talktype-test--listing
+      "{\"active\": null, \"state\": \"file\", \"profiles\": [\"api\"]}"
+    (let ((completing-read-function
+           (lambda (&rest _) (error "Must not ask"))))
+      (should-error (talktype--read-profile) :type 'user-error))))
+
+(ert-deftest talktype-test-read-profile-does-not-mark-a-missing-profile ()
+  (talktype-test--listing
+      "{\"active\": \"gone\", \"state\": \"missing\", \"profiles\": [\"api\"]}"
+    (let (seen)
+      (let ((completing-read-function
+             (lambda (prompt _collection _pred _require-match _initial _hist def
+                             &rest _)
+               (setq seen (list prompt def
+                                (funcall (plist-get completion-extra-properties
+                                                    :annotation-function)
+                                         "none")))
+               "api")))
+        (talktype--read-profile))
+      (should (equal seen '("TalkType profile (active: none, gone is missing): "
+                            "none" "  (active)"))))))
+
 ;;; talktype-test.el ends here
