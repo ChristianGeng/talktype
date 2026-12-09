@@ -608,3 +608,52 @@ def test_a_key_in_the_error_code_is_cut_too():
     tr = realtime.Transcript()
     tr.feed({"type": "error", "error": {"message": "bad", "code": "sk-abc123"}})
     assert "abc123" not in tr.error
+
+
+# --- a lost connection's close frame (#135) ---
+
+
+class ConnectionClosedError(Exception):
+    """Stands in for websockets' error: `rcvd` is the server's close frame."""
+
+    def __init__(self, code=None, reason=""):
+        super().__init__()
+        self.rcvd = None if code is None else type("Close", (), {"code": code, "reason": reason})()
+
+
+@pytest.mark.parametrize(
+    "error,said",
+    [
+        (ConnectionClosedError(), "ConnectionClosedError"),
+        (ConnectionClosedError(1011, "NET-0001 no audio\n"), "ConnectionClosedError (1011 NET-0001 no audio)"),
+        (ConnectionClosedError(1008, ""), "ConnectionClosedError (1008)"),
+        (ConnectionClosedError(1008, "bad sk-proj_ab_cd-ef12_gh key"), "ConnectionClosedError (1008 bad sk-[redacted] key)"),
+        (ConnectionClosedError(1008, "key 0123456789abcdef0123456789abcdef01234567"), "ConnectionClosedError (1008 key [redacted])"),
+        (ConnectionClosedError(1008, "id_0123456789abcdef0123456789abcdef01234567"), "ConnectionClosedError (1008 id_[redacted])"),
+        (ConnectionClosedError(1011, "x " * 100), "ConnectionClosedError (1011 " + ("x " * 60).strip() + ")"),
+    ],
+)
+def test_a_close_frame_is_named_without_keys(error, said):
+    assert realtime._closed(error) == said
+
+
+def test_a_close_reason_loses_the_key_sent_whatever_its_form():
+    key = "abcd1234-efgh5678-ijkl9012-mnop3456"  # no pattern would catch it
+    error = ConnectionClosedError(1008, f"bad {key} key")
+    assert realtime._closed(error, key) == "ConnectionClosedError (1008 bad [redacted] key)"
+
+
+def test_the_connection_cuts_its_key_out_of_a_close_reason():
+    pytest.importorskip("websockets")
+    from websockets.exceptions import ConnectionClosedError as Closed
+    from websockets.frames import Close
+
+    key = "abcd1234-efgh5678-ijkl9012-mnop3456"
+
+    class Socket:
+        def recv(self, timeout=None):
+            raise Closed(Close(1008, f"refused {key}"), None)
+
+    with pytest.raises(realtime.RealtimeError) as error:
+        realtime.Connection(Socket(), key).recv()
+    assert str(error.value) == "connection lost: ConnectionClosedError (1008 refused [redacted])"

@@ -41,7 +41,8 @@ Built for developers who want:
 
 - **Push-to-talk**: press F9 to start, speak, press F9 to stop
 - **Streaming**: optionally type while you speak (Whisper, Parakeet,
-  Nemotron, or from the cloud: OpenAI Realtime, Mistral Voxtral Realtime)
+  Nemotron, or from the cloud: OpenAI Realtime, Mistral Voxtral Realtime,
+  Deepgram Nova-3)
 - **Works everywhere**: browsers, IDEs, terminals, and kitty directly
 - **Cross-platform**: Linux, Windows, macOS
 - **Local models**: faster-whisper, Parakeet and Nemotron run on your machine
@@ -80,7 +81,7 @@ Optional engines for streaming (see [Streaming](#streaming-type-while-you-speak)
 ```bash
 uv tool install --force 'talktype[local,parakeet] @ git+https://github.com/ChristianGeng/talktype'
 uv tool install --force 'talktype[local,nemotron] @ git+https://github.com/ChristianGeng/talktype'
-uv tool install --force 'talktype[realtime] @ git+https://github.com/ChristianGeng/talktype'   # OpenAI or Mistral, no local model
+uv tool install --force 'talktype[realtime] @ git+https://github.com/ChristianGeng/talktype'   # OpenAI, Mistral or Deepgram, no local model
 ```
 
 The `nemotron` extra needs Python 3.11 or newer (onnxruntime-genai has no
@@ -518,10 +519,10 @@ transcription:
   # cpu_threads: 8         # default: min(8, CPU count); local model
 
   streaming: false         # true: type while you speak (mode local)
-  stream_engine: whisper   # whisper | parakeet | nemotron | openai-realtime | mistral-realtime
+  stream_engine: whisper   # whisper | parakeet | nemotron | openai-realtime | mistral-realtime | deepgram-realtime
   # final_engine: whisper  # engine after you stop (or api); default: the streaming engine
   stream_interval: 1.0     # seconds between passes (whisper, parakeet)
-  stream_tail: true        # Emacs: show unsettled words dimmed (whisper, parakeet)
+  stream_tail: true        # Emacs: show unsettled words dimmed (whisper, parakeet, deepgram-realtime)
   parakeet_model: nemo-parakeet-tdt-0.6b-v3
   nemotron_model: onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4
   nemotron_threads: 4
@@ -530,6 +531,8 @@ transcription:
   mistral_realtime_model: voxtral-mini-transcribe-realtime-3   # mistral-realtime; see Mistral Voxtral Realtime
   mistral_realtime_url: wss://api.mistral.ai/v1/audio/transcriptions/realtime
   mistral_realtime_delay_ms: 480   # lower: words sooner; higher: more accurate
+  deepgram_realtime_model: nova-3   # deepgram-realtime; see Deepgram Nova-3
+  deepgram_realtime_url: wss://api.deepgram.com/v1/listen   # its query may set Deepgram options
 
   stream_output: auto      # auto | emacs | kitty | type | paste
   kitty_socket: unix:@kitty   # may contain {kitty_pid}
@@ -597,10 +600,23 @@ transcription:
   api_key_command: gopass show -o personal/api/mistral/mistral_api_key
 ```
 
+```yaml
+# ~/.config/talktype/profiles/api/deepgram-live.yaml: Deepgram Nova-3 while
+# you speak, no local model (see Deepgram Nova-3)
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: deepgram-realtime
+  final_engine: api
+  api_url: https://api.deepgram.com/v1/listen
+  api_model: nova-3
+  api_key_command: gopass show -o personal/api/deepgram/deepgram_api_key
+```
+
 A profile inherits the keys it doesn't set. If `config.yaml` sets
 `api_key_env` for another provider and that variable holds a value (not
 unset or blank), it wins over the profile's `api_key_command` (see
-[API key](#api-key)), and its key would go to OpenAI (or Mistral): set `api_key_env`
+[API key](#api-key)), and its key would go to OpenAI (or Mistral, or Deepgram): set `api_key_env`
 to the provider's variable in the profile, or keep the key settings out of
 `config.yaml`.
 
@@ -682,9 +698,10 @@ error.
 
 With `--stream` (or `streaming: true` under `transcription:`), words appear
 while you are still talking instead of all at once when you stop. Streaming
-runs in mode local (not `--api`). Five engines are available: three local
-models, [OpenAI's Realtime API](#openai-realtime-streaming-from-the-cloud)
-and [Mistral's Voxtral Realtime](#mistral-voxtral-realtime-word-by-word-from-the-cloud),
+runs in mode local (not `--api`). Six engines are available: three local
+models, [OpenAI's Realtime API](#openai-realtime-streaming-from-the-cloud),
+[Mistral's Voxtral Realtime](#mistral-voxtral-realtime-word-by-word-from-the-cloud)
+and [Deepgram Nova-3](#deepgram-nova-3-final-text-with-a-live-tail-in-emacs),
 which need no local model when `final_engine` is `api` with an `api_url`
 (otherwise the retry key uses local Whisper, which needs the `local` extra).
 
@@ -703,10 +720,10 @@ for example
 `uv tool install --force 'talktype[local,parakeet] @ git+https://github.com/ChristianGeng/talktype'`.
 An engine whose extra is there but fails to load (a dependency missing
 after an interrupted install, or a Nemotron model that fails to download
-or is broken) falls back the same way, and so do openai-realtime and
-mistral-realtime without an API key. Only without
-faster-whisper (the `local` extra) does TalkType stop, unless openai-realtime
-or mistral-realtime streams with `final_engine: api`, which needs no local model.
+or is broken) falls back the same way, and so do openai-realtime,
+mistral-realtime and deepgram-realtime without an API key. Only without
+faster-whisper (the `local` extra) does TalkType stop, unless one of these
+cloud engines streams with `final_engine: api`, which needs no local model.
 
 ### Whisper (default engine)
 
@@ -962,6 +979,98 @@ you stop if nothing was typed yet and `final_engine` is `api`.
 
 Every recording goes to Mistral, live, while you speak.
 
+### Deepgram Nova-3: final text, with a live tail in Emacs
+
+`--stream-engine deepgram-realtime` sends the recording to
+[Deepgram's live transcription](https://developers.deepgram.com/reference/speech-to-text/listen-streaming)
+(Nova-3) while you speak. Deepgram answers with interim results, which it
+may still revise, and final ones, which it never does; TalkType types only
+the final ones, so nothing it typed is ever rewritten, and in Emacs it
+shows the latest interim result as the dimmed tail. Like the other cloud
+engines it needs only the `realtime` extra, and with `final_engine: api`
+no local model at all:
+
+```bash
+uv tool install --force 'talktype[realtime] @ git+https://github.com/ChristianGeng/talktype'
+```
+
+```yaml
+transcription:
+  mode: local                    # mode api turns streaming off
+  streaming: true
+  stream_engine: deepgram-realtime
+  deepgram_realtime_model: nova-3   # the default
+  final_engine: api              # retry by Deepgram; without it, local Whisper
+  api_url: https://api.deepgram.com/v1/listen
+  api_model: nova-3
+  api_key_command: gopass show -o personal/api/deepgram/deepgram_api_key
+  language: en                   # optional; without it Nova-3's multilingual mode
+```
+
+- **Connection.** Each recording opens
+  `wss://api.deepgram.com/v1/listen?model=nova-3&…`
+  (`deepgram_realtime_url`) with the [API key](#api-key) as
+  `Authorization: Token <key>`, as
+  [Deepgram asks](https://developers.deepgram.com/docs/authenticating), under
+  the same rules as the other cloud engines: only over `wss` (or `ws` to
+  this machine), never printed, read again after a 401 or 403, and a
+  fallback to a local engine with a warning without a key or the
+  `realtime` extra. The settings go in the query: the model
+  (`deepgram_realtime_model`), the language (`language`, or `multi`
+  without one: Nova-3's
+  [code-switching](https://developers.deepgram.com/docs/multilingual-code-switching)
+  mode, which detects it), the audio format (16 kHz 16-bit PCM, as
+  recorded, every 50 ms as binary messages) and interim results; and
+  `smart_format=true`, `endpointing=300` and `utterance_end_ms=1000`,
+  which a query in `deepgram_realtime_url` may set otherwise
+  (`wss://api.deepgram.com/v1/listen?endpointing=500`, say). When you
+  stop, TalkType sends
+  [CloseStream](https://developers.deepgram.com/docs/close-stream) and
+  waits for the last results and the summary that ends the stream. Audio
+  goes out the whole time you record, so the connection needs no
+  KeepAlive messages.
+- **Text.** A final result comes when you pause
+  ([endpointing](https://developers.deepgram.com/docs/understand-endpointing-interim-results):
+  300 ms of silence), or during long stretches of speech, so text appears
+  phrase by phrase; interim results come about once a second. With
+  `smart_format` Deepgram punctuates and writes numbers, dates and the like
+  as digits itself. Numbers, replacements and the vocabulary apply as with
+  the other engines; a number held back ("twenty" may become "twenty two")
+  is written after a second without words
+  ([UtteranceEnd](https://developers.deepgram.com/docs/utterance-end)),
+  as with the other engines; the 300 ms endpointing pause is too short
+  for that. With `text.api_vocabulary` the vocabulary goes
+  along as [`keyterm`](https://developers.deepgram.com/docs/keyterm)
+  (whole terms, up to 50 and 1000 characters, which keeps them under
+  Deepgram's limit of 500 tokens). Routes, undo, history and the
+  re-paste key work as with Nemotron; line breaks in the answer become
+  spaces.
+- **Tail.** With `stream_tail` (default on) and the emacs route, the
+  latest interim result (after any held number or phrase) shows as the
+  dictation's dimmed tail, which the next final result replaces. Other
+  routes get only the final text.
+- **Retry.** With `final_engine: api` and an `api_url` at deepgram.com,
+  the retry key (and a recording the stream wrote nothing for) goes to
+  Deepgram's
+  [pre-recorded endpoint](https://developers.deepgram.com/reference/speech-to-text/listen-pre-recorded):
+  the WAV as the request body, `model` (`api_model`, default `nova-3`),
+  `language` and `smart_format=true` in the query (a query in `api_url`
+  is kept), the key as `Authorization: Token`; a refused request names
+  Deepgram's reason in the log. This works in mode api too. Deepgram doesn't take OpenAI's form, and the one `api_key_command`
+  serves the stream and the retry alike, so the retry of this profile goes
+  to Deepgram.
+
+A failed stream (no network, the key refused, an `Error` message, the
+connection closed by Deepgram before its last results, whose reason, such
+as `NET-0001`, goes to the log, or the rest not through within 15 s after
+you stop) is handled as for
+[openai-realtime](#openai-realtime-streaming-from-the-cloud): the error
+beep and `STREAM FAILED` at once, the words typed so far stay, and the
+whole recording is kept for the retry key, or goes to the API right after
+you stop if nothing was typed yet and `final_engine` is `api`.
+
+Every recording goes to Deepgram, live, while you speak.
+
 ### How streamed words reach the window
 
 `--stream-output` (config `stream_output`) picks the route, once per
@@ -1179,7 +1288,8 @@ servers, it uses a simpler format that works with most Whisper APIs.
 
 ### API key
 
-Hosted APIs need a key, sent as `Authorization: Bearer <key>`. Give
+Hosted APIs need a key, sent as `Authorization: Bearer <key>` (to
+Deepgram as `Authorization: Token <key>`). Give
 TalkType either the name of an environment variable that holds it, or a
 command that prints it:
 
@@ -1205,7 +1315,11 @@ refuses to send it anywhere else.
 
 Mistral's Voxtral (`voxtral-mini-latest`) and OpenRouter
 (`https://openrouter.ai/api/v1/audio/transcriptions`, e.g.
-`openai/whisper-large-v3`) take the same request as OpenAI.
+`openai/whisper-large-v3`) take the same request as OpenAI. Deepgram
+(`https://api.deepgram.com/v1/listen`, `--api-model nova-3`) gets the WAV
+as the request body instead, as its
+[pre-recorded endpoint](https://developers.deepgram.com/reference/speech-to-text/listen-pre-recorded)
+wants; see [Deepgram Nova-3](#deepgram-nova-3-final-text-with-a-live-tail-in-emacs).
 
 Note that in API mode every recording goes to that provider.
 

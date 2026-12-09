@@ -143,7 +143,7 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
   Keep logic that can be tested without audio or X11 in its own module in
   `talktype/`, as
   `apikey.py`, `engines.py`, `profiles.py`, `profile_cli.py`, `streaming.py`, `numerals.py`,
-  `replacements.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py` and
+  `replacements.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py` and
   `wizard_config.py` do.
 - `requirements.txt` is the older all-in-one list: the core dependencies
   from `[project] dependencies` (platform markers included) plus the
@@ -282,7 +282,22 @@ loads neither pynput, sounddevice nor X11
   `realtime.connect`. `MistralRealtimeSession` in `talktype/app.py` is
   `RealtimeSession` with these hooks (`_url`, `_setup`, `_appends`,
   `_last`) and releases a held number after `NUMBER_PAUSE_S` of audio sent
-  without words (`_sent`, `_heard`). `engines.CLOUD` lists both engines.
+  without words (`_sent`, `_heard`). `engines.CLOUD` lists the cloud engines.
+- **`talktype/deepgram.py`** — Deepgram Nova-3 for
+  `stream_engine: deepgram-realtime` (same extra) and its pre-recorded
+  endpoint for the retry: `stream_url` (the settings in the query:
+  model, language or `multi`, linear16 at 16 kHz, interim results,
+  smart_format/endpointing/utterance_end_ms defaults a URL may change,
+  `keyterm`), `media` (binary messages, at most one second, never empty),
+  `close_stream`, `Transcript` (only `is_final` results are written;
+  `interim` keeps the latest interim result; `UtteranceEnd` ends a turn,
+  `speech_final` doesn't (300 ms); the Metadata after CloseStream ends it),
+  `keyterms_that_fit` (50 terms, 1000 characters),
+  `is_deepgram`, `listen_url` and `transcript` (the pre-recorded answer).
+  `DeepgramRealtimeSession` in `talktype/app.py` is `RealtimeSession` with
+  these hooks plus `_connect` (`realtime.connect(..., scheme="Token")`);
+  `_setup` returns None (nothing to send). `transcribe_deepgram` posts the
+  WAV as the body with `ApiKey.auth(scheme="Token")`.
 - **`talktype/setup_wizard.py`** — first-run wizard (mode, hotkey by key press,
   model, language, optional systemd user service); writes the config.
   `wizard_config.py` (`updated`, `clashes`, `shown`) is its config logic
@@ -363,7 +378,14 @@ settled words and sets the tail in one `emacsclient` call from the
 session's own thread (never the key listener, never under `state_lock`),
 with `ignore-errors` around `talktype-set-tail` so no normal pass waits for
 a signalled error. An unchanged tail is not sent; the first write after
-`stop()` clears it. `NemotronSession` and the other routes never get one.
+`stop()` clears it. `DeepgramRealtimeSession` shows Deepgram's latest
+interim result (with held words, through `Stream.preview`) the same way:
+`_handle` queues a message's text and tail as one `_Update` for its paste
+thread, which writes what queued up in one call with the last tail; a
+tail-only update before the route is known chooses it only if it is emacs
+(else no kitty window is pinned before the refocus after the stop), and
+`_fail` clears the tail. `NemotronSession`, the other
+cloud sessions and the other routes never get one.
 
 The final (non-streamed) text is pasted through the clipboard, with
 Ctrl+Shift+V in terminals and Ctrl+V elsewhere (`is_terminal_window()`).
