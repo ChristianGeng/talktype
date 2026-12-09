@@ -601,3 +601,9 @@ def test_control_characters_in_an_error_become_spaces():
     tr = realtime.Transcript()
     tr.feed({"type": "error", "error": {"message": "bad\x1b[2Jthing", "code": "c\n"}})
     assert tr.error == "bad [2Jthing (c )"
+
+
+def test_a_key_in_the_error_code_is_cut_too():
+    tr = realtime.Transcript()
+    tr.feed({"type": "error", "error": {"message": "bad", "code": "sk-abc123"}})
+    assert "abc123" not in tr.error

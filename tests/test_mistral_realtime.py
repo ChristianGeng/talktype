@@ -228,3 +228,10 @@ def test_done_after_the_end_of_the_audio_is_no_error():
     tr.committing()
     tr.feed(done("All of it."))
     assert tr.error is None and tr.done()
+
+
+def test_a_key_in_the_error_code_is_cut_too():
+    tr = m.Transcript()
+    key = "AbCdEfGhIjKlMnOpQrStUvWxYz012345"
+    tr.feed({"type": "error", "error": {"message": "bad", "code": key}})
+    assert key not in tr.error

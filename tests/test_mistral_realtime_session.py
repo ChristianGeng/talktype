@@ -158,6 +158,16 @@ def test_no_session_fails_while_still_recording(api, monkeypatch):
     assert silent.sent == [] and api.history.pending is not None
 
 
+def test_text_before_the_session_is_written(api, monkeypatch):
+    early = MistralConnection(created=False)
+    early.push(delta("Early"), CREATED)
+    early.at_commit = [done("Early words.")]
+    monkeypatch.setattr(t.realtime, "connect", lambda url, key, timeout=10: early)
+    session = t.MistralRealtimeSession()
+    assert session.finish() == "Early words."
+    assert typed(api) == " Early words." and session.failure is None
+
+
 def test_other_events_do_not_extend_the_wait_for_the_session(api, monkeypatch):
     monkeypatch.setattr(t, "MISTRAL_SESSION_S", 0.4)
     chatty = MistralConnection(created=False)

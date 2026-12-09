@@ -2635,9 +2635,9 @@ class MistralRealtimeSession(RealtimeSession):
                 raise realtime.RealtimeError("the server closed the connection")
             if event.get("type") == "session.created":
                 return
-            self._transcript.feed(event)  # an error, say
-            if self._transcript.error:
-                raise realtime.RealtimeError(self._transcript.error)
+            self._handle(event)  # an error, say; text is written as usual
+            if self.failure is not None:
+                raise realtime.RealtimeError(self.failure)
 
     def _setup(self) -> dict:
         self._sent_at = time.monotonic()

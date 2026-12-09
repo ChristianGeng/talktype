@@ -181,7 +181,6 @@ def _reason(error) -> str:
     if isinstance(message, dict):
         message = message.get("detail")
     message = str(message or "unknown error")
-    message = _KEY_LIKE.sub("[redacted]", message)
     code = error.get("code")
     text = f"{message} ({code})" if code is not None else message
-    return clean(text)
+    return clean(_KEY_LIKE.sub("[redacted]", text))  # the code too
