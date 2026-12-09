@@ -29,6 +29,7 @@ ENGINE = (
     "talktype.realtime",
     "talktype.mistral_realtime",
     "talktype.deepgram",
+    "talktype.capabilities",
     # talktype-profile runs beside a running TalkType (#125).
     "talktype.profile_cli",
 )

@@ -1,0 +1,452 @@
+"""Each engine's capabilities in one place (#137), checked against the code.
+
+The entries state how text arrives, which languages go out, the price and
+the vocabulary hint; these tests ask the modules that build the requests
+(deepgram, realtime, mistral_realtime, nemotron, apiprompt, engines)
+instead of repeating their constants, so the table can't drift from them.
+The last tests compare `capabilities_for` with what the app itself decides.
+"""
+
+import inspect
+import os
+import sys
+import urllib.parse
+
+import pytest
+
+from talktype import (
+    apiprompt,
+    capabilities,
+    deepgram,
+    engines,
+    mistral_realtime,
+    nemotron,
+)
+from talktype import parakeet, realtime
+from talktype.capabilities import ENTRIES, capabilities_for, for_api
+
+OPENAI = "https://api.openai.com/v1/audio/transcriptions"
+MISTRAL = "https://api.mistral.ai/v1/audio/transcriptions"
+DEEPGRAM = "https://api.deepgram.com/v1/listen"
+OPENROUTER = "https://openrouter.ai/api/v1/audio/transcriptions"
+GROQ = "https://api.groq.com/openai/v1/audio/transcriptions"
+SERVER = "http://localhost:8002/transcribe"
+REMOTE_SERVER = "https://whisper.example.org/transcribe"
+LOCAL_COMPATIBLE = "http://127.0.0.1:8000/v1/audio/transcriptions"
+TERMS = ["Kubernetes", "TalkType"]
+
+
+def query(url: str) -> dict[str, list[str]]:
+    return urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+
+
+# --- the table ---
+
+
+def test_every_engine_the_app_knows_has_an_entry():
+    for engine in engines.ENGINES + engines.FINAL_ENGINES:
+        if engine != "api":
+            assert ENTRIES[engine].name == engine
+
+
+def test_every_entry_uses_the_stated_values():
+    for name, entry in ENTRIES.items():
+        assert entry.name == name
+        assert entry.output in capabilities.OUTPUTS
+        assert entry.location in capabilities.LOCATIONS
+        assert entry.vocabulary_hint in capabilities.HINTS + (None,)
+        assert entry.cost_per_min is None or entry.cost_per_min >= 0
+        assert entry.balance is None  # #138 adds them
+
+
+def test_local_engines_are_local_and_free_and_cloud_engines_are_not():
+    for engine in engines.LOCAL_ENGINES:
+        assert ENTRIES[engine].location == "local" and ENTRIES[engine].cost_per_min == 0
+    for engine in engines.CLOUD:
+        assert ENTRIES[engine].location == "cloud" and ENTRIES[engine].cost_per_min > 0
+
+
+def test_correcting_engines_are_those_that_stream_by_passes():
+    # The NATIVE engines finish their own session: no passes to correct.
+    correcting = {name for name, e in ENTRIES.items() if e.output == "correcting"}
+    assert correcting == set(engines.ENGINES) - set(engines.NATIVE)
+
+
+def test_api_entries_answer_after_the_stop():
+    for name, entry in ENTRIES.items():
+        assert (entry.output == "after-stop") == name.endswith("-api")
+
+
+# --- output ---
+
+
+def test_openai_realtime_types_per_turn_unless_the_model_has_no_turns():
+    def turns(model):
+        return realtime.session_update(model)["session"]["audio"]["input"][
+            "turn_detection"
+        ]
+
+    assert turns(realtime.DEFAULT_MODEL) is not None
+    assert ENTRIES["openai-realtime"].output == "phrase"
+    for model in realtime.NO_VAD_MODELS:
+        assert turns(model) is None
+        setup = capabilities_for(
+            {
+                "transcription": {
+                    "streaming": True,
+                    "stream_engine": "openai-realtime",
+                    "realtime_model": model,
+                }
+            }
+        )
+        assert setup.output == "word"
+
+
+def test_mistral_writes_each_delta_as_it_arrives():
+    transcript = mistral_realtime.Transcript()
+    assert (
+        transcript.handle({"type": "transcription.text.delta", "text": " Hello"})
+        == " Hello"
+    )
+    assert ENTRIES["mistral-realtime"].output == "word"
+
+
+def test_deepgram_writes_final_results_only():
+    transcript = deepgram.Transcript()
+    interim = {
+        "type": "Results",
+        "is_final": False,
+        "channel": {"alternatives": [{"transcript": "hello wor"}]},
+    }
+    final = dict(
+        interim,
+        is_final=True,
+        channel={"alternatives": [{"transcript": "hello world"}]},
+    )
+    assert transcript.handle(interim) == "" and transcript.interim == "hello wor"
+    assert transcript.handle(final) == " hello world"
+    assert ENTRIES["deepgram-realtime"].output == "phrase"
+
+
+# --- languages ---
+
+
+def test_deepgram_sends_multi_without_a_language():
+    for entry in (ENTRIES["deepgram-realtime"], ENTRIES["deepgram-api"]):
+        assert entry.auto_language == deepgram.language(None) == "multi"
+        assert entry.detects_language and entry.languages is None
+    assert query(deepgram.stream_url(deepgram.DEFAULT_URL, "nova-3", None))[
+        "language"
+    ] == ["multi"]
+    assert query(deepgram.listen_url(DEEPGRAM, None, None))["language"] == ["multi"]
+    assert query(deepgram.stream_url(deepgram.DEFAULT_URL, "nova-3", "de"))[
+        "language"
+    ] == ["de"]
+
+
+def test_openai_and_mistral_realtime_leave_an_unset_language_out():
+    for model in (realtime.DEFAULT_MODEL, *realtime.NO_VAD_MODELS):
+        sent = realtime.session_update(model, None)["session"]["audio"]["input"][
+            "transcription"
+        ]
+        assert not {"language", "languages"} & set(sent)
+        sent = realtime.session_update(model, "de")["session"]["audio"]["input"][
+            "transcription"
+        ]
+        assert sent.get("language") == "de" or sent.get("languages") == ["de"]
+    assert "language" not in mistral_realtime.session_update(language=None)["session"]
+    assert mistral_realtime.session_update(language="de")["session"]["language"] == "de"
+    for name in ("openai-realtime", "mistral-realtime"):
+        entry = ENTRIES[name]
+        assert (
+            entry.detects_language
+            and entry.auto_language is None
+            and entry.languages is None
+        )
+
+
+def test_the_openai_form_leaves_an_unset_language_out():
+    # requests leaves a None field out of the form.
+    assert apiprompt.form(OPENAI, None, None, [])["language"] is None
+    assert apiprompt.form(OPENAI, None, "de", [])["language"] == "de"
+
+
+def test_nemotron_takes_the_languages_of_its_prompt_slots_and_detects_otherwise():
+    entry = ENTRIES["nemotron"]
+    assert entry.languages and all(
+        nemotron.lang_id(code) != nemotron.AUTO for code in entry.languages
+    )
+    assert nemotron.lang_id(None) == nemotron.AUTO and entry.detects_language
+    assert nemotron.lang_id("tlh") == nemotron.AUTO and "tlh" not in entry.languages
+
+
+def test_parakeet_takes_no_language():
+    for function in (parakeet.transcribe, parakeet.transcribe_words):
+        assert "language" not in inspect.signature(function).parameters
+    assert ENTRIES["parakeet"].languages == () and ENTRIES["parakeet"].detects_language
+
+
+# --- vocabulary ---
+
+
+@pytest.mark.parametrize("url", [OPENAI, MISTRAL, OPENROUTER, GROQ, LOCAL_COMPATIBLE])
+def test_the_openai_form_carries_the_hint_the_entry_names(url):
+    sent, _ = apiprompt.fields(url, TERMS)
+    assert list(sent) == [for_api(url).vocabulary_hint]
+
+
+def test_deepgram_takes_the_vocabulary_as_keyterm():
+    assert query(deepgram.listen_url(DEEPGRAM, None, None, TERMS))["keyterm"] == TERMS
+    assert (
+        query(deepgram.stream_url(deepgram.DEFAULT_URL, "nova-3", None, TERMS))[
+            "keyterm"
+        ]
+        == TERMS
+    )
+    assert ENTRIES["deepgram-api"].vocabulary_hint == "keyterm"
+    assert ENTRIES["deepgram-realtime"].vocabulary_hint == "keyterm"
+
+
+def test_realtime_hints():
+    def sent(model):
+        return realtime.session_update(model, None, "Glossary: Kubernetes.")["session"][
+            "audio"
+        ]["input"]["transcription"]
+
+    assert "prompt" in sent(realtime.DEFAULT_MODEL)
+    assert ENTRIES["openai-realtime"].vocabulary_hint == "prompt"
+    assert "prompt" not in sent("gpt-realtime-whisper")
+    setup = capabilities_for(
+        {
+            "transcription": {
+                "streaming": True,
+                "stream_engine": "openai-realtime",
+                "realtime_model": "gpt-realtime-whisper",
+            }
+        }
+    )
+    assert setup.stream.vocabulary_hint is None
+    assert (
+        mistral_realtime.session_update(context_bias=TERMS)["session"]["context_bias"]
+        == TERMS
+    )
+    assert ENTRIES["mistral-realtime"].vocabulary_hint == "context_bias"
+
+
+# --- providers ---
+
+
+@pytest.mark.parametrize(
+    "url, name, location",
+    [
+        (OPENAI, "openai-api", "cloud"),
+        (MISTRAL, "mistral-api", "cloud"),
+        (DEEPGRAM, "deepgram-api", "cloud"),
+        (OPENROUTER, "openrouter-api", "cloud"),
+        (GROQ, "compatible-api", "cloud"),
+        (LOCAL_COMPATIBLE, "compatible-api", "local"),
+        (SERVER, "server-api", "local"),
+        (REMOTE_SERVER, "server-api", "cloud"),
+        (
+            "https://evil-openai.com.example.org/v1/audio/transcriptions",
+            "compatible-api",
+            "cloud",
+        ),
+        ("http://[::1", "server-api", "cloud"),
+    ],
+)
+def test_the_provider_comes_from_the_url(url, name, location):
+    entry = for_api(url)
+    assert (entry.name, entry.location) == (name, location)
+    # The form the app sends: Deepgram's, the OpenAI form, or the server's.
+    if name == "deepgram-api":
+        assert deepgram.is_deepgram(url)
+    elif name == "server-api":
+        assert not apiprompt.is_openai(url)
+    else:
+        assert apiprompt.is_openai(url) and not deepgram.is_deepgram(url)
+
+
+def test_a_local_server_is_free():
+    assert for_api(SERVER).cost_per_min == 0
+    assert for_api(LOCAL_COMPATIBLE).cost_per_min == 0
+    assert for_api(GROQ).cost_per_min is None  # unknown
+
+
+# --- capabilities_for ---
+
+
+def setup_of(**transcription):
+    return capabilities_for({"transcription": transcription})
+
+
+def names(setup):
+    return (setup.stream.name if setup.stream else None, setup.final.name)
+
+
+def test_the_default_is_whisper_after_the_stop():
+    setup = capabilities_for({})
+    assert names(setup) == (None, "whisper") and setup.output == "after-stop"
+    assert setup.primary.name == "whisper"
+
+
+def test_the_api_mode_does_not_stream():
+    setup = setup_of(
+        mode="api", api_url=MISTRAL, streaming=True, stream_engine="nemotron"
+    )
+    assert names(setup) == (None, "mistral-api") and setup.output == "after-stop"
+
+
+def test_the_api_mode_without_a_url_is_local():
+    assert names(setup_of(mode="api")) == (None, "whisper")
+
+
+def test_nemotron_streams_and_the_api_retries():
+    setup = setup_of(
+        streaming=True,
+        stream_engine="nemotron",
+        final_engine="api",
+        api_url=OPENAI,
+        language="de",
+    )
+    assert names(setup) == ("nemotron", "openai-api")
+    assert (
+        setup.output == "word"
+        and setup.primary.name == "nemotron"
+        and setup.language == "de"
+    )
+
+
+def test_a_cloud_engine_without_final_engine_retries_with_whisper():
+    setup = setup_of(streaming=True, stream_engine="deepgram-realtime")
+    assert names(setup) == ("deepgram-realtime", "whisper") and setup.output == "phrase"
+
+
+def test_final_engine_api_without_a_url_is_whisper():
+    assert names(
+        setup_of(streaming=True, stream_engine="parakeet", final_engine="api")
+    ) == ("parakeet", "whisper")
+
+
+def test_an_engine_not_installed_falls_back_when_asked():
+    setup = capabilities_for(
+        {"transcription": {"streaming": True, "stream_engine": "parakeet"}},
+        installed=lambda extra: extra == "local",
+    )
+    assert names(setup) == ("whisper", "whisper")
+
+
+def test_nothing_installed_is_an_error():
+    with pytest.raises(ValueError, match="faster-whisper is not installed"):
+        capabilities_for({}, installed=lambda extra: False)
+
+
+# --- cost ---
+
+
+def test_the_price_comes_from_the_config_else_the_default():
+    deepgram_live = ENTRIES["deepgram-realtime"]
+    assert (
+        capabilities.cost_per_min(deepgram_live, {}, "en") == deepgram_live.cost_per_min
+    )
+    # Without a language Deepgram is sent `multi`, priced as multilingual.
+    assert (
+        capabilities.cost_per_min(deepgram_live, {}, None)
+        == deepgram_live.auto_cost_per_min
+    )
+    config = {"cost_per_min": {"deepgram-realtime": 0.0077, "openai-api": 0}}
+    assert capabilities.cost_per_min(deepgram_live, config, None) == 0.0077
+    assert capabilities.cost_per_min(ENTRIES["openai-api"], config) == 0.0
+    assert capabilities.cost_per_min(ENTRIES["whisper"], config) == 0.0
+    assert capabilities.PRICE_DATE == "2026-12"
+
+
+@pytest.mark.parametrize(
+    "given, message",
+    [
+        ([0.1], "must be a mapping"),
+        ({"deepgram": 0.1}, "unknown engine 'deepgram'"),
+        ({"openai-api": "cheap"}, "must be a number >= 0"),
+        ({"openai-api": -1}, "must be a number >= 0"),
+        ({"openai-api": True}, "must be a number >= 0"),
+    ],
+)
+def test_a_bad_price_is_a_config_error(given, message):
+    with pytest.raises(ValueError, match=message):
+        capabilities.cost_overrides({"cost_per_min": given})
+
+
+# --- against the app ---
+
+needs_display = pytest.mark.skipif(
+    not os.environ.get("DISPLAY"),
+    reason="talktype imports pynput, which needs an X display",
+)
+
+CONFIGS = [
+    {},
+    {"mode": "api", "api_url": DEEPGRAM, "streaming": True},
+    {"mode": "api", "api_url": SERVER},
+    {"streaming": True},
+    {
+        "streaming": True,
+        "stream_engine": "parakeet",
+        "final_engine": "api",
+        "api_url": OPENAI,
+    },
+    {
+        "streaming": True,
+        "stream_engine": "nemotron",
+        "final_engine": "api",
+        "api_url": OPENAI,
+    },
+    {"streaming": True, "stream_engine": "nemotron"},
+    {
+        "streaming": True,
+        "stream_engine": "mistral-realtime",
+        "final_engine": "api",
+        "api_url": MISTRAL,
+        "api_key_command": "true",
+    },
+    {
+        "streaming": True,
+        "stream_engine": "deepgram-realtime",
+        "api_key_command": "true",
+    },
+    {"streaming": False, "final_engine": "api"},
+]
+
+
+@needs_display
+@pytest.mark.parametrize("transcription", CONFIGS)
+def test_the_app_starts_with_the_engines_capabilities_for_names(
+    monkeypatch, transcription
+):
+    import talktype.app as t
+
+    monkeypatch.setattr(
+        t, "load_config_file", lambda: {"transcription": dict(transcription)}
+    )
+    monkeypatch.setattr(sys, "argv", ["talktype"])
+    config = t.parse_args()
+    monkeypatch.setattr(t, "config", config, raising=False)
+    if config.stream and config.api:  # as main() does
+        config.stream = False
+    try:
+        t.resolve_engines()
+    except SystemExit:  # not even faster-whisper here
+        with pytest.raises(ValueError, match="faster-whisper is not installed"):
+            capabilities_for(
+                {"transcription": transcription}, installed=engines.installed
+            )
+        return
+    setup = capabilities_for(
+        {"transcription": transcription}, installed=engines.installed
+    )
+    assert (setup.stream is not None) == bool(config.stream)
+    if config.stream:
+        assert setup.stream.name == config.stream_engine
+    if t.uses_api_after_stop():
+        assert setup.final == for_api(t.api_endpoint())
+    else:
+        assert setup.final.name == config.final_engine
