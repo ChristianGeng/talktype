@@ -40,7 +40,8 @@
 ;;
 ;; `talktype-switch-profile' switches TalkType to another profile: it
 ;; completes over the profiles that `talktype-profile' lists (the
-;; active one marked), and runs `talktype-profile use NAME' in the
+;; active one marked, those in folders such as api/openai grouped by
+;; folder), and runs `talktype-profile use NAME' in the
 ;; background, which restarts TalkType's service if it is running.
 ;;
 ;; Setup: `(server-start)' and `(require 'talktype)' with this file's
@@ -427,7 +428,8 @@ inside or at the end of it."
 
 (defun talktype--profiles ()
   "TalkType's profiles, as `talktype-profile --json' lists them.
-An alist: `active' (a name or nil), `state' and `profiles' (names).
+An alist: `active' (a name or nil), `state', `profiles' (names, those
+in folders as `api/openai') and `groups' (names by folder).
 Synchronous: listing only reads a directory."
   (let ((errors (make-temp-file "talktype-profile-")))
     (unwind-protect
@@ -462,6 +464,16 @@ Synchronous: listing only reads a directory."
                 (string-trim (buffer-string)))))
     (if (string-empty-p text) "" (concat prefix text))))
 
+(defun talktype--profile-group (name transform)
+  "The completion group of the profile NAME: its folder, \"profiles\" if none.
+Profiles in folders below profiles/ are named with their folder
+\(\"api/openai\"); with TRANSFORM non-nil the candidate stays the
+whole name, which is what `talktype-profile use' takes.  Used as
+the `:group-function' completion property (Emacs 30 and later)."
+  (cond (transform name)
+        ((string-match "\\`\\(.*\\)/[^/]*\\'" name) (match-string 1 name))
+        (t "profiles")))
+
 (defun talktype--read-profile ()
   "Read a profile name, or \"none\", with the active one marked."
   (let* ((data (talktype--profiles))
@@ -474,7 +486,8 @@ move it away to switch profiles")))
          (choices (append (alist-get 'profiles data) '("none")))
          (completion-extra-properties
           (list :annotation-function
-                (lambda (name) (when (equal name active) "  (active)")))))
+                (lambda (name) (when (equal name active) "  (active)"))
+                :group-function #'talktype--profile-group)))
     (completing-read (format "TalkType profile (active: %s): "
                              (if missing
                                  (format "none, %s is missing"

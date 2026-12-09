@@ -355,7 +355,7 @@ def load_config_file() -> dict:
     # --help still shows the help with a broken profile, after the error.
     wants_help = any(arg in ("-h", "--help") for arg in sys.argv[1:])
     try:
-        profile = profiles.read(path)
+        profile = profiles.read(path, CONFIG_PATH.with_name("profiles"))
         if profile is None and named:
             raise profiles.ProfileError(f"profile {path} does not exist")
     except profiles.ProfileError as e:

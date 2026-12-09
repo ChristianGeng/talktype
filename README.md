@@ -595,8 +595,36 @@ switches between them:
 talktype-profile               # list profiles/*.yaml, the active one marked with *
 talktype-profile use api       # switch to profiles/api.yaml (or just: talktype-profile api)
 talktype-profile none          # back to config.yaml alone (also: off, use none)
-talktype-profile --json        # the list as JSON: {"active": ..., "state": ..., "profiles": [...]}
+talktype-profile --json        # the list as JSON: {"active": ..., "state": ..., "profiles": [...], "groups": {...}}
 ```
+
+With many profiles, group them in folders below `profiles/`. A profile's
+name is then its path there without `.yaml`; profiles directly in
+`profiles/` keep their plain names:
+
+```
+~/.config/talktype/profiles/
+├── local.yaml               → local
+├── api/
+│   ├── openai.yaml          → api/openai
+│   └── mistral.yaml         → api/mistral
+└── local/
+    ├── nemotron.yaml        → local/nemotron
+    └── parakeet.yaml        → local/parakeet
+```
+
+```bash
+talktype-profile use api/mistral   # links profile.yaml to profiles/api/mistral.yaml
+```
+
+The listing shows each folder as a heading with its profiles below, the
+JSON's `groups` maps each folder (`""` for `profiles/` itself) to its
+names, and the start-up line says `Profile: api/mistral`. Folders may
+nest (`a/b/name`) and may be links to folders elsewhere (a dotfiles
+repository, say; a link to a folder holding `profiles/`, such as `..` or
+`~`, is skipped). A name can't leave `profiles/`: an absolute path, an
+empty part (`api//x`) or a part that starts with `.` (`..` included) or
+`-` is refused and not listed.
 
 Switching reads the profile first, as TalkType does, and refuses one
 that isn't valid YAML, isn't a mapping or has a section that isn't one.
@@ -614,7 +642,7 @@ TalkType not run as a systemd service needs a restart by hand, and one
 started with `--profile` or `TALKTYPE_PROFILE` keeps that profile. It is
 a command of its own, so it runs while TalkType does. Profile names that
 start with `.` or `-`, and `none` and `off`, can't be chosen and aren't
-listed. In Emacs, `M-x talktype-switch-profile` does the same (see
+listed (`api/none` can). In Emacs, `M-x talktype-switch-profile` does the same (see
 [Emacs](#emacs)).
 
 By hand, that is:
@@ -626,8 +654,10 @@ rm ~/.config/talktype/profile.yaml                          # back to config.yam
 systemctl --user restart talktype                           # again with a restart
 ```
 
-The start-up lines name the active profile (`Profile: api`). `--profile
-PATH` or `TALKTYPE_PROFILE=PATH` use another file for one run, and `none`
+The start-up lines name the active profile as `talktype-profile` lists
+it (`Profile: api`, `Profile: api/openai`).
+`--profile PATH` or `TALKTYPE_PROFILE=PATH` use another file for one run
+(a path, not a name: `--profile ~/.config/talktype/profiles/api/openai.yaml`), and `none`
 ignores the profile. A profile that can't be read, isn't a mapping, or was
 named with `--profile` but doesn't exist stops TalkType with a config
 error.
@@ -1017,7 +1047,8 @@ Emacs (`doom/reload` does not add a newly installed package to the
 
 `M-x talktype-switch-profile` switches [profiles](#profiles): it offers
 the profiles `talktype-profile --json` lists and `none`, the active one
-marked and the default, then runs `talktype-profile use NAME` in the
+marked and the default, those in folders grouped by folder (Emacs 30 and
+later; the names, such as `api/openai`, are complete in any), then runs `talktype-profile use NAME` in the
 background, so Emacs does not wait for TalkType's restart, and shows its
 answer in the echo area (`TalkType: Profile: api. TalkType restarted.`).
 `talktype-profile-command` names the command; set it to the full path

@@ -121,7 +121,10 @@ def test_a_resolve_error_names_the_profile(tmp_path, monkeypatch):
     path = tmp_path / "profile.yaml"
     with pytest.raises(profiles.ProfileError) as error:
         profiles.read(path)
-    assert str(error.value) == f"profile {path} can't be resolved: Symlink loop from {path}"
+    assert (
+        str(error.value)
+        == f"profile {path} can't be resolved: Symlink loop from {path}"
+    )
 
 
 def test_a_check_error_names_the_cause_not_the_errno(tmp_path):
@@ -157,3 +160,132 @@ def test_a_profile_is_utf8_whatever_the_locale(tmp_path):
         [sys.executable, "-c", code, str(path)], env=env, capture_output=True, text=True
     )
     assert done.stdout.strip() == "True", done.stderr
+
+
+# Profiles in folders below profiles/ (#129)
+
+
+def nested(tmp_path):
+    root = tmp_path / "profiles"
+    (root / "api").mkdir(parents=True)
+    (root / "api" / "openai.yaml").write_text("transcription: {mode: api}\n")
+    link = tmp_path / "profile.yaml"
+    os.symlink("profiles/api/openai.yaml", link)
+    return root, link
+
+
+def test_with_the_profiles_directory_a_nested_profile_is_named_by_its_path(
+    tmp_path,
+):
+    root, link = nested(tmp_path)
+    assert profiles.read(link, root) == profiles.Profile(
+        "api/openai", {"transcription": {"mode": "api"}}
+    )
+    # Named directly (--profile PATH), too.
+    assert profiles.read(root / "api" / "openai.yaml", root).name == "api/openai"
+
+
+def test_without_it_the_name_is_the_files_as_before(tmp_path):
+    _, link = nested(tmp_path)
+    assert profiles.read(link).name == "openai"
+
+
+def test_the_name_is_the_entry_the_link_points_at(tmp_path):
+    # profiles/work.yaml -> api/openai.yaml is the profile work, as
+    # talktype-profile lists and marks it.
+    root, link = nested(tmp_path)
+    os.symlink("api/openai.yaml", root / "work.yaml")
+    link.unlink()
+    os.symlink("profiles/work.yaml", link)
+    assert profiles.read(link, root).name == "work"
+
+
+def test_a_path_in_the_directory_is_named_by_itself_not_its_link(tmp_path):
+    # Review on #131: --profile profiles/work/openai.yaml, a link to
+    # ../api/openai.yaml, is work/openai, as through profile.yaml.
+    root, _ = nested(tmp_path)
+    (root / "work").mkdir()
+    os.symlink("../api/openai.yaml", root / "work" / "openai.yaml")
+    profile = profiles.read(root / "work" / "openai.yaml", root)
+    assert profile == profiles.Profile(
+        "work/openai", {"transcription": {"mode": "api"}}
+    )
+
+
+def test_a_profile_outside_the_directory_is_named_by_its_file(tmp_path):
+    root, link = nested(tmp_path)
+    (tmp_path / "elsewhere.yaml").write_text("{}\n")
+    link.unlink()
+    os.symlink("elsewhere.yaml", link)
+    assert profiles.read(link, root).name == "elsewhere"
+
+
+def test_a_config_directory_that_is_a_link_still_names_nested_profiles(tmp_path):
+    # ~/.config/talktype -> dotfiles: as written (through the link) and as
+    # resolved (a link written with the real path) both name api/openai.
+    real = tmp_path / "dotfiles"
+    real.mkdir()
+    nested(real)
+    config = tmp_path / "config"
+    os.symlink(real, config)
+    link = config / "profile.yaml"
+    assert profiles.read(link, config / "profiles").name == "api/openai"
+    link.unlink()
+    os.symlink(real / "profiles" / "api" / "openai.yaml", link)
+    assert profiles.read(link, config / "profiles").name == "api/openai"
+
+
+def test_through_the_real_path_an_aliased_entry_keeps_its_name(tmp_path):
+    # Review on #131: profiles/work/openai.yaml -> ../api/openai.yaml,
+    # linked with the real path of a config directory that is a link, is
+    # work/openai (as listed), not the file it links to.
+    real = tmp_path / "dotfiles"
+    real.mkdir()
+    root, link = nested(real)
+    (root / "work").mkdir()
+    os.symlink("../api/openai.yaml", root / "work" / "openai.yaml")
+    config = tmp_path / "config"
+    os.symlink(real, config)
+    link.unlink()
+    os.symlink(real / "profiles" / "work" / "openai.yaml", link)
+    assert profiles.read(config / "profile.yaml", config / "profiles").name == (
+        "work/openai"
+    )
+
+
+def test_dot_dot_after_a_linked_folder_is_named_as_the_system_reads_it(tmp_path):
+    # Review on #131: profiles/work -> shared/, so profiles/work/../x.yaml
+    # is shared/../x.yaml, outside profiles/; written-form collapsing would
+    # call it the flat profile x.
+    root, link = nested(tmp_path)
+    (root / "secret.yaml").write_text("{}\n")
+    shared = tmp_path / "elsewhere" / "shared"
+    shared.mkdir(parents=True)
+    (shared.parent / "secret.yaml").write_text("outside: true\n")
+    os.symlink(shared, root / "work")
+    link.unlink()
+    os.symlink("profiles/work/../secret.yaml", link)
+    profile = profiles.read(link, root)
+    assert profile == profiles.Profile("secret", {"outside": True})
+    assert profiles.name_in(tmp_path / "profiles/work/../secret.yaml", root) is None
+    # Without a linked folder, `..` still names what it reaches.
+    assert profiles.name_in(tmp_path / "profiles/api/../secret.yaml", root) == "secret"
+
+
+def test_a_redundant_dot_dot_keeps_a_linked_folders_name(tmp_path):
+    # Review on #131: profiles/api/../work/openai.yaml, with work a link
+    # to a folder elsewhere, is still the listed profile work/openai.
+    root, _ = nested(tmp_path)
+    team = tmp_path / "dotfiles" / "team"
+    team.mkdir(parents=True)
+    (team / "openai.yaml").write_text("{}\n")
+    os.symlink(team, root / "work")
+    entry = tmp_path / "profiles" / "api" / ".." / "work" / "openai.yaml"
+    assert profiles.name_in(entry, root) == "work/openai"
+
+
+def test_name_in_never_leaves_the_directory(tmp_path):
+    root = tmp_path / "profiles"
+    assert profiles.name_in(root / ".." / "x.yaml", root) is None
+    assert profiles.name_in(root, root) is None
+    assert profiles.name_in(root / "a" / "b.yaml", root) == "a/b"

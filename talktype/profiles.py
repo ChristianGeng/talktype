@@ -35,8 +35,67 @@ class ProfileError(Exception):
 
 
 class Profile(NamedTuple):
-    name: str  # the file's name without .yaml: the link target's, for a link
+    # The path below profiles/ without .yaml (`api/openai`), when `read` was
+    # given that directory and the profile is in it (a link there keeps its
+    # own name); else the file's name without .yaml, the link target's for
+    # a link.
+    name: str
     data: dict
+
+
+def name_in(entry: Path, root: Path) -> str | None:
+    """`entry`'s profile name below `root` (`api/openai`), None if not below.
+
+    Compared as written first (normalised, not resolved), so a config
+    directory that is itself a link still names its profiles; then with
+    the folders resolved, for a link written with the real path. The
+    file itself is never resolved: an entry that links to another
+    profile keeps its own name. The name never contains `..`: a path that
+    leaves `root` has none.
+
+    A written `..` is collapsed only where that reaches the same folder as
+    the system does: after a folder that is a link it leaves the link's
+    target, not the folder (`profiles/work/../x.yaml` with `work` ->
+    /tmp/shared is /tmp/x.yaml), and such an entry is named only with its
+    folders resolved.
+    """
+    entry = entry.absolute()  # not os.path.abspath, which collapses `..`
+    candidates = []
+    try:
+        folder = entry.parent.resolve()
+    except (OSError, RuntimeError):
+        folder = None
+    written = lexical(entry)
+    if ".." not in entry.parts or (
+        folder is not None and same_folder(written.parent, folder)
+    ):
+        candidates.append((written, lexical(root)))
+    if folder is not None:
+        try:
+            candidates.append((folder / entry.name, root.resolve()))
+        except (OSError, RuntimeError):
+            pass
+    for path, base in candidates:
+        try:
+            relative = path.relative_to(base)
+        except ValueError:
+            continue
+        if relative.parts and ".." not in relative.parts:
+            return relative.with_suffix("").as_posix()
+    return None
+
+
+def same_folder(path: Path, resolved: Path) -> bool:
+    """Whether `path` resolves to `resolved`."""
+    try:
+        return path.resolve() == resolved
+    except (OSError, RuntimeError):
+        return False
+
+
+def lexical(path: Path) -> Path:
+    """`path` absolute and normalised without resolving links."""
+    return Path(os.path.normpath(os.path.abspath(path)))
 
 
 def merge(base: dict, overlay: dict) -> dict:
@@ -50,14 +109,23 @@ def merge(base: dict, overlay: dict) -> dict:
     return merged
 
 
-def read(path: Path) -> Profile | None:
+def read(path: Path, root: Path | None = None) -> Profile | None:
     """The profile at `path`, None if there is none (a dangling link counts).
 
-    A link is resolved once, so the name and the data come from the same
-    file even if the link changes meanwhile.
+    With `root`, the profiles directory, a profile in it is named by its
+    path below it (`api/openai`), as `talktype-profile` lists it: `path`
+    itself if it is in `root` (`--profile` naming a file there), else the
+    entry its link points at (profile.yaml). The link is read
+    once and the data come from that entry, so name and data match even if
+    the link changes meanwhile.
     """
+    entry = path
     try:
-        target = path.resolve()
+        entry = path.parent / os.readlink(path)
+    except (OSError, ValueError):  # not a link, or gone
+        pass
+    try:
+        target = entry.resolve()
     except (OSError, RuntimeError) as e:  # a link loop: RuntimeError on 3.10
         raise ProfileError(f"profile {path} can't be resolved: {e}") from None
     try:
@@ -95,4 +163,5 @@ def read(path: Path) -> Profile | None:
             raise ProfileError(
                 f"profile {path}: {section} must be a mapping, got {type(data[section]).__name__}"
             )
-    return Profile(target.stem, data)
+    name = (name_in(path, root) or name_in(entry, root)) if root is not None else None
+    return Profile(name or target.stem, data)

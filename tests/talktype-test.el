@@ -745,6 +745,77 @@ The calls' arguments are collected in `calls'."
         (talktype--read-profile))
       (should (equal seen '("TalkType profile (active: none): " "none"))))))
 
+;; Profiles in folders below profiles/ (#129)
+
+(ert-deftest talktype-test-read-profile-offers-grouped-profiles ()
+  (talktype-test--listing
+      "{\"active\": \"api/openai\", \"state\": \"link\",
+        \"profiles\": [\"local\", \"api/mistral\", \"api/openai\", \"a/b/deep\"],
+        \"groups\": {\"\": [\"local\"], \"api\": [\"api/mistral\", \"api/openai\"],
+                     \"a/b\": [\"a/b/deep\"]}}"
+    (let (seen)
+      (let ((completing-read-function
+             (lambda (prompt collection _pred _require-match _initial _hist def
+                             &rest _)
+               (let ((annotate (plist-get completion-extra-properties
+                                          :annotation-function))
+                     (group (plist-get completion-extra-properties
+                                       :group-function)))
+                 (setq seen
+                       (list prompt collection def
+                             (funcall annotate "api/openai")
+                             (funcall annotate "api/mistral")
+                             (mapcar (lambda (name) (funcall group name nil))
+                                     collection)
+                             (funcall group "api/openai" t))))
+               "api/mistral")))
+        (should (equal (talktype--read-profile) "api/mistral")))
+      (should (equal seen
+                     '("TalkType profile (active: api/openai): "
+                       ("local" "api/mistral" "api/openai" "a/b/deep" "none")
+                       "api/openai" "  (active)" nil
+                       ("profiles" "api" "api" "a/b" "profiles")
+                       "api/openai"))))))
+
+(ert-deftest talktype-test-profile-group-names-the-folder ()
+  (should (equal (talktype--profile-group "local" nil) "profiles"))
+  (should (equal (talktype--profile-group "none" nil) "profiles"))
+  (should (equal (talktype--profile-group "api/openai" nil) "api"))
+  (should (equal (talktype--profile-group "a/b/deep" nil) "a/b"))
+  ;; The candidate itself is the whole name, what `use' takes.
+  (should (equal (talktype--profile-group "a/b/deep" t) "a/b/deep")))
+
+(ert-deftest talktype-test-switch-profile-passes-a-grouped-name-whole ()
+  (let ((talktype-profile-command "my-profile")
+        args)
+    (cl-letf (((symbol-function 'make-process)
+               (lambda (&rest plist) (setq args plist) nil))
+              ((symbol-function 'message) #'ignore))
+      (talktype-switch-profile "api/openai"))
+    (should (equal (plist-get args :command)
+                   '("my-profile" "use" "api/openai")))
+    (kill-buffer (plist-get args :buffer))))
+
+(ert-deftest talktype-test-switch-profile-groups-in-real-completion ()
+  ;; Emacs's own completion groups the candidates by folder (Emacs 30+).
+  (skip-unless (>= emacs-major-version 30))
+  (talktype-test--listing
+      "{\"active\": \"local\", \"state\": \"link\",
+        \"profiles\": [\"local\", \"api/openai\"], \"groups\": {}}"
+    (let (groups)
+      (let ((completing-read-function
+             (lambda (_prompt collection &rest _)
+               (let ((metadata (completion-metadata "" collection nil)))
+                 (setq groups
+                       (mapcar (lambda (name)
+                                 (funcall (completion-metadata-get
+                                           metadata 'group-function)
+                                          name nil))
+                               '("local" "api/openai"))))
+               "local")))
+        (talktype--read-profile))
+      (should (equal groups '("profiles" "api"))))))
+
 (ert-deftest talktype-test-switch-profile-runs-the-command-in-the-background ()
   (let ((talktype-profile-command "my-profile")
         args)

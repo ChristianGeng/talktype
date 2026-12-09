@@ -174,14 +174,18 @@ loads neither pynput, sounddevice nor X11
   memory, forgotten on 401/403; `ApiKeyError` messages never contain it.
 - **`talktype/profiles.py`** — the [profile](README.md#profiles) merged on top of
   `config.yaml`: `merge` (mappings deep, other values replaced) and `read`
-  (resolves a link once, so name and data come from one file; validates
-  it). `load_config_file()` in `talktype/app.py` picks the file and turns a
+  (reads a link once, so name and data come from one file; validates
+  it; given the profiles directory, names a profile by its path below it,
+  `api/openai`, via `name_in`). `load_config_file()` in `talktype/app.py` picks the file and turns a
   `ProfileError` into a config error; `tests/conftest.py` sets
   `TALKTYPE_PROFILE=none` so a developer's own profile never reaches the
   tests.
 - **`talktype/profile_cli.py`** — the `talktype-profile` command
   (`talktype.profile_cli:main`, behaviour in the README's
-  [Profiles](README.md#profiles)): `selectable` names, `listing` (also
+  [Profiles](README.md#profiles)): `selectable` names (`/` for folders
+  below profiles/, each `part` checked, so `..` and absolute paths are
+  refused), `available` (walks the folders, links too, a loop ended),
+  `listing` (also
   `--json`, which `talktype-switch-profile` reads), `use` / `remove`
   (validated with `profiles.read`, the link replaced atomically) and
   `restart` (`systemctl --user is-active`, `run` injected for tests).
