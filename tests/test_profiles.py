@@ -241,6 +241,25 @@ def test_through_the_real_path_an_aliased_entry_keeps_its_name(tmp_path):
     )
 
 
+def test_dot_dot_after_a_linked_folder_is_named_as_the_system_reads_it(tmp_path):
+    # Review on #131: profiles/work -> shared/, so profiles/work/../x.yaml
+    # is shared/../x.yaml, outside profiles/; written-form collapsing would
+    # call it the flat profile x.
+    root, link = nested(tmp_path)
+    (root / "secret.yaml").write_text("{}\n")
+    shared = tmp_path / "elsewhere" / "shared"
+    shared.mkdir(parents=True)
+    (shared.parent / "secret.yaml").write_text("outside: true\n")
+    os.symlink(shared, root / "work")
+    link.unlink()
+    os.symlink("profiles/work/../secret.yaml", link)
+    profile = profiles.read(link, root)
+    assert profile == profiles.Profile("secret", {"outside": True})
+    assert profiles.name_in(tmp_path / "profiles/work/../secret.yaml", root) is None
+    # Without a linked folder, `..` still names what it reaches.
+    assert profiles.name_in(tmp_path / "profiles/api/../secret.yaml", root) == "secret"
+
+
 def test_name_in_never_leaves_the_directory(tmp_path):
     root = tmp_path / "profiles"
     assert profiles.name_in(root / ".." / "x.yaml", root) is None

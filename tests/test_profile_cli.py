@@ -493,3 +493,16 @@ def test_a_tree_deeper_than_the_recursion_limit_still_lists(grouped):
     finally:
         sys.setrecursionlimit(limit)
     assert "d/" * 80 + "deep" in names
+
+
+def test_dot_dot_after_a_linked_folder_marks_no_listed_profile(grouped, tmp_path):
+    # Review on #131: work -> shared/, so profiles/work/../api.yaml is
+    # shared/../api.yaml, not the listed profile api.
+    shared = tmp_path / "elsewhere" / "shared"
+    shared.mkdir(parents=True)
+    (shared.parent / "api.yaml").write_text("{}\n")
+    os.symlink(shared, grouped / "profiles" / "work")
+    os.symlink("profiles/work/../api.yaml", link(grouped))
+    name, state = profile_cli.active(grouped)
+    assert name != "api" and state == "link"
+    assert "* api" not in profile_cli.show(grouped, as_json=False)

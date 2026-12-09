@@ -140,8 +140,9 @@ def active(directory: Path) -> tuple[str | None, str]:
     """
     link = directory / "profile.yaml"
     if link.is_symlink():
-        target = Path(os.path.normpath(directory / os.readlink(link)))
-        name = profiles.name_in(target, directory / "profiles") or str(target)
+        written = directory / os.readlink(link)
+        target = Path(os.path.normpath(written))
+        name = profiles.name_in(written, directory / "profiles") or str(target)
         return name, "link" if link.exists() else "missing"
     if link.exists():
         return None, "file"

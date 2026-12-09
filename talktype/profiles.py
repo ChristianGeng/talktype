@@ -51,11 +51,18 @@ def name_in(entry: Path, root: Path) -> str | None:
     file itself is never resolved: an entry that links to another
     profile keeps its own name. The name never contains `..`: a path that
     leaves `root` has none.
+
+    A written `..` is not collapsed by hand: after a folder that is a link
+    it leaves the link's target, not the folder (`profiles/work/../x.yaml`
+    with `work` -> /tmp/shared is /tmp/x.yaml), so such an entry is named
+    only with its folders resolved, as the system reads it.
     """
-    candidates = [(lexical(entry), lexical(root))]
+    entry = entry.absolute()  # not os.path.abspath, which collapses `..`
+    candidates = []
+    if ".." not in entry.parts:
+        candidates.append((lexical(entry), lexical(root)))
     try:
-        folder = lexical(entry).parent.resolve()
-        candidates.append((folder / lexical(entry).name, root.resolve()))
+        candidates.append((entry.parent.resolve() / entry.name, root.resolve()))
     except (OSError, RuntimeError):
         pass
     for path, base in candidates:
@@ -63,7 +70,7 @@ def name_in(entry: Path, root: Path) -> str | None:
             relative = path.relative_to(base)
         except ValueError:
             continue
-        if relative.parts:
+        if relative.parts and ".." not in relative.parts:
             return relative.with_suffix("").as_posix()
     return None
 
