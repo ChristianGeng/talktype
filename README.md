@@ -929,7 +929,8 @@ transcription:
   openai-realtime: only over `wss` (or `ws` to this machine), never
   printed, read again after a 401 or 403, and a fallback to a local engine
   with a warning without a key or the `realtime` extra. The audio goes out
-  every 50 ms as 16 kHz 16-bit PCM, as recorded.
+  every 50 ms as 16 kHz 16-bit PCM, as recorded, once the server has
+  created the session (as Mistral asks; audio recorded meanwhile is kept).
 - **Delay.** `mistral_realtime_delay_ms` (`--mistral-realtime-delay-ms`)
   is how far the text may lag your voice, which Mistral calls the target
   streaming delay: lower types sooner, higher gives the model more of what
@@ -950,8 +951,9 @@ transcription:
   separate from `api_model`, which
   the retry uses (`voxtral-mini-transcribe-3`, Mistral's batch model).
 
-A failed stream (no network, the key refused, a server error, or the rest
-not through within 15 s after you stop) is handled as for
+A failed stream (no network, the key refused, a server error, the server
+ending the transcript before all the audio went out, or the rest not
+through within 15 s after you stop) is handled as for
 [openai-realtime](#openai-realtime-streaming-from-the-cloud): the error
 beep and `STREAM FAILED` at once, the words typed so far stay, and the
 whole recording is kept for the retry key, or goes to the API right after

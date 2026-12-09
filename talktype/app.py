@@ -2417,6 +2417,7 @@ class RealtimeSession:
                     conn.close()
                     return
                 self._conn = conn
+            self._ready(conn)
             conn.send(self._setup())
             self._receiver = threading.Thread(target=self._receive, daemon=True)
             self._receiver.start()
@@ -2456,6 +2457,9 @@ class RealtimeSession:
     def _last(self) -> dict:
         """The event after the last audio, whose answer finish() waits for."""
         return realtime.commit()
+
+    def _ready(self, conn):
+        """Wait, if the API wants it, until the session may be set up."""
 
     def _sent(self, seconds: float):
         """`seconds` more audio went out (in the sending thread)."""
@@ -2607,6 +2611,22 @@ class MistralRealtimeSession(RealtimeSession):
 
     def _new_transcript(self):
         return mistral_realtime.Transcript()
+
+    def _ready(self, conn):
+        """Wait for session.created: Mistral wants nothing sent before it.
+
+        A server that never sends it fails at the deadline after the stop,
+        which aborts the connection, as a stalled network does.
+        """
+        while True:
+            event = conn.recv()
+            if event is None:
+                raise realtime.RealtimeError("the server closed the connection")
+            if event.get("type") == "session.created":
+                return
+            self._transcript.feed(event)  # an error, say
+            if self._transcript.error:
+                raise realtime.RealtimeError(self._transcript.error)
 
     def _setup(self) -> dict:
         self._sent_at = time.monotonic()

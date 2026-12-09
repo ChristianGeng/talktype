@@ -48,8 +48,16 @@ def done(text):
     }
 
 
+CREATED = {"type": "session.created", "session": {}}
+
+
 class MistralConnection(FakeConnection):
-    """Voxtral Realtime: at_commit answers input_audio.end."""
+    """Voxtral Realtime: session.created first; at_commit answers input_audio.end."""
+
+    def __init__(self, at_commit=(), created=True):
+        super().__init__(at_commit)
+        if created:
+            self.push(CREATED)
 
     def send(self, event):
         self.sent.append(event)
@@ -113,6 +121,53 @@ def test_the_session_is_set_up_and_the_audio_ended(api):
     assert api.opened == [(URL, KEY)]
     assert api.conn.sent[0] == m.session_update(960, "de")
     assert api.conn.sent[-1] == m.end()
+
+
+def test_nothing_is_sent_before_the_session_is_created(api, monkeypatch):
+    late = MistralConnection(at_commit=[done("")], created=False)
+    monkeypatch.setattr(t.realtime, "connect", lambda url, key, timeout=10: late)
+    session = t.MistralRealtimeSession()
+    add_audio()
+    time.sleep(4 * t.REALTIME_SEND_S)
+    assert late.sent == []
+    late.push(CREATED)
+    wait_for(lambda: late.sent)
+    assert late.sent[0]["type"] == "session.update"
+    session.finish()
+    assert session.failure is None
+
+
+def test_an_error_instead_of_the_session_fails_at_once(api, monkeypatch):
+    refused = MistralConnection(created=False)
+    refused.push({"type": "error", "error": {"message": "Invalid model: x", "code": 1003}})
+    monkeypatch.setattr(t.realtime, "connect", lambda url, key, timeout=10: refused)
+    session = t.MistralRealtimeSession()
+    wait_for(lambda: session.failure is not None)
+    assert session.failure == "Invalid model: x (1003)" and refused.sent == []
+    session.finish()
+
+
+def test_no_session_after_the_stop_fails_at_the_deadline(api, monkeypatch):
+    monkeypatch.setattr(t, "REALTIME_FINISH_S", 0.2)
+    silent = MistralConnection(created=False)
+    monkeypatch.setattr(t.realtime, "connect", lambda url, key, timeout=10: silent)
+    session = t.MistralRealtimeSession()
+    t.transcribe_and_paste(LOUD, session)
+    assert session.failure == "sending did not finish within 0.2 s after the stop"
+    assert getattr(silent, "aborted", False) and api.history.pending is not None
+
+
+def test_a_transcript_ended_before_the_audio_keeps_the_recording(api):
+    session = t.MistralRealtimeSession()
+    add_audio()
+    api.conn.push(delta("Send the"), done("Send the report"))  # "to Anna" not sent yet
+    wait_for(lambda: session.failure is not None)
+    add_audio()
+    t.transcribe_and_paste(LOUD, session)
+    assert session.failure == "the server ended the transcript before the audio"
+    assert typed(api) == " Send the report"
+    assert api.history.pending is not None  # for the retry key
+    assert [e["type"] for e in api.conn.sent].count("input_audio.end") == 0
 
 
 def test_the_vocabulary_goes_as_context_bias_with_api_vocabulary(api):
@@ -611,6 +666,11 @@ def local_api(api, monkeypatch):
     seen = {"events": []}
 
     def handle(socket):
+        try:  # the client must wait for session.created
+            socket.recv(timeout=0.3)
+            seen["early"] = True
+        except TimeoutError:
+            seen["early"] = False
         socket.send(json.dumps({"type": "session.created", "session": {}}))
         samples, text = 0, ""
         for message in socket:
@@ -654,6 +714,7 @@ def test_a_dictation_through_a_real_websocket(api, local_api):
         local_api["path"]
         == f"/v1/audio/transcriptions/realtime?model={m.DEFAULT_MODEL}"
     )
+    assert local_api["early"] is False
     assert local_api["events"][0] == "session.update"
     assert local_api["events"][-1] == "input_audio.end"
     assert local_api["session"]["target_streaming_delay_ms"] == 480

@@ -12,10 +12,11 @@ async, with pydantic and httpx) would add much and save little.
 
 As documented (December 2026):
 https://docs.mistral.ai/studio/audio/speech-to-text/transcribe-in-realtime
-(URL, `model` query parameter, Bearer key, `session.update` fields and the
-streaming delay, `input_audio.append` / `input_audio.end`, the server
-events; "each delta ... never corrects earlier text", and
-`transcription.done` holds the transcript of record). The message models of
+(URL, `model` query parameter, Bearer key, the lifecycle: wait for
+`session.created` "before you send anything else", then `session.update`
+before the first audio; the streaming delay, `input_audio.append` /
+`input_audio.end`, the server events; "each delta ... never corrects
+earlier text", and `transcription.done` holds the transcript of record). The message models of
 the official Python SDK (mistralai 3.11, `extra/realtime/`) agree, and give
 the limit of one append: "Max decoded size: 262144 bytes".
 """
@@ -127,6 +128,9 @@ class Transcript:
         if kind == "transcription.done":
             if self.final_commit == "answered":
                 return []
+            if self.final_commit == "no":
+                # Before input_audio.end: the audio still to come is lost.
+                self.error = self.error or "the server ended the transcript before the audio"
             self.final_commit = "answered"
             final = clean(event.get("text"))
             # The deltas as written, a space they end with included: the
@@ -148,8 +152,8 @@ class Transcript:
         return "".join(text for text, _ in self.feed(event))
 
     def committing(self):
-        """input_audio.end was sent; done() waits for transcription.done,
-        unless it came already (the server ended the session first)."""
+        """input_audio.end is sent next; done() waits for transcription.done.
+        One that came before is an error already (feed)."""
         if self.final_commit != "answered":
             self.final_commit = "sent"
 

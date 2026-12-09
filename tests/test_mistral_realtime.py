@@ -187,8 +187,17 @@ def test_control_characters_in_an_error_become_spaces():
     assert tr.error == "bad [2Jthing  (x )"
 
 
-def test_done_before_the_end_of_the_audio_stays_done():
+def test_done_before_the_end_of_the_audio_is_an_error_but_its_text_is_written():
     tr = m.Transcript()
-    tr.handle(done("Ended by the server."))
+    tr.handle(delta("Send the"))
+    assert tr.feed(done("Send the report")) == [(" report", True)]
+    assert tr.error == "the server ended the transcript before the audio"
     tr.committing()
-    assert tr.done()
+    assert tr.done()  # nothing more to wait for
+
+
+def test_done_after_the_end_of_the_audio_is_no_error():
+    tr = m.Transcript()
+    tr.committing()
+    tr.feed(done("All of it."))
+    assert tr.error is None and tr.done()
