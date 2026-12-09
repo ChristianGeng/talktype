@@ -428,7 +428,8 @@ inside or at the end of it."
 
 (defun talktype--profiles ()
   "TalkType's profiles, as `talktype-profile --json' lists them.
-An alist: `active' (a name or nil), `state' and `profiles' (names).
+An alist: `active' (a name or nil), `state', `profiles' (names, those
+in folders as `api/openai') and `groups' (names by folder).
 Synchronous: listing only reads a directory."
   (let ((errors (make-temp-file "talktype-profile-")))
     (unwind-protect

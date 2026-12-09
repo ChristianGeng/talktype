@@ -260,6 +260,18 @@ def test_dot_dot_after_a_linked_folder_is_named_as_the_system_reads_it(tmp_path)
     assert profiles.name_in(tmp_path / "profiles/api/../secret.yaml", root) == "secret"
 
 
+def test_a_redundant_dot_dot_keeps_a_linked_folders_name(tmp_path):
+    # Review on #131: profiles/api/../work/openai.yaml, with work a link
+    # to a folder elsewhere, is still the listed profile work/openai.
+    root, _ = nested(tmp_path)
+    team = tmp_path / "dotfiles" / "team"
+    team.mkdir(parents=True)
+    (team / "openai.yaml").write_text("{}\n")
+    os.symlink(team, root / "work")
+    entry = tmp_path / "profiles" / "api" / ".." / "work" / "openai.yaml"
+    assert profiles.name_in(entry, root) == "work/openai"
+
+
 def test_name_in_never_leaves_the_directory(tmp_path):
     root = tmp_path / "profiles"
     assert profiles.name_in(root / ".." / "x.yaml", root) is None

@@ -52,19 +52,28 @@ def name_in(entry: Path, root: Path) -> str | None:
     profile keeps its own name. The name never contains `..`: a path that
     leaves `root` has none.
 
-    A written `..` is not collapsed by hand: after a folder that is a link
-    it leaves the link's target, not the folder (`profiles/work/../x.yaml`
-    with `work` -> /tmp/shared is /tmp/x.yaml), so such an entry is named
-    only with its folders resolved, as the system reads it.
+    A written `..` is collapsed only where that reaches the same folder as
+    the system does: after a folder that is a link it leaves the link's
+    target, not the folder (`profiles/work/../x.yaml` with `work` ->
+    /tmp/shared is /tmp/x.yaml), and such an entry is named only with its
+    folders resolved.
     """
     entry = entry.absolute()  # not os.path.abspath, which collapses `..`
     candidates = []
-    if ".." not in entry.parts:
-        candidates.append((lexical(entry), lexical(root)))
     try:
-        candidates.append((entry.parent.resolve() / entry.name, root.resolve()))
+        folder = entry.parent.resolve()
     except (OSError, RuntimeError):
-        pass
+        folder = None
+    written = lexical(entry)
+    if ".." not in entry.parts or (
+        folder is not None and same_folder(written.parent, folder)
+    ):
+        candidates.append((written, lexical(root)))
+    if folder is not None:
+        try:
+            candidates.append((folder / entry.name, root.resolve()))
+        except (OSError, RuntimeError):
+            pass
     for path, base in candidates:
         try:
             relative = path.relative_to(base)
@@ -73,6 +82,14 @@ def name_in(entry: Path, root: Path) -> str | None:
         if relative.parts and ".." not in relative.parts:
             return relative.with_suffix("").as_posix()
     return None
+
+
+def same_folder(path: Path, resolved: Path) -> bool:
+    """Whether `path` resolves to `resolved`."""
+    try:
+        return path.resolve() == resolved
+    except (OSError, RuntimeError):
+        return False
 
 
 def lexical(path: Path) -> Path:
