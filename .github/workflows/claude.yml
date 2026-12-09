@@ -1,8 +1,10 @@
 name: Claude
 # A comment with "@claude" on an issue or a pull request (also in a review
 # or a review comment) starts Claude, for example "@claude review this
-# pull request". Only users with write access can start it; the action
-# checks this. Text that others write (issues opened by strangers, review
+# pull request". Only the owner, members and collaborators start it (the
+# job's condition below), and the action checks write access too. Write
+# "@claude" after a space or at the start of a line: the action doesn't
+# answer "(@claude ...)". Text that others write (issues opened by strangers, review
 # comments on a public repo) is read by Claude when the owner asks about
 # it, so start Claude on such threads with care. The Claude GitHub app
 # must be installed.
@@ -31,11 +33,18 @@ on:
     types: [opened]
 jobs:
   claude:
+    # Only the owner, members and collaborators start a runner: on a public
+    # repository anyone can write "@claude", and the action's own write
+    # check runs only after a runner has started.
     if: |
-      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
-      (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
+      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude') &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) ||
+      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude') &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) ||
+      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude') &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.review.author_association)) ||
+      (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')) &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association))
     runs-on: ubuntu-latest
     permissions:
       contents: write
