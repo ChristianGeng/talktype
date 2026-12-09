@@ -590,7 +590,26 @@ def cloud(monkeypatch):
             stub = types.ModuleType(module)
             stub.__spec__ = importlib.machinery.ModuleSpec(module, None)
         monkeypatch.setitem(sys.modules, module, stub)
+    # check_realtime() imports the sync client.
+    for name in ("websockets.sync", "websockets.sync.client"):
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
     return t.config
+
+
+def test_a_broken_realtime_extra_falls_back_at_start(cloud, monkeypatch, capsys):
+    cloud.final_engine = None
+    monkeypatch.setitem(sys.modules, "websockets.sync.client", None)  # the import fails
+    module = types.ModuleType("faster_whisper")
+    module.__spec__ = importlib.machinery.ModuleSpec("faster_whisper", None)
+    module.WhisperModel = lambda *a, **k: "whisper"
+    monkeypatch.setitem(sys.modules, "faster_whisper", module)
+    monkeypatch.setattr(t, "load_hotwords", lambda: None)
+    monkeypatch.setattr(t, "whisper_model", None)
+    t.resolve_engines()
+    assert cloud.stream_engine == "openai-realtime"
+    t.load_whisper_model()
+    assert cloud.stream_engine == "whisper" and t.whisper_model == "whisper"
+    assert "stream_engine openai-realtime failed to load" in capsys.readouterr().out
 
 
 def test_the_cloud_profile_loads_no_local_model(cloud, monkeypatch, capsys):

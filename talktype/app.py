@@ -741,6 +741,8 @@ def load_whisper_model():
     runs locally then (#126).
     """
     global whisper_model
+    if not config.api:
+        check_realtime()
     if config.api:
         # Test API connection
         try:
@@ -783,6 +785,22 @@ def load_hotwords():
     hotwords, fit = engines.whisper_hotwords(terms, count)
     rest = f"; the other {len(terms) - fit} don't fit Whisper's prompt" if fit < len(terms) else ""
     print(f"Whisper hotwords: {fit} vocabulary terms{rest}")
+
+
+def check_realtime():
+    """Import the realtime extra's WebSocket client at start, when it streams.
+
+    engines.choose only finds the module; one that is there but fails to
+    import falls back like a local engine that fails to load, instead of
+    failing every dictation.
+    """
+    if not (config.stream and config.stream_engine == "openai-realtime"):
+        return
+    try:
+        import websockets.sync.client  # noqa: F401
+    except ImportError as error:
+        reason = str(error).splitlines()[0] if str(error) else type(error).__name__
+        warn_engines(resolve_engines({"openai-realtime": reason}))
 
 
 def needs_local_model() -> bool:
