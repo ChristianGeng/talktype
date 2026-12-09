@@ -143,7 +143,7 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
   Keep logic that can be tested without audio or X11 in its own module in
   `talktype/`, as
   `apikey.py`, `engines.py`, `profiles.py`, `profile_cli.py`, `streaming.py`, `numerals.py`,
-  `replacements.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py` and
+  `replacements.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py` and
   `wizard_config.py` do.
 - `requirements.txt` is the older all-in-one list: the core dependencies
   from `[project] dependencies` (platform markers included) plus the
@@ -273,6 +273,16 @@ loads neither pynput, sounddevice nor X11
   `RealtimeSession` in `talktype/app.py` sends from its own thread,
   receives in another and writes like `NemotronSession`; with
   `final_engine: api`, `needs_local_model()` is false and no Whisper loads.
+- **`talktype/mistral_realtime.py`** — Mistral's Voxtral Realtime for
+  `stream_engine: mistral-realtime` (same extra): `url` (the model in the
+  query), `session_update` (16 kHz `pcm_s16le`, `target_streaming_delay_ms`,
+  language, `context_bias`), `append` (at most one second per message),
+  `end`, `valid_delay`, and `Transcript` (deltas are final and written as
+  they arrive; `transcription.done` ends it). No SDK: the connection is
+  `realtime.connect`. `MistralRealtimeSession` in `talktype/app.py` is
+  `RealtimeSession` with these hooks (`_url`, `_setup`, `_appends`,
+  `_last`) and releases a held number after `NUMBER_PAUSE_S` of audio sent
+  without words (`_sent`, `_heard`). `engines.CLOUD` lists both engines.
 - **`talktype/setup_wizard.py`** — first-run wizard (mode, hotkey by key press,
   model, language, optional systemd user service); writes the config.
   `wizard_config.py` (`updated`, `clashes`, `shown`) is its config logic

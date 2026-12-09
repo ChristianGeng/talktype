@@ -41,7 +41,7 @@ Built for developers who want:
 
 - **Push-to-talk**: press F9 to start, speak, press F9 to stop
 - **Streaming**: optionally type while you speak (Whisper, Parakeet,
-  Nemotron)
+  Nemotron, or from the cloud: OpenAI Realtime, Mistral Voxtral Realtime)
 - **Works everywhere**: browsers, IDEs, terminals, and kitty directly
 - **Cross-platform**: Linux, Windows, macOS
 - **Local models**: faster-whisper, Parakeet and Nemotron run on your machine
@@ -80,7 +80,7 @@ Optional engines for streaming (see [Streaming](#streaming-type-while-you-speak)
 ```bash
 uv tool install --force 'talktype[local,parakeet] @ git+https://github.com/ChristianGeng/talktype'
 uv tool install --force 'talktype[local,nemotron] @ git+https://github.com/ChristianGeng/talktype'
-uv tool install --force 'talktype[realtime] @ git+https://github.com/ChristianGeng/talktype'   # OpenAI, no local model
+uv tool install --force 'talktype[realtime] @ git+https://github.com/ChristianGeng/talktype'   # OpenAI or Mistral, no local model
 ```
 
 The `nemotron` extra needs Python 3.11 or newer (onnxruntime-genai has no
@@ -518,7 +518,7 @@ transcription:
   # cpu_threads: 8         # default: min(8, CPU count); local model
 
   streaming: false         # true: type while you speak (mode local)
-  stream_engine: whisper   # whisper | parakeet | nemotron | openai-realtime
+  stream_engine: whisper   # whisper | parakeet | nemotron | openai-realtime | mistral-realtime
   # final_engine: whisper  # engine after you stop (or api); default: the streaming engine
   stream_interval: 1.0     # seconds between passes (whisper, parakeet)
   stream_tail: true        # Emacs: show unsettled words dimmed (whisper, parakeet)
@@ -527,6 +527,9 @@ transcription:
   nemotron_threads: 4
   realtime_model: gpt-4o-mini-transcribe   # openai-realtime; see OpenAI Realtime
   realtime_url: wss://api.openai.com/v1/realtime?intent=transcription
+  mistral_realtime_model: voxtral-mini-transcribe-realtime-3   # mistral-realtime; see Mistral Voxtral Realtime
+  mistral_realtime_url: wss://api.mistral.ai/v1/audio/transcriptions/realtime
+  mistral_realtime_delay_ms: 480   # lower: words sooner; higher: more accurate
 
   stream_output: auto      # auto | emacs | kitty | type | paste
   kitty_socket: unix:@kitty   # may contain {kitty_pid}
@@ -581,11 +584,24 @@ transcription:
   api_key_command: gopass show -o work/openai_api_key
 ```
 
+```yaml
+# ~/.config/talktype/profiles/api/mistral-live.yaml: word by word while
+# you speak, no local model (see Mistral Voxtral Realtime)
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: mistral-realtime
+  final_engine: api
+  api_url: https://api.mistral.ai/v1/audio/transcriptions
+  api_model: voxtral-mini-transcribe-3
+  api_key_command: gopass show -o personal/api/mistral/mistral_api_key
+```
+
 A profile inherits the keys it doesn't set. If `config.yaml` sets
 `api_key_env` for another provider and that variable holds a value (not
 unset or blank), it wins over the profile's `api_key_command` (see
-[API key](#api-key)), and its key would go to OpenAI: set `api_key_env`
-to the OpenAI variable in the profile, or keep the key settings out of
+[API key](#api-key)), and its key would go to OpenAI (or Mistral): set `api_key_env`
+to the provider's variable in the profile, or keep the key settings out of
 `config.yaml`.
 
 `talktype-profile`, installed with `talktype`, lists the profiles and
@@ -666,9 +682,10 @@ error.
 
 With `--stream` (or `streaming: true` under `transcription:`), words appear
 while you are still talking instead of all at once when you stop. Streaming
-runs in mode local (not `--api`). Four engines are available: three local
-models, and [OpenAI's Realtime API](#openai-realtime-streaming-from-the-cloud),
-which needs no local model when `final_engine` is `api` with an `api_url`
+runs in mode local (not `--api`). Five engines are available: three local
+models, [OpenAI's Realtime API](#openai-realtime-streaming-from-the-cloud)
+and [Mistral's Voxtral Realtime](#mistral-voxtral-realtime-word-by-word-from-the-cloud),
+which need no local model when `final_engine` is `api` with an `api_url`
 (otherwise the retry key uses local Whisper, which needs the `local` extra).
 
 When the extra of the configured `stream_engine` or `final_engine` is not
@@ -686,10 +703,10 @@ for example
 `uv tool install --force 'talktype[local,parakeet] @ git+https://github.com/ChristianGeng/talktype'`.
 An engine whose extra is there but fails to load (a dependency missing
 after an interrupted install, or a Nemotron model that fails to download
-or is broken) falls back the same way, and so does openai-realtime without
-an API key. Only without
+or is broken) falls back the same way, and so do openai-realtime and
+mistral-realtime without an API key. Only without
 faster-whisper (the `local` extra) does TalkType stop, unless openai-realtime
-streams with `final_engine: api`, which needs no local model.
+or mistral-realtime streams with `final_engine: api`, which needs no local model.
 
 ### Whisper (default engine)
 
@@ -877,6 +894,69 @@ after you stop, as it does for a recording Nemotron heard no words in.
 
 Unlike the local engines, every recording goes to OpenAI, live, while you
 speak.
+
+### Mistral Voxtral Realtime: word by word from the cloud
+
+`--stream-engine mistral-realtime` sends the recording to
+[Mistral's Voxtral Realtime](https://docs.mistral.ai/studio/audio/speech-to-text/transcribe-in-realtime)
+while you speak and types each word as it comes back, about the streaming
+delay behind your voice, instead of after each pause as OpenAI's Realtime API
+does. Like openai-realtime it needs only the `realtime` extra, and with
+`final_engine: api` no local model at all:
+
+```bash
+uv tool install --force 'talktype[realtime] @ git+https://github.com/ChristianGeng/talktype'
+```
+
+```yaml
+transcription:
+  mode: local                    # mode api turns streaming off
+  streaming: true
+  stream_engine: mistral-realtime
+  mistral_realtime_model: voxtral-mini-transcribe-realtime-3   # the default
+  mistral_realtime_delay_ms: 480 # the default
+  final_engine: api              # retry by the API; without it, local Whisper
+  api_url: https://api.mistral.ai/v1/audio/transcriptions
+  api_model: voxtral-mini-transcribe-3
+  api_key_command: gopass show -o personal/api/mistral/mistral_api_key
+  language: en                   # optional; also for numbers
+```
+
+- **Connection.** Each recording opens
+  `wss://api.mistral.ai/v1/audio/transcriptions/realtime?model=…`
+  (`mistral_realtime_url`, the model from `mistral_realtime_model` added
+  to it) with the [API key](#api-key), under the same rules as
+  openai-realtime: only over `wss` (or `ws` to this machine), never
+  printed, read again after a 401 or 403, and a fallback to a local engine
+  with a warning without a key or the `realtime` extra. The audio goes out
+  every 50 ms as 16 kHz 16-bit PCM, as recorded.
+- **Delay.** `mistral_realtime_delay_ms` (`--mistral-realtime-delay-ms`)
+  is how far the text may lag your voice, which Mistral calls the target
+  streaming delay: lower types sooner, higher gives the model more of what
+  follows and transcribes more accurately. 80 to 1200 ms in steps of 80,
+  or 2400; anything else is a config error. 480 is Mistral's default.
+- **Text.** The words come as deltas that Mistral never corrects, so each
+  is typed as it arrives and nothing is rewritten; when you stop, the rest
+  of the audio is transcribed and TalkType waits for the end of the
+  transcript (`transcription.done`, whose text adds anything the deltas
+  lacked). The model writes numbers as digits itself. Numbers, replacements
+  and the vocabulary apply as with the other engines; a number held back
+  ("twenty" may become "twenty two") is written after a second of audio
+  without new words, as with Nemotron. With `text.api_vocabulary` the
+  vocabulary goes along as `context_bias` (up to 100 terms). Routes,
+  undo, history and the re-paste key work as with Nemotron; line breaks
+  in the answer become spaces.
+- **Model.** `mistral_realtime_model` is separate from `api_model`, which
+  the retry uses (`voxtral-mini-transcribe-3`, Mistral's batch model).
+
+A failed stream (no network, the key refused, a server error, or the rest
+not through within 15 s after you stop) is handled as for
+[openai-realtime](#openai-realtime-streaming-from-the-cloud): the error
+beep and `STREAM FAILED` at once, the words typed so far stay, and the
+whole recording is kept for the retry key, or goes to the API right after
+you stop if nothing was typed yet and `final_engine` is `api`.
+
+Every recording goes to Mistral, live, while you speak.
 
 ### How streamed words reach the window
 

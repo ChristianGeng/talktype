@@ -407,3 +407,44 @@ def test_openai_realtime_without_extra_and_key_names_both():
 def test_a_realtime_client_that_failed_to_load_says_so_also_without_a_key():
     choice = engines.choose(True, "openai-realtime", None, only(*REALTIME), failed={"openai-realtime": "boom"})
     assert "stream_engine openai-realtime failed to load (boom)" in choice.warning
+
+
+# --- mistral-realtime (#132): the same rules as openai-realtime ---
+
+
+def test_mistral_realtime_streams_with_the_realtime_extra_and_a_key():
+    choice = engines.choose(True, "mistral-realtime", None, only(*REALTIME), api_key=True)
+    assert choice == ("mistral-realtime", "whisper", None, None)
+
+
+def test_mistral_realtime_with_final_engine_api_needs_no_local_extra():
+    choice = engines.choose(
+        True, "mistral-realtime", "api", only("realtime"),
+        api_url="https://api.mistral.ai/v1/audio/transcriptions", api_key=True,
+    )
+    assert choice == ("mistral-realtime", "api", None, None)
+
+
+def test_mistral_realtime_without_a_key_falls_back_and_says_why():
+    choice = engines.choose(True, "mistral-realtime", None, only(*REALTIME))
+    assert choice.stream_engine == "whisper"
+    assert choice.warning.startswith("stream_engine mistral-realtime needs an API key")
+
+
+def test_mistral_realtime_without_the_extra_names_the_install_command():
+    choice = engines.choose(True, "mistral-realtime", None, only("local"), api_key=True)
+    assert "stream_engine mistral-realtime needs the 'realtime' extra" in choice.warning
+    assert choice.warning.endswith(f"Install with: uv tool install --force 'talktype[local,realtime] {SOURCE}")
+
+
+def test_without_faster_whisper_or_a_key_the_mistral_error_says_both():
+    choice = engines.choose(
+        True, "mistral-realtime", "api", only("realtime"), api_url="https://api.mistral.ai/v1/audio/transcriptions"
+    )
+    assert choice.error.startswith("stream_engine mistral-realtime needs an API key")
+
+
+def test_mistral_realtime_is_a_cloud_stream_engine_only():
+    assert "mistral-realtime" in engines.ENGINES and "mistral-realtime" in engines.CLOUD
+    assert "mistral-realtime" not in engines.FINAL_ENGINES
+    assert engines.extras(["mistral-realtime"], only(), local=False) == ["realtime"]
