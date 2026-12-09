@@ -2623,6 +2623,10 @@ class MistralRealtimeSession(RealtimeSession):
         """
         deadline = time.monotonic() + MISTRAL_SESSION_S  # for all events together
         while True:
+            if time.monotonic() >= deadline:  # also with events still buffered
+                raise realtime.RealtimeError(
+                    f"no session from the server within {MISTRAL_SESSION_S:g} s"
+                )
             try:
                 event = conn.recv(timeout=max(0.0, deadline - time.monotonic()))
             except realtime.RealtimeError:
@@ -2658,13 +2662,15 @@ class MistralRealtimeSession(RealtimeSession):
     def _heard(self, text: str):
         if text.strip():
             self._pause.heard(0.0, words=True)
+            self._sent_at = time.monotonic()  # the pause starts now
 
     def _sent(self, seconds: float):
         # Audio recorded while connecting goes out at once, faster than the
-        # model hears it: it counts only as long as sending took.
-        now = time.monotonic()
-        seconds, self._sent_at = min(seconds, now - self._sent_at), now
+        # model hears it: it counts only as long as sending took, and only
+        # since the last words (_heard, under the same lock).
         with self._changed:
+            now = time.monotonic()
+            seconds, self._sent_at = min(seconds, now - self._sent_at), now
             if self._ended or not self._pause.heard(seconds, words=False):
                 return
             if self._replacing.holds_number:

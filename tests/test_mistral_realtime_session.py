@@ -187,6 +187,41 @@ def test_other_events_do_not_extend_the_wait_for_the_session(api, monkeypatch):
     session.finish()
 
 
+class Chatty(MistralConnection):
+    """A server whose events never run out, never session.created."""
+
+    def recv(self, timeout=None):
+        time.sleep(0.02)
+        return {"type": "transcription.language", "audio_language": "en"}
+
+
+def test_events_always_waiting_do_not_extend_the_wait_either(api, monkeypatch):
+    monkeypatch.setattr(t, "MISTRAL_SESSION_S", 0.3)
+    chatty = Chatty(created=False)
+    monkeypatch.setattr(t.realtime, "connect", lambda url, key, timeout=10: chatty)
+    session = t.MistralRealtimeSession()
+    wait_for(lambda: session.failure is not None)
+    assert session.failure == "no session from the server within 0.3 s"
+    session.finish()
+
+
+def test_the_pause_after_words_counts_from_the_words(api, monkeypatch):
+    monkeypatch.setattr(t, "numbers", numerals.Numerals("en"))
+    session = t.MistralRealtimeSession()
+    connected(api)
+    time.sleep(1.2)  # no audio sent meanwhile
+    api.conn.push(delta("I owe you twenty"))
+    wait_for(lambda: session._transcript.text == "I owe you twenty")
+    add_audio(1.2)  # goes out at once: not 1.2 s of pause since "twenty"
+    wait_for(lambda: len(api.conn.audio()) == 1.2 * 16000)
+    time.sleep(2 * t.REALTIME_SEND_S)
+    assert typed(api) == " I owe you"
+    api.conn.push(delta(" two"))
+    api.conn.at_commit = [done("I owe you twenty two")]
+    session.finish()
+    assert typed(api) == " I owe you 22"
+
+
 def test_the_vocabulary_sent_is_capped_at_100_terms(api, capsys):
     api.env.config.api_vocabulary = True
     api.env.config.vocabulary = [f"term{i}" for i in range(120)]
