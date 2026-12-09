@@ -61,6 +61,7 @@ source_paths = ["talktype/"]
 only_mutate = [
     "talktype/apikey.py",
     "talktype/apiprompt.py",
+    "talktype/capabilities.py",
     "talktype/autostop.py",
     "talktype/deepgram.py",
     "talktype/engines.py",
@@ -79,6 +80,7 @@ only_mutate = [
 pytest_add_cli_args_test_selection = [
     "tests/test_apikey.py",
     "tests/test_apiprompt.py",
+    "tests/test_capabilities.py",
     "tests/test_autostop.py",
     "tests/test_deepgram.py",
     "tests/test_silence_reason.py",

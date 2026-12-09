@@ -142,7 +142,7 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
 - New behaviour comes with tests (pytest, and ERT for `talktype.el`).
   Keep logic that can be tested without audio or X11 in its own module in
   `talktype/`, as
-  `apikey.py`, `engines.py`, `profiles.py`, `profile_cli.py`, `streaming.py`, `numerals.py`,
+  `apikey.py`, `engines.py`, `capabilities.py`, `profiles.py`, `profile_cli.py`, `streaming.py`, `numerals.py`,
   `replacements.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py` and
   `wizard_config.py` do.
 - `requirements.txt` is the older all-in-one list: the core dependencies
@@ -201,6 +201,17 @@ loads neither pynput, sounddevice nor X11
   [Local streaming, the API after you stop](README.md#local-streaming-the-api-after-you-stop));
   `uses_api_after_stop()` and `api_endpoint()` in `talktype/app.py` decide
   where those requests go.
+- **`talktype/capabilities.py`** — each engine's and API provider's
+  capabilities in one place (#137): `ENTRIES` (output word / phrase /
+  correcting / after-stop, local or cloud, languages and detection,
+  `cost_per_min` as of `PRICE_DATE`, `balance`, `vocabulary_hint`),
+  `for_api` (the provider from `api_url`, in `transcribe_api`'s order)
+  and `capabilities_for` (the stream, final and retry entries a merged
+  config uses, through
+  `engines.choose`). `cost_per_min()` reads the config's `cost_per_min:`
+  overrides; nothing user-visible uses it yet (#138 cost, #139 language,
+  #140 docs). `tests/test_capabilities.py` checks the entries against the
+  modules that build the requests, and `capabilities_for` against the app.
 - **`talktype/streaming.py`** — which words of a growing transcript are safe to
   type (stable prefix, sentence cut, remainder) and which form the
   unsettled tail (`tail`), and where the final pass after streaming starts
