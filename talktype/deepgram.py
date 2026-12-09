@@ -236,5 +236,7 @@ def transcript(body: str) -> str:
     try:
         channel = json.loads(body)["results"]["channels"][0]
     except (ValueError, KeyError, IndexError, TypeError):
-        raise ValueError("the answer holds no transcript") from None
+        channel = None
+    if not isinstance(channel, dict):
+        raise ValueError("the answer holds no transcript")
     return _text({"channel": channel})

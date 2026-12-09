@@ -375,7 +375,8 @@ def _closed(error) -> str:
     frame = getattr(error, "rcvd", None)
     if frame is None:
         return name
-    reason = clean(_LONG_RUN.sub("[redacted]", str(frame.reason or "")))[:120].strip()
+    reason = _KEY_LIKE.sub("sk-[redacted]", str(frame.reason or ""))  # OpenAI's form
+    reason = clean(_LONG_RUN.sub("[redacted]", reason))[:120].strip()
     return f"{name} ({frame.code}{' ' + reason if reason else ''})"
 
 

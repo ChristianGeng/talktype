@@ -608,3 +608,29 @@ def test_a_key_in_the_error_code_is_cut_too():
     tr = realtime.Transcript()
     tr.feed({"type": "error", "error": {"message": "bad", "code": "sk-abc123"}})
     assert "abc123" not in tr.error
+
+
+# --- a lost connection's close frame (#135) ---
+
+
+class ConnectionClosedError(Exception):
+    """Stands in for websockets' error: `rcvd` is the server's close frame."""
+
+    def __init__(self, code=None, reason=""):
+        super().__init__()
+        self.rcvd = None if code is None else type("Close", (), {"code": code, "reason": reason})()
+
+
+@pytest.mark.parametrize(
+    "error,said",
+    [
+        (ConnectionClosedError(), "ConnectionClosedError"),
+        (ConnectionClosedError(1011, "NET-0001 no audio\n"), "ConnectionClosedError (1011 NET-0001 no audio)"),
+        (ConnectionClosedError(1008, ""), "ConnectionClosedError (1008)"),
+        (ConnectionClosedError(1008, "bad sk-proj_ab_cd-ef12_gh key"), "ConnectionClosedError (1008 bad sk-[redacted] key)"),
+        (ConnectionClosedError(1008, "key 0123456789abcdef0123456789abcdef01234567"), "ConnectionClosedError (1008 key [redacted])"),
+        (ConnectionClosedError(1011, "x " * 100), "ConnectionClosedError (1011 " + ("x " * 60).strip() + ")"),
+    ],
+)
+def test_a_close_frame_is_named_without_keys(error, said):
+    assert realtime._closed(error) == said

@@ -291,7 +291,7 @@ def test_the_pre_recorded_transcript():
 
 
 @pytest.mark.parametrize(
-    "body", ["not json", "{}", '{"results": {"channels": []}}', "[1]"]
+    "body", ["not json", "{}", '{"results": {"channels": []}}', "[1]", '{"results": {"channels": [null]}}', '{"results": {"channels": [3]}}']
 )
 def test_an_answer_without_a_channel_is_an_error(body):
     with pytest.raises(ValueError, match="no transcript"):

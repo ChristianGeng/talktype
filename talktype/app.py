@@ -2189,8 +2189,10 @@ class StreamingSession:
         if text:
             self.write(text)
 
-    def write(self, text: str, tail: str | None = None):
+    def write(self, text: str, tail: str | None = None, route: str | None = None):
         """Deliver words by the route chosen on the first write of this recording.
+
+        route, if given, is that choice, made by the caller just before.
 
         tail replaces the unsettled words Emacs shows after them (None
         leaves them); other routes ignore it. Once re-transcribing has
@@ -2214,7 +2216,7 @@ class StreamingSession:
                 after_route = True
         if self.route is None:
             started = time.monotonic()
-            self.route = choose_route()
+            self.route = route or choose_route()
             if after_route:
                 refocus(self, pinning=True)
             self.clipboard = save_clipboard(self.route)
@@ -2889,14 +2891,19 @@ class DeepgramRealtimeSession(RealtimeSession):
                     after = True
             if after and self._ended:
                 tail = None
-            if not text and tail is not None and self.route is None and choose_route() != "emacs":
+            route = None
+            if not text and tail is not None and self.route is None:
                 # Only Emacs shows a tail. Another route waits for text, so
                 # a kitty window is pinned (and a clipboard saved) only then,
-                # after the refocus a write after the stop does (#92).
-                self.tails = False
-                tail = None
+                # after the refocus a write after the stop does (#92). The
+                # route asked here is the one write() takes: the focus may
+                # move between two calls.
+                route = choose_route()
+                if route != "emacs":
+                    self.tails = False
+                    route = tail = None
             if text or tail is not None:
-                self.write(text, tail=tail)
+                self.write(text, tail=tail, route=route)
                 if text and not self.failure:  # a failed stream's status stays
                     show_status("📝 TYPING", text.strip()[:50])
 

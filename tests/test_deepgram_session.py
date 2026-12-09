@@ -340,18 +340,19 @@ def test_interim_results_show_as_the_tail_until_final(api, emacs):
 
 
 def test_what_queued_up_during_a_slow_write_goes_in_one_call(api, emacs, monkeypatch):
-    gate = threading.Event()
+    gate, entered = threading.Event(), threading.Event()
     write = t.stream_write
 
     def slow(text, route, kitty_window=None, tail=None):
         if not emacs:
+            entered.set()
             gate.wait(5)  # Emacs is busy with the first tail
         return write(text, route, kitty_window, tail)
 
     monkeypatch.setattr(t, "stream_write", slow)
     session = t.DeepgramRealtimeSession()
     api.conn.push(interim("Hello"))
-    wait_for(lambda: session._queued_tail == " Hello")
+    wait_for(entered.is_set)  # the paste thread took the first tail
     api.conn.push(results("Hello."), interim("How"), results("How are you?"), interim("Fine"))
     wait_for(lambda: session._queued_tail == " Fine")
     gate.set()
@@ -382,18 +383,19 @@ def test_a_final_result_goes_out_with_its_tail_in_one_item(api, emacs, monkeypat
 def test_a_cleared_tail_stays_cleared_when_more_text_queues_behind_it(
     api, emacs, monkeypatch
 ):
-    gate = threading.Event()
+    gate, entered = threading.Event(), threading.Event()
     write = t.stream_write
 
     def slow(text, route, kitty_window=None, tail=None):
         if not emacs:
+            entered.set()
             gate.wait(5)  # Emacs is busy with the first tail
         return write(text, route, kitty_window, tail)
 
     monkeypatch.setattr(t, "stream_write", slow)
     session = t.DeepgramRealtimeSession()
     api.conn.push(interim("Hello"))
-    wait_for(lambda: session._queued_tail == " Hello")
+    wait_for(entered.is_set)  # the paste thread took the first tail
     api.conn.push(results("Hello."), results("Bye."))  # the second leaves the tail as is
     wait_for(lambda: session.text == " Hello. Bye.")
     gate.set()
@@ -404,18 +406,19 @@ def test_a_cleared_tail_stays_cleared_when_more_text_queues_behind_it(
 
 def test_the_last_words_after_the_stop_clear_the_tail(api, emacs, monkeypatch):
     monkeypatch.setattr(t, "numbers", numerals.Numerals("en"))
-    gate = threading.Event()
+    gate, entered = threading.Event(), threading.Event()
     write = t.stream_write
 
     def slow(text, route, kitty_window=None, tail=None):
         if not emacs:
+            entered.set()
             gate.wait(5)  # Emacs is busy with the first tail
         return write(text, route, kitty_window, tail)
 
     monkeypatch.setattr(t, "stream_write", slow)
     session = t.DeepgramRealtimeSession()
     api.conn.push(interim("Hello"))
-    wait_for(lambda: session._queued_tail == " Hello")
+    wait_for(entered.is_set)  # the paste thread took the first tail
     api.conn.push(results("Send twenty"))  # "twenty" held: the tail shows 20
     wait_for(lambda: session._queued_tail == " 20")
 
@@ -494,6 +497,18 @@ def test_auto_with_another_route_stops_sending_tails(api, emacs, monkeypatch):
     wait_for(lambda: len(emacs) == 2)
     session.finish()
     assert emacs == [(" Hello.", None), (" More.", None)]
+
+
+def test_a_tail_writes_by_the_route_it_was_shown_for(api, emacs, monkeypatch):
+    # Emacs had the focus when the tail was checked; a shell pane got it
+    # just after: the route stays the one asked, not a second answer.
+    answers = ["emacs", "kitty"]
+    monkeypatch.setattr(t, "choose_route", lambda: answers.pop(0))
+    session = t.DeepgramRealtimeSession()
+    api.conn.push(interim("Hello"))
+    wait_for(lambda: emacs == [("", " Hello")])
+    assert session.route == "emacs" and answers == ["kitty"]
+    session.finish()
 
 
 def test_an_interim_result_pins_no_kitty_window(api, emacs, monkeypatch):
