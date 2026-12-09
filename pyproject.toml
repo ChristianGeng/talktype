@@ -32,8 +32,11 @@ parakeet = ["onnx-asr[cpu,hub]>=0.12"]
 # onnxruntime-genai keeps the encoder caches between chunks; it uses the
 # onnxruntime that faster-whisper already brings.
 nemotron = ["onnxruntime-genai>=0.17; python_version >= '3.11'"]
+# Streaming through OpenAI's Realtime API (--stream-engine openai-realtime):
+# a WebSocket client, no model.
+realtime = ["websockets>=14"]
 server = ["fastapi>=0.100.0", "uvicorn>=0.22.0", "python-multipart>=0.0.6"]
-all = ["talktype[local,server,parakeet,nemotron]"]
+all = ["talktype[local,server,parakeet,nemotron,realtime]"]
 
 [project.scripts]
 talktype = "talktype.app:main"
@@ -42,7 +45,8 @@ talktype = "talktype.app:main"
 packages = ["talktype"]
 
 [dependency-groups]
-dev = ["pytest>=8"]
+# websockets: the Realtime session's tests run against a local WebSocket server.
+dev = ["pytest>=8", "websockets>=14"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
@@ -61,6 +65,7 @@ only_mutate = [
     "talktype/keynames.py",
     "talktype/numerals.py",
     "talktype/profiles.py",
+    "talktype/realtime.py",
     "talktype/replacements.py",
     "talktype/streaming.py",
     "talktype/undo.py",
@@ -77,6 +82,7 @@ pytest_add_cli_args_test_selection = [
     "tests/test_keynames.py",
     "tests/test_numerals.py",
     "tests/test_profiles.py",
+    "tests/test_realtime.py",
     "tests/test_replacements.py",
     "tests/test_vocabulary.py",
     "tests/test_streaming.py",

@@ -323,3 +323,74 @@ def test_whisper_hotwords_count_the_leading_space_and_the_separators():
     two = ["a" * 29, "b" * 29]
     assert engines.whisper_hotwords(two, len) == (" ".join(two), 2)
     assert engines.whisper_hotwords(["x" * budget], len) == (None, 0)
+
+
+# --- openai-realtime (#126) ---
+
+REALTIME = ("local", "realtime")
+
+
+def test_openai_realtime_streams_with_the_extra_and_a_key():
+    choice = engines.choose(True, "openai-realtime", None, only(*REALTIME), api_key=True)
+    assert choice == ("openai-realtime", "whisper", None, None)
+
+
+def test_openai_realtime_with_final_engine_api_needs_no_local_extra():
+    choice = engines.choose(
+        True, "openai-realtime", "api", only("realtime"), api_url="https://x/v1/audio/transcriptions", api_key=True
+    )
+    assert choice == ("openai-realtime", "api", None, None)
+
+
+def test_openai_realtime_ignores_a_local_final_engine():
+    # Its finish is the final pass, as for nemotron; retry is Whisper's.
+    choice = engines.choose(True, "openai-realtime", "parakeet", only(*REALTIME), api_key=True)
+    assert choice == ("openai-realtime", "whisper", None, None)
+
+
+def test_openai_realtime_without_a_key_falls_back_and_says_why():
+    choice = engines.choose(True, "openai-realtime", None, only(*REALTIME, "nemotron"))
+    assert (choice.stream_engine, choice.error) == ("nemotron", None)
+    assert choice.warning == (
+        "stream_engine openai-realtime needs transcription.api_key_env or api_key_command; "
+        "streaming with nemotron instead."
+    )
+
+
+def test_openai_realtime_without_the_extra_names_the_install_command():
+    choice = engines.choose(True, "openai-realtime", None, only("local"), api_key=True)
+    assert choice.stream_engine == "whisper"
+    assert "stream_engine openai-realtime needs the 'realtime' extra" in choice.warning
+    assert choice.warning.endswith(f"Install with: uv tool install --force 'talktype[local,realtime] {SOURCE}")
+
+
+def test_without_faster_whisper_openai_realtime_needs_final_engine_api():
+    choice = engines.choose(True, "openai-realtime", None, only("realtime"), api_key=True)
+    assert choice.error.startswith("faster-whisper is not installed")
+
+
+def test_without_faster_whisper_or_a_key_the_error_says_both():
+    choice = engines.choose(
+        True, "openai-realtime", "api", only("realtime"), api_url="https://x/v1/audio/transcriptions"
+    )
+    assert choice.error.startswith(
+        "stream_engine openai-realtime needs transcription.api_key_env or api_key_command.\n"
+        "faster-whisper is not installed"
+    )
+    assert f"'talktype[local,realtime] {SOURCE}" in choice.error
+
+
+def test_openai_realtime_with_api_but_no_url_needs_local_whisper():
+    choice = engines.choose(True, "openai-realtime", "api", only(*REALTIME), api_key=True)
+    assert choice.stream_engine == "openai-realtime" and choice.final_engine == "whisper"
+    assert "final_engine api needs transcription.api_url" in choice.warning
+
+
+def test_openai_realtime_is_a_stream_engine_only():
+    assert "openai-realtime" in engines.ENGINES
+    assert "openai-realtime" not in engines.FINAL_ENGINES
+
+
+def test_the_cloud_install_command_leaves_out_local():
+    assert engines.extras(["openai-realtime"], only(), local=False) == ["realtime"]
+    assert engines.extras(["openai-realtime"], only()) == ["local", "realtime"]
