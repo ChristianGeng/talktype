@@ -42,6 +42,7 @@ all = ["talktype[local,server,parakeet,nemotron,realtime]"]
 [project.scripts]
 talktype = "talktype.app:main"
 talktype-profile = "talktype.profile_cli:main"
+talktype-usage = "talktype.usage:main"
 
 [tool.setuptools]
 packages = ["talktype"]
@@ -63,6 +64,7 @@ only_mutate = [
     "talktype/apiprompt.py",
     "talktype/capabilities.py",
     "talktype/autostop.py",
+    "talktype/balance.py",
     "talktype/deepgram.py",
     "talktype/engines.py",
     "talktype/hotkey.py",
@@ -75,6 +77,7 @@ only_mutate = [
     "talktype/replacements.py",
     "talktype/streaming.py",
     "talktype/undo.py",
+    "talktype/usage.py",
     "talktype/wizard_config.py",
 ]
 pytest_add_cli_args_test_selection = [
@@ -82,6 +85,7 @@ pytest_add_cli_args_test_selection = [
     "tests/test_apiprompt.py",
     "tests/test_capabilities.py",
     "tests/test_autostop.py",
+    "tests/test_balance.py",
     "tests/test_deepgram.py",
     "tests/test_silence_reason.py",
     "tests/test_engines.py",
@@ -97,5 +101,6 @@ pytest_add_cli_args_test_selection = [
     "tests/test_vocabulary.py",
     "tests/test_streaming.py",
     "tests/test_undo.py",
+    "tests/test_usage.py",
     "tests/test_wizard_config.py",
 ]

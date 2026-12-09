@@ -21,7 +21,8 @@ per minute of audio, by entry name:
       deepgram-realtime: 0.0077
       openai-api: 0.006
 
-Nothing reads it yet but `cost_per_min()`; #138 tracks the cost.
+TalkType reads it at start and prices each dictation's usage record with
+it (usage.py, #138).
 """
 
 import dataclasses
@@ -32,7 +33,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
-from talktype import apiprompt, deepgram, engines, mistral_realtime, nemotron, realtime
+from talktype import apiprompt, balance, deepgram, engines, mistral_realtime, nemotron, realtime
 
 # How text arrives:
 # word: each piece typed once, as it is decoded, never revised;
@@ -52,8 +53,9 @@ HINTS = ("hotwords", "prompt", "context_bias", "keyterm")
 PRICE_DATE = "2026-12"
 CONFIG_KEY = "cost_per_min"
 
-# A provider's remaining credit, given the API key; #138 builds them.
-Balance = Callable[[str], float]
+# A provider's remaining credit, given a key that may read it (balance.py;
+# Deepgram's needs the billing:read scope, so usage.py reads a key of its own).
+Balance = Callable[..., balance.Credit]
 
 
 @dataclass(frozen=True)
@@ -163,6 +165,7 @@ ENTRIES: dict[str, Capability] = {
             model_prices={"nova-3": 0.0048},
             default_model=deepgram.DEFAULT_MODEL,
             model_key="deepgram_realtime_model",
+            balance=balance.deepgram,
             vocabulary_hint="keyterm",
         ),
         Capability(
@@ -216,6 +219,7 @@ ENTRIES: dict[str, Capability] = {
             model_prices={"nova-3": 0.0043},
             default_model=deepgram.DEFAULT_MODEL,
             model_key="api_model",
+            balance=balance.deepgram,
             vocabulary_hint="keyterm",
         ),
         # The price depends on the model routed to.
@@ -370,6 +374,13 @@ def _entry(engine: str, trans: Mapping, api_url: str | None) -> Capability:
         if _scheme(url) in ("ws", "wss") and _host(url) in LOCAL_HOSTS:  # a server here
             entry = _on_this_machine(entry)
     return entry
+
+
+def entry(engine: str, transcription: Mapping, api_url: str | None = None) -> Capability:
+    """The entry for `engine` (or `api`, the API at `api_url`) with these
+    transcription settings: the model and URL decide what a cloud engine
+    does, and a stream URL on this machine is local and free."""
+    return _entry(engine, transcription, api_url)
 
 
 def _text(value) -> str | None:

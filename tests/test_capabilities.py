@@ -22,7 +22,7 @@ from talktype import (
     mistral_realtime,
     nemotron,
 )
-from talktype import parakeet, realtime
+from talktype import balance, parakeet, realtime
 from talktype.capabilities import ENTRIES, capabilities_for, for_api
 
 OPENAI = "https://api.openai.com/v1/audio/transcriptions"
@@ -56,7 +56,12 @@ def test_every_entry_uses_the_stated_values():
         assert entry.location in capabilities.LOCATIONS
         assert entry.vocabulary_hint in capabilities.HINTS + (None,)
         assert entry.cost_per_min is None or entry.cost_per_min >= 0
-        assert entry.balance is None  # #138 adds them
+        # A balance query only for Deepgram, the one provider here whose API
+        # tells it (#138); OpenAI and Mistral show it in their consoles.
+        if name.startswith("deepgram-"):
+            assert entry.balance is balance.deepgram
+        else:
+            assert entry.balance is None
         # A price of its own only where something is sent for no language.
         assert (entry.auto_cost_per_min is None) == (entry.auto_language is None)
 

@@ -32,6 +32,9 @@ ENGINE = (
     "talktype.capabilities",
     # talktype-profile runs beside a running TalkType (#125).
     "talktype.profile_cli",
+    # talktype-usage too (#138).
+    "talktype.balance",
+    "talktype.usage",
 )
 
 

@@ -142,7 +142,7 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
 - New behaviour comes with tests (pytest, and ERT for `talktype.el`).
   Keep logic that can be tested without audio or X11 in its own module in
   `talktype/`, as
-  `apikey.py`, `engines.py`, `capabilities.py`, `profiles.py`, `profile_cli.py`, `streaming.py`, `numerals.py`,
+  `apikey.py`, `engines.py`, `capabilities.py`, `balance.py`, `usage.py`, `profiles.py`, `profile_cli.py`, `streaming.py`, `numerals.py`,
   `replacements.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py` and
   `wizard_config.py` do.
 - `requirements.txt` is the older all-in-one list: the core dependencies
@@ -208,10 +208,30 @@ loads neither pynput, sounddevice nor X11
   `for_api` (the provider from `api_url`, in `transcribe_api`'s order)
   and `capabilities_for` (the stream, final and retry entries a merged
   config uses, through
-  `engines.choose`). `cost_per_min()` reads the config's `cost_per_min:`
-  overrides; nothing user-visible uses it yet (#138 cost, #139 language,
-  #140 docs). `tests/test_capabilities.py` checks the entries against the
+  `engines.choose`); `entry()` is one engine's entry for the app's
+  settings. `cost_per_min()` reads the config's `cost_per_min:`
+  overrides, which price the usage records (#138); `balance` is
+  `balance.deepgram` for the Deepgram entries. `tests/test_capabilities.py`
+  checks the entries against the
   modules that build the requests, and `capabilities_for` against the app.
+- **`talktype/usage.py`** — the [usage and cost](README.md#usage-and-cost)
+  (#138): `record` and `append` write one line per engine use to
+  `~/.cache/talktype/usage.jsonl` (0600 in the 0700 directory; kind
+  stream / final / retry, engine, provider, model, seconds, the price per
+  minute then; no key, no text); `summary` and `render` add them up per
+  provider by day and month; `settings` checks the config's `usage:`
+  section (balance keys, `low_balance`), `balances` and `low_balances`
+  query `talktype/balance.py` (Deepgram's projects and balances with a
+  `billing:read` key, ElevenLabs' subscription; OpenAI and Mistral are
+  console only), `warn_at_start` in a thread of its own; `main` is the
+  `talktype-usage` command, which reads config and profile itself, as
+  profile_cli does, without the app. In `talktype/app.py`,
+  `record_usage` writes a record and never fails the dictation:
+  `transcribe_api` counts each answered request (`kind` final or
+  retry), `record_dictation` (in `transcribe_and_paste`'s `finally`) a
+  cloud stream's `seconds_sent`, a local stream, or a local final engine.
+  `tests/conftest.py` points `usage.usage_file` at a temporary file, so
+  no test writes the real one.
 - **`talktype/streaming.py`** — which words of a growing transcript are safe to
   type (stable prefix, sentence cut, remainder) and which form the
   unsettled tail (`tail`), and where the final pass after streaming starts
@@ -324,7 +344,9 @@ In the repository root:
   `talktype-append`, `talktype-set-tail`, `talktype-replace-region`,
   `talktype-end`, called via `emacsclient --eval`; also
   `talktype-switch-profile`, which runs `talktype-profile` (the list
-  synchronously, the switch in the background). The tail is a second
+  synchronously, the switch in the background), and `talktype-usage`,
+  which runs `talktype-usage` in the background and shows its output in
+  `*TalkType usage*`. The tail is a second
   overlay at the end of the dictation overlay; append and replace work
   before it, and `talktype-end` deletes it inside the change group before
   remembering the text for `talktype-undo-last`.

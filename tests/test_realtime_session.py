@@ -310,7 +310,7 @@ def test_failing_before_any_word_with_final_engine_api_asks_the_api(api, monkeyp
     )
     asked = []
     monkeypatch.setattr(
-        t, "transcribe_api", lambda wav: asked.append(wav) or "hello there"
+        t, "transcribe_api", lambda wav, kind="final": asked.append(wav) or "hello there"
     )
     session = t.RealtimeSession()
     t.transcribe_and_paste(LOUD, session)
@@ -512,7 +512,7 @@ def test_a_failed_stream_keeps_its_status_while_queued_words_are_typed(api):
 def test_the_api_rescue_types_no_line_breaks(api, monkeypatch):
     api.env.config.final_engine = "api"
     api.conn.refuse = realtime.RealtimeError("could not connect to wss://api.openai.com/v1/realtime: OSError")
-    monkeypatch.setattr(t, "transcribe_api", lambda wav: "ls\nrm x")
+    monkeypatch.setattr(t, "transcribe_api", lambda wav, kind="final": "ls\nrm x")
     t.transcribe_and_paste(LOUD, t.RealtimeSession())
     assert typed(api) == " ls rm x"
 
@@ -520,7 +520,7 @@ def test_the_api_rescue_types_no_line_breaks(api, monkeypatch):
 def test_the_api_retry_types_no_line_breaks(api, monkeypatch):
     api.env.config.final_engine = "api"
     api.history.pending = t.to_wav(LOUD).read()
-    monkeypatch.setattr(t, "transcribe_api", lambda wav: "ls\nrm x")
+    monkeypatch.setattr(t, "transcribe_api", lambda wav, kind="final": "ls\nrm x")
     monkeypatch.setattr(t, "state", t.State.IDLE)
     monkeypatch.setattr(t, "get_active_window", lambda: None)
     t.create_retry_handler("scroll_lock")("scroll_lock").join(5)
