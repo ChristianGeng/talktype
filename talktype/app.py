@@ -1295,7 +1295,9 @@ def realtime_vocabulary_line(terms: list[str]) -> str:
     if config.realtime_model == "gpt-realtime-whisper":
         return "Realtime vocabulary: none sent, gpt-realtime-whisper takes no prompt"
     sent, fit = apiprompt.fields(config.realtime_url, terms)
-    if not sent:
+    if "prompt" not in sent:  # what RealtimeSession._prompt() sends; not Mistral's context_bias
+        if sent:
+            return "Realtime vocabulary: none sent, this realtime_url takes no prompt"
         return "Realtime vocabulary: none sent, " + (
             "text.vocabulary is empty" if not terms else "the first term is too long"
         )

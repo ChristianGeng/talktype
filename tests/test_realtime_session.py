@@ -731,6 +731,13 @@ def test_the_banner_names_the_vocabulary_sent_to_the_realtime_api(cloud, capsys)
     assert "no API is in use" not in out
 
 
+def test_the_banner_claims_no_prompt_the_session_does_not_send(cloud, capsys):
+    cloud.api_vocabulary, cloud.vocabulary = True, ["ONNX"]
+    cloud.realtime_url = "wss://api.mistral.ai/v1/realtime"
+    t.print_banner()
+    assert "Realtime vocabulary: none sent, this realtime_url takes no prompt" in capsys.readouterr().out
+
+
 def test_the_banner_says_gpt_realtime_whisper_gets_no_prompt(cloud, capsys):
     cloud.api_vocabulary, cloud.vocabulary = True, ["ONNX"]
     cloud.realtime_model = "gpt-realtime-whisper"
