@@ -133,17 +133,20 @@ class Transcript:
                 self.error = self.error or "the server ended the transcript before the audio"
             self.final_commit = "answered"
             final = clean(event.get("text"))
-            # The deltas as written, a space they end with included: the
-            # rest then starts after it, not with a second one.
-            written = self.text.lstrip()
+            written, final = self.text.strip(), final.strip()
             rest = ""
-            if written.strip() and final.strip().startswith(written):
-                rest = final.strip()[len(written) :]
-            elif not written.strip():
-                rest = final.strip()
+            if not written:
+                rest = final
+            elif final.startswith(written):
+                rest = final[len(written) :]
+                if self.text[-1:].isspace():
+                    # The deltas wrote the space already: not a second one.
+                    rest = rest.lstrip()
             self.text += rest
             return [(rest, True)]
-        if kind == "error":
+        if kind == "error" and self.final_commit != "answered":
+            # After transcription.done nothing is lost: an error then (say,
+            # to an input_audio.end that crossed it) ends nothing.
             self.error = self.error or _reason(event.get("error"))
         return []
 

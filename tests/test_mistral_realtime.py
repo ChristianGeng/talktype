@@ -173,6 +173,21 @@ def test_flush_writes_nothing_as_every_delta_is_written():
     assert tr.flush() == ""
 
 
+def test_done_after_deltas_ending_in_several_spaces_still_adds_its_rest():
+    tr = m.Transcript()
+    tr.handle(delta("Please send "))
+    tr.handle(delta(" "))
+    assert tr.feed(done("Please send 22.")) == [("22.", True)]
+
+
+def test_an_error_after_done_ends_nothing():
+    tr = m.Transcript()
+    tr.committing()
+    tr.handle(done("All."))
+    tr.feed({"type": "error", "error": {"message": "late", "code": 1}})
+    assert tr.error is None and tr.done()
+
+
 def test_done_after_deltas_ending_in_a_space_adds_no_second_one():
     tr = m.Transcript()
     tr.handle(delta("Please"))

@@ -2585,6 +2585,9 @@ class RealtimeSession:
     end = StreamingSession.end
 
 
+MISTRAL_SESSION_S = 10.0  # from the connection to session.created
+
+
 class MistralRealtimeSession(RealtimeSession):
     """Types what Mistral's Voxtral Realtime transcribes while you speak (#132).
 
@@ -2615,11 +2618,14 @@ class MistralRealtimeSession(RealtimeSession):
     def _ready(self, conn):
         """Wait for session.created: Mistral wants nothing sent before it.
 
-        A server that never sends it fails at the deadline after the stop,
-        which aborts the connection, as a stalled network does.
+        A server that doesn't send it within MISTRAL_SESSION_S fails the
+        stream, while the recording goes on, as a lost connection does.
         """
         while True:
-            event = conn.recv()
+            try:
+                event = conn.recv(timeout=MISTRAL_SESSION_S)
+            except realtime.RealtimeError as e:
+                raise realtime.RealtimeError(f"no session from the server: {e}") from None
             if event is None:
                 raise realtime.RealtimeError("the server closed the connection")
             if event.get("type") == "session.created":

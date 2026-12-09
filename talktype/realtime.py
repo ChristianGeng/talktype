@@ -319,13 +319,15 @@ class Connection:
         except Exception as e:
             raise RealtimeError(f"sending failed: {type(e).__name__}") from None
 
-    def recv(self) -> dict | None:
+    def recv(self, timeout: float | None = None) -> dict | None:
         from websockets.exceptions import ConnectionClosedOK
 
         try:
-            message = self._socket.recv()
+            message = self._socket.recv(timeout)
         except ConnectionClosedOK:
             return None
+        except TimeoutError:
+            raise RealtimeError(f"no answer within {timeout:g} s") from None
         except Exception as e:
             raise RealtimeError(f"connection lost: {type(e).__name__}") from None
         # A garbled frame may have been the answer finish() waits for:

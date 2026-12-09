@@ -951,7 +951,8 @@ transcription:
   separate from `api_model`, which
   the retry uses (`voxtral-mini-transcribe-3`, Mistral's batch model).
 
-A failed stream (no network, the key refused, a server error, the server
+A failed stream (no network, the key refused, a server error, no session
+from the server within 10 s, the server
 ending the transcript before all the audio went out, or the rest not
 through within 15 s after you stop) is handled as for
 [openai-realtime](#openai-realtime-streaming-from-the-cloud): the error

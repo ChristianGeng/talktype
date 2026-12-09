@@ -147,14 +147,27 @@ def test_an_error_instead_of_the_session_fails_at_once(api, monkeypatch):
     session.finish()
 
 
-def test_no_session_after_the_stop_fails_at_the_deadline(api, monkeypatch):
-    monkeypatch.setattr(t, "REALTIME_FINISH_S", 0.2)
+def test_no_session_fails_while_still_recording(api, monkeypatch):
+    monkeypatch.setattr(t, "MISTRAL_SESSION_S", 0.2)
     silent = MistralConnection(created=False)
     monkeypatch.setattr(t.realtime, "connect", lambda url, key, timeout=10: silent)
     session = t.MistralRealtimeSession()
+    wait_for(lambda: ("⚠️ STREAM FAILED", "Recording goes on, for the retry key") in api.shown)
+    assert session.failure == "no session from the server: no answer within 0.2 s"
     t.transcribe_and_paste(LOUD, session)
-    assert session.failure == "sending did not finish within 0.2 s after the stop"
-    assert getattr(silent, "aborted", False) and api.history.pending is not None
+    assert silent.sent == [] and api.history.pending is not None
+
+
+def test_the_vocabulary_sent_is_capped_at_100_terms(api, capsys):
+    api.env.config.api_vocabulary = True
+    api.env.config.vocabulary = [f"term{i}" for i in range(120)]
+    session = t.MistralRealtimeSession()
+    api.conn.at_commit = [done("")]
+    session.finish()
+    assert api.conn.sent[0]["session"]["context_bias"] == [f"term{i}" for i in range(100)]
+    assert t.mistral_vocabulary_line(api.env.config.vocabulary) == (
+        "Realtime vocabulary: 100 terms as context_bias; the other 20 don't fit"
+    )
 
 
 def test_a_transcript_ended_before_the_audio_keeps_the_recording(api):

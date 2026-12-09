@@ -484,6 +484,16 @@ def test_connect_sends_the_key_as_bearer_and_exchanges_json(server):
     assert seen["path"] == "/v1/realtime?intent=transcription"
 
 
+def test_a_server_that_says_nothing_is_a_realtime_error_after_the_timeout(server):
+    gate = threading.Event()
+    url, _ = server(lambda socket: gate.wait(5))
+    conn = realtime.connect(url, "sk-test")
+    with pytest.raises(realtime.RealtimeError, match=r"^no answer within 0.2 s$"):
+        conn.recv(timeout=0.2)
+    gate.set()
+    conn.close()
+
+
 @pytest.mark.parametrize("status,refused", [(401, True), (403, True), (500, False)])
 def test_a_refused_handshake_names_the_status_without_the_key_or_query(
     server, status, refused
