@@ -189,6 +189,20 @@ def check(setup: capabilities.Setup, value: str) -> None:
             )
 
 
+def stale(setup: capabilities.Setup, value: str | None) -> list[str]:
+    """The engines of `setup` with fixed languages that lack `value` (one
+    set for another profile, say): Nemotron then detects the language."""
+    if not value:
+        return []
+    return [e.label for e in used(setup) if e.languages and base(value) not in e.languages]
+
+
+def whisper_code(code: str | None) -> str | None:
+    """`code` as faster-whisper takes it: `en` for `en-GB`, which it
+    refuses; None for no language (detection)."""
+    return base(code) if isinstance(code, str) and code.strip() else None
+
+
 def notes(
     setup: capabilities.Setup, value: str | None, numbers: bool = True
 ) -> list[str]:
@@ -198,11 +212,8 @@ def notes(
     entries = used(setup)
     said = []
     ignoring = [e.label for e in entries if e.languages == ()]
-    if value:
-        # A language set for another profile, say; Nemotron then detects.
-        for entry in entries:
-            if entry.languages and base(value) not in entry.languages:
-                said.append(f"{entry.label} has no {value}: it detects the language")
+    for label in stale(setup, value):
+        said.append(f"{label} has no {value}: it detects the language")
     if value and ignoring:
         if len(ignoring) == len(entries):
             said.append(f"no effect: {', '.join(ignoring)} detects the language itself")
@@ -241,7 +252,7 @@ def describe(config: Mapping, override: str | None) -> dict:
     """The language of `config` (the profile merged, without the override)
     with `override` on top, for `talktype-profile`: `language` (None: auto),
     `override`, `choices` and `only` (whether only those codes work),
-    `engines`, and `notes`; `error` instead of the engine fields if
+    `engines`, `notes`, and `stale` (the engines that lack the language); `error` instead of the engine fields if
     TalkType would not start with the config (`setup_for`)."""
     merged = apply(config, override)
     trans = merged.get("transcription") or {}
@@ -261,5 +272,6 @@ def describe(config: Mapping, override: str | None) -> dict:
         only=only,
         engines=[e.label for e in used(setup)],
         notes=notes(setup, value, bool(numbers)),
+        stale=stale(setup, value),
     )
     return data

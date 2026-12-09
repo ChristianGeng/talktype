@@ -52,6 +52,8 @@ from fastapi.responses import JSONResponse
 from faster_whisper import WhisperModel
 import uvicorn
 
+from talktype import language as languages
+
 
 # === Configuration ===
 DEFAULT_MODEL = os.getenv("WHISPER_MODEL", "base")
@@ -281,6 +283,9 @@ async def transcribe(
 
         # Transcribe with VAD if enabled
         transcribe_start = time.perf_counter()
+        # A regional code (en-GB) as faster-whisper takes it (#139); the
+        # client sends the code as configured, for servers that want it.
+        language = languages.whisper_code(language)
         try:
             if config.vad_enabled:
                 segments, info = whisper.transcribe(

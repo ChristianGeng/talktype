@@ -210,7 +210,10 @@ loads neither pynput, sounddevice nor X11
   Nemotron has no slot for a stale code, Deepgram's `multi`, numbers off
   without en/de) and `line`, the
   `Language:` start-up line (`language_line()` in the app). The app's
-  global `language_override` holds what the file said.
+  global `language_override` holds what the file said. `stale` names the
+  engines that lack the language (the listing JSON, the switch output);
+  `whisper_code` is a code as faster-whisper takes it (`en` for `en-GB`),
+  used by `whisper_language()` in the app and by `whisper_server.py`.
 - **`talktype/engines.py`** — which engines run (`choose`): a configured
   `stream_engine` or `final_engine` whose extra is missing falls back to
   an installed one (stream: nemotron, else parakeet, else whisper; final:

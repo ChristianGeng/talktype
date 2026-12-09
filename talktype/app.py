@@ -1337,10 +1337,9 @@ def transcribe_api(wav_buffer: io.BytesIO, kind: str = "final") -> str:
         files = {"file": ("audio.wav", wav_buffer, "audio/wav")}
         data = apiprompt.form(url, config.api_model, config.language, api_vocabulary_terms())
     else:
-        # Custom API format (e.g., local faster-whisper server), which
-        # refuses en-GB as Whisper here does
+        # Custom API format (e.g., local faster-whisper server)
         files = {"file": ("audio.wav", wav_buffer, "audio/wav")}
-        data = {"language": whisper_language()}
+        data = {"language": config.language}
 
     if api_key and not safe_for_key(url):
         raise RuntimeError(
@@ -1534,8 +1533,8 @@ def to_wav(audio: np.ndarray) -> io.BytesIO:
 
 def whisper_language() -> str | None:
     """config.language as faster-whisper takes it: `en` for `en-GB`, which
-    it refuses (#139; Deepgram and the APIs get the code as written)."""
-    return languages.base(config.language) if config.language else None
+    it refuses (#139; the APIs and cloud engines get the code as written)."""
+    return languages.whisper_code(config.language)
 
 
 def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = None) -> str:

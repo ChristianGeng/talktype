@@ -824,10 +824,11 @@ with is refused:
   start-up line says it has no effect (with Whisper's final pass, Whisper
   uses it).
 - **Whisper** gets a regional code's language (`en` for `en-GB`, which
-  faster-whisper refuses), wherever it runs, the retry and a custom API
-  server such as whisper_server included; Deepgram and the OpenAI-form
-  APIs get the code as written.
-- **The cloud engines and APIs** take any code and pass it on.
+  faster-whisper refuses), wherever it runs, the retry included; so does
+  the bundled Whisper API server.
+- **The cloud engines and APIs** take any code and pass it on as
+  written. Deepgram takes regional codes (`en-GB`); OpenAI and Mistral
+  document bare codes (`en`), so use those there.
 - **`auto`** leaves the language unset; Deepgram then gets `multi`, its
   multilingual mode (priced higher, see [Usage and cost](#usage-and-cost)).
 

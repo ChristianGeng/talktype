@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -491,3 +492,36 @@ def test_a_stale_language_from_the_config_is_named_after_a_switch(home, capsys):
     (home / "config.yaml").write_text(LOCAL.replace("language: en", "language: yue"))
     assert profile_cli.main(["nemotron", "--no-restart"], run=Systemctl()) == 0
     assert "Nemotron has no yue: it detects the language" in capsys.readouterr().out
+def test_whisper_codes():
+    assert language.whisper_code("en-GB") == "en"
+    assert language.whisper_code("EN_gb") == "en"
+    assert language.whisper_code("de") == "de"
+    assert language.whisper_code(None) is None
+    assert language.whisper_code("") is None
+
+
+def test_the_bundled_server_hands_faster_whisper_the_base_code():
+    # Reviews on #144: the client sends en-GB as configured; whisper_server,
+    # which is faster-whisper, takes it apart before both transcribe calls.
+    source = (Path(language.__file__).parent / "whisper_server.py").read_text(
+        encoding="utf-8"
+    )
+    normalised = source.index("language = languages.whisper_code(language)")
+    assert all(i > normalised for i in _positions(source, "whisper.transcribe("))
+
+
+def _positions(text, needle):
+    found, i = [], text.find(needle)
+    while i != -1:
+        found.append(i)
+        i = text.find(needle, i + 1)
+    assert found
+    return found
+
+
+def test_describe_names_the_engines_that_lack_the_language():
+    # Claude review on #144: a field, not the wording of a note.
+    config = {"transcription": {"streaming": True, "stream_engine": "nemotron"}}
+    assert language.describe(config, "yue")["stale"] == ["Nemotron"]
+    assert language.describe(config, "de")["stale"] == []
+    assert language.describe(config, "auto")["stale"] == []
