@@ -1,0 +1,549 @@
+"""What dictation costs, and what credit the providers have left (#138).
+
+TalkType appends one record per use of an engine to
+`~/.cache/talktype/usage.jsonl` (a 0600 file in the 0700 directory, like
+the history): the time, the kind (`stream` while you speak, `final` after
+you stop, `retry` from the retry key), the engine (an entry of
+capabilities.py), its provider, the model, the language set, the seconds
+of audio, and the price per minute it had then (the config's
+`cost_per_min`, else the list price of capabilities.PRICE_DATE; 0 for a
+local engine, null if unknown). No key and no text: the history keeps
+the text.
+
+`talktype-usage` sums the records per provider by day and by month, as
+an estimate, and asks the providers that tell it for the balance:
+
+    talktype-usage               the last 7 days, every month, balances
+    talktype-usage --days 30     the last 30 days
+    talktype-usage --no-balance  no network
+    talktype-usage --json        the same as JSON
+
+Balances (balance.py) need keys of their own, in the config's `usage:`
+section, which `settings()` checks; `low_balance` warns at start.
+
+No app, pynput, sounddevice or X11 imports: it runs beside a running
+TalkType and is tested without a display.
+"""
+
+import argparse
+import datetime as dt
+import json
+import math
+import os
+import sys
+import threading
+from collections.abc import Callable, Iterable, Mapping
+from pathlib import Path
+
+import yaml
+
+from talktype import apikey, balance, capabilities, profiles
+
+FILE_NAME = "usage.jsonl"
+KINDS = ("stream", "final", "retry")
+SECTION = "usage"
+DAYS = 7
+# Balance queries at start: a short wait, in a thread of its own.
+START_TIMEOUT_S = 5
+# usage: keys, by provider: the key's command and variable, and Deepgram's project.
+KEY_SETTINGS = {
+    "deepgram": ("deepgram_billing_key_command", "deepgram_billing_key_env"),
+    "elevenlabs": ("elevenlabs_key_command", "elevenlabs_key_env"),
+}
+TEXT_SETTINGS = (
+    *(key for pair in KEY_SETTINGS.values() for key in pair),
+    "deepgram_project",
+)
+
+
+def home_file() -> Path:
+    return Path.home() / ".cache" / "talktype" / FILE_NAME
+
+
+def usage_file() -> Path:
+    """Where the records go; tests point it at a temporary directory."""
+    return home_file()
+
+
+# === Records ===
+
+
+def provider(entry: capabilities.Capability) -> str:
+    """Who is paid: the entry name's first word (deepgram-realtime and
+    deepgram-api are both deepgram); `local` for an engine on this machine."""
+    if entry.location == "local":
+        return "local"
+    return entry.name.split("-")[0]
+
+
+def price(
+    entry: capabilities.Capability,
+    overrides: Mapping[str, float],
+    model: str | None,
+    language: str | None,
+) -> tuple[float | None, str]:
+    """USD per minute and where it comes from: `config` (cost_per_min),
+    `local` (free), or the price table's date."""
+    usd = capabilities.cost_per_min(
+        entry,
+        {capabilities.CONFIG_KEY: dict(overrides)},
+        language=language,
+        model=model,
+    )
+    if entry.name in overrides:
+        return usd, "config"
+    if entry.location == "local":
+        return usd, "local"
+    return usd, capabilities.PRICE_DATE
+
+
+def record(
+    kind: str,
+    entry: capabilities.Capability,
+    seconds: float,
+    model: str | None,
+    language: str | None,
+    overrides: Mapping[str, float],
+    now: dt.datetime | None = None,
+) -> dict:
+    """One usage record; the model only for a cloud engine."""
+    if kind not in KINDS:
+        raise ValueError(f"kind must be one of {', '.join(KINDS)}, got {kind!r}")
+    if entry.location == "local":
+        model = None
+    usd, source = price(entry, overrides, model, language)
+    when = (now or dt.datetime.now()).astimezone()
+    return {
+        "time": when.isoformat(timespec="seconds"),
+        "kind": kind,
+        "engine": entry.name,
+        "provider": provider(entry),
+        "model": model,
+        "language": language,
+        "seconds": round(float(seconds), 2),
+        "usd_per_min": usd,
+        "price": source,
+    }
+
+
+def append(entry: dict, path: Path | None = None) -> None:
+    """Append `entry` as one line; OSError if it can't be written.
+
+    The directory is made 0700 and the file 0600, also when they existed
+    with looser modes. One write per line, in append mode, starting on a
+    new line if a crash left half of one, as the history does.
+    """
+    path = path or usage_file()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        path.parent.chmod(0o700)
+    except OSError:
+        pass
+    data = (json.dumps(entry) + "\n").encode("utf-8")
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    try:
+        if hasattr(os, "fchmod"):  # not on Windows
+            os.fchmod(fd, 0o600)
+        if not _ends_a_line(path):
+            data = b"\n" + data
+        os.write(fd, data)
+    finally:
+        os.close(fd)
+
+
+def _ends_a_line(path: Path) -> bool:
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            if f.tell() == 0:
+                return True
+            f.seek(-1, os.SEEK_END)
+            return f.read(1) == b"\n"
+    except OSError:
+        return False
+
+
+def _number(value) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if math.isfinite(value) and value >= 0 else None
+
+
+def valid(entry) -> dict | None:
+    """`entry` if it reads as a record, else None (a broken line counts nothing)."""
+    if not isinstance(entry, dict):
+        return None
+    try:
+        dt.datetime.fromisoformat(entry["time"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if _number(entry.get("seconds")) is None:
+        return None
+    if not isinstance(entry.get("provider"), str) or not entry["provider"]:
+        return None
+    usd = entry.get("usd_per_min")
+    if usd is not None and _number(usd) is None:
+        return None
+    return entry
+
+
+def read(path: Path | None = None) -> list[dict]:
+    """The records that parse, oldest first; none if there is no file."""
+    path = path or usage_file()
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()
+    except FileNotFoundError:
+        return []
+    records = []
+    for line in lines:
+        try:
+            entry = valid(json.loads(line))
+        except ValueError:
+            continue
+        if entry is not None:
+            records.append(entry)
+    return records
+
+
+# === Summary ===
+
+
+def _add(totals: dict, entry: dict) -> None:
+    row = totals.setdefault(
+        entry["provider"], {"minutes": 0.0, "usd": 0.0, "unpriced_minutes": 0.0}
+    )
+    minutes = entry["seconds"] / 60
+    row["minutes"] += minutes
+    if entry.get("usd_per_min") is None:
+        row["unpriced_minutes"] += minutes
+    else:
+        row["usd"] += minutes * entry["usd_per_min"]
+
+
+def summary(records: Iterable[dict], today: dt.date, days: int = DAYS) -> dict:
+    """Minutes and estimated USD per provider: for each of the last `days`
+    days with records (today included), for each month, and in all."""
+    first = today - dt.timedelta(days=max(days, 1) - 1)
+    by_day: dict[str, dict] = {}
+    by_month: dict[str, dict] = {}
+    total: dict = {}
+    since = None
+    prices = set()
+    for entry in records:
+        day = entry["time"][:10]
+        since = min(since, day) if since else day
+        prices.add(entry.get("price"))
+        _add(total, entry)
+        _add(by_month.setdefault(day[:7], {}), entry)
+        if first.isoformat() <= day <= today.isoformat():
+            _add(by_day.setdefault(day, {}), entry)
+    return {
+        "since": since,
+        "price_dates": sorted(
+            p for p in prices if isinstance(p, str) and p not in ("config", "local")
+        ),
+        "overrides": "config" in prices,
+        "days": dict(sorted(by_day.items(), reverse=True)),
+        "months": dict(sorted(by_month.items(), reverse=True)),
+        "total": total,
+    }
+
+
+def _cost(row: dict) -> str:
+    if row["minutes"] and not row["usd"] and not row["unpriced_minutes"]:
+        return "free"
+    shown = f"${row['usd']:,.2f}"
+    if row["unpriced_minutes"]:
+        shown += f" + {row['unpriced_minutes']:.1f} min at an unknown price"
+    return shown
+
+
+def _rows(label: str, totals: dict) -> list[str]:
+    lines = []
+    for i, (name, row) in enumerate(sorted(totals.items())):
+        lines.append(
+            f"  {label if i == 0 else '':<10} {name:<12} {row['minutes']:>8.1f} min  {_cost(row)}"
+        )
+    return lines
+
+
+def render(data: dict, balances: list[tuple[str, str]] | None, days: int = DAYS) -> str:
+    """The summary as text; `balances` as (provider label, what to show)."""
+    head = "TalkType usage, estimated"
+    dates = ", ".join(data["price_dates"])
+    basis = [f"list prices of {dates}"] if dates else []
+    if data["overrides"]:
+        basis.append("your cost_per_min")
+    if basis:
+        head += " at " + " and ".join(basis)
+    lines = [head]
+    if data["since"] is None:
+        lines.append(
+            "No dictations counted yet; dictations before usage tracking are not counted."
+        )
+    else:
+        lines.append(
+            f"Counted since {data['since']}; dictations before usage tracking are not counted."
+        )
+        lines.append("")
+        lines.append(f"Last {days} days")
+        if data["days"]:
+            for day, totals in data["days"].items():
+                lines.extend(_rows(day, totals))
+        else:
+            lines.append("  none")
+        lines.append("By month")
+        for month, totals in data["months"].items():
+            lines.extend(_rows(month, totals))
+    if balances is not None:
+        lines.append("")
+        lines.append("Balances")
+        if not balances:
+            lines.append("  none configured (usage.deepgram_billing_key_command, ...)")
+        for label, shown in balances:
+            lines.append(f"  {label:<12} {shown}")
+    return "\n".join(lines)
+
+
+# === Settings and balances ===
+
+
+def settings(config: Mapping) -> dict:
+    """The config's `usage:` section, checked; ValueError for a bad value."""
+    given = config.get(SECTION)
+    if given is None:
+        return {}
+    if not isinstance(given, Mapping):
+        raise ValueError(f"{SECTION} must be a mapping, got {given!r}")
+    checked = {}
+    for key, value in given.items():
+        if key in TEXT_SETTINGS:
+            if value is None:
+                continue
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{SECTION}.{key} must be text, got {value!r}")
+            checked[key] = value
+        elif key == "low_balance":
+            checked[key] = _thresholds(value)
+        else:
+            known = ", ".join((*TEXT_SETTINGS, "low_balance"))
+            raise ValueError(f"{SECTION}: unknown key {key!r}; one of {known}")
+    return checked
+
+
+def _thresholds(value) -> dict[str, float]:
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise ValueError(
+            f"{SECTION}.low_balance must be a mapping of provider to amount, got {value!r}"
+        )
+    thresholds = {}
+    for name, amount in value.items():
+        if name not in balance.QUERIES:
+            raise ValueError(
+                f"{SECTION}.low_balance: no balance query for {name!r}; one of {', '.join(balance.QUERIES)}"
+            )
+        number = _number(amount)
+        if number is None:
+            raise ValueError(
+                f"{SECTION}.low_balance.{name} must be a finite number >= 0, got {amount!r}"
+            )
+        thresholds[name] = number
+    return thresholds
+
+
+def key_for(name: str, checked: Mapping) -> apikey.ApiKey | None:
+    """The key that reads `name`'s balance, None if none is configured."""
+    command_key, env_key = KEY_SETTINGS[name]
+    key = apikey.ApiKey(checked.get(env_key), checked.get(command_key))
+    return key if key else None
+
+
+def query(
+    name: str,
+    checked: Mapping,
+    queries: Mapping[str, Callable] = balance.QUERIES,
+    timeout: float = balance.TIMEOUT_S,
+) -> balance.Credit:
+    """`name`'s balance; BalanceError if it can't be read (no key in the message)."""
+    key = key_for(name, checked)
+    if key is None:
+        command_key, env_key = KEY_SETTINGS[name]
+        raise balance.BalanceError(f"no key: set {SECTION}.{command_key} or {env_key}")
+    try:
+        secret = key.get()
+    except apikey.ApiKeyError as e:
+        raise balance.BalanceError(f"key: {e}") from None
+    kwargs = {"timeout": timeout}
+    if name == "deepgram" and checked.get("deepgram_project"):
+        kwargs["project"] = checked["deepgram_project"]
+    try:
+        return queries[name](secret, **kwargs)
+    except balance.BalanceError as e:
+        raise balance.BalanceError(str(e).replace(secret, "[redacted]")) from None
+
+
+def balances(
+    checked: Mapping,
+    used: Iterable[str],
+    queries: Mapping[str, Callable] = balance.QUERIES,
+) -> list[tuple[str, str]]:
+    """What to show per provider: the balance where a key is configured,
+    else how to get it for a provider in `used`; `console only` for
+    OpenAI and Mistral when used."""
+    used = set(used)
+    shown = []
+    for name in balance.QUERIES:
+        label = balance.LABELS[name]
+        if key_for(name, checked) is not None:
+            try:
+                shown.append((label, str(query(name, checked, queries))))
+            except balance.BalanceError as e:
+                shown.append((label, f"not read: {e}"))
+        elif name in used:
+            command_key = KEY_SETTINGS[name][0]
+            shown.append((label, f"set {SECTION}.{command_key} to see it"))
+    for name, url in balance.CONSOLE_ONLY.items():
+        if name in used:
+            shown.append((balance.LABELS[name], f"console only: {url}"))
+    return shown
+
+
+def low_balances(
+    checked: Mapping,
+    queries: Mapping[str, Callable] = balance.QUERIES,
+    timeout: float = START_TIMEOUT_S,
+) -> list[str]:
+    """Warnings for the balances below `low_balance`, and for those that
+    could not be read; nothing without `low_balance`."""
+    warnings = []
+    for name, threshold in checked.get("low_balance", {}).items():
+        label = balance.LABELS[name]
+        try:
+            credit = query(name, checked, queries, timeout)
+        except balance.BalanceError as e:
+            warnings.append(f"{label} balance not read: {e}")
+            continue
+        if credit.amount < threshold:
+            limit = (
+                f"${threshold:,.2f}"
+                if credit.unit == "USD"
+                else f"{threshold:,.0f} {credit.unit}"
+            )
+            warnings.append(
+                f"{label} balance is low: {credit}, below {SECTION}.low_balance.{name} ({limit})"
+            )
+    return warnings
+
+
+def warn_at_start(
+    checked: Mapping, report: Callable[[str], None]
+) -> threading.Thread | None:
+    """Check `low_balance` in a thread of its own, so the start never waits
+    for the network or a key command; report each warning."""
+    if not checked.get("low_balance"):
+        return None
+
+    def run():
+        try:
+            for warning in low_balances(checked):
+                report(warning)
+        except Exception as e:  # a bug must not reach the user as a traceback
+            report(f"balance check failed: {type(e).__name__}")
+
+    thread = threading.Thread(target=run, name="low-balance", daemon=True)
+    thread.start()
+    return thread
+
+
+# === The command ===
+
+
+def config_dir() -> Path:
+    return Path.home() / ".config" / "talktype"
+
+
+def load_config(
+    directory: Path | None = None, environ: Mapping[str, str] = os.environ
+) -> dict:
+    """config.yaml with the profile merged, as the app reads them:
+    $TALKTYPE_PROFILE (a path, or `none`), else profile.yaml if present.
+    ValueError if either can't be read."""
+    directory = directory or config_dir()
+    config: dict = {}
+    path = directory / "config.yaml"
+    if path.exists():
+        try:
+            config = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except (OSError, UnicodeError, yaml.YAMLError) as e:
+            raise ValueError(f"{path} can't be read: {e}") from None
+        if not isinstance(config, dict):
+            raise ValueError(f"{path} must be a mapping")
+    chosen = environ.get("TALKTYPE_PROFILE")
+    if chosen is not None and chosen.strip().lower() in ("", "none"):
+        return config
+    profile_path = Path(chosen).expanduser() if chosen else directory / "profile.yaml"
+    try:
+        profile = profiles.read(profile_path, directory / "profiles")
+    except profiles.ProfileError as e:
+        raise ValueError(str(e)) from None
+    return profiles.merge(config, profile.data) if profile else config
+
+
+def providers_in_use(config: Mapping) -> set[str]:
+    """The providers the config's engines are paid to, if it names valid ones."""
+    try:
+        setup = capabilities.capabilities_for(config)
+    except ValueError:
+        return set()
+    entries = (setup.stream, setup.final, setup.retry)
+    return {provider(e) for e in entries if e is not None}
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="talktype-usage",
+        description="TalkType's dictation minutes and estimated cost per provider "
+        "(from ~/.cache/talktype/usage.jsonl), and the providers' balances.",
+    )
+    p.add_argument(
+        "--days", type=int, default=DAYS, help=f"days to list (default {DAYS})"
+    )
+    p.add_argument("--no-balance", action="store_true", help="don't ask the providers")
+    p.add_argument("--json", action="store_true", help="print JSON")
+    return p
+
+
+def main(argv=None, today: dt.date | None = None, queries=balance.QUERIES) -> int:
+    args = parser().parse_args(argv)
+    if args.days < 1:
+        parser().error("--days must be 1 or more")
+    data = summary(read(), today or dt.date.today(), args.days)
+    shown = None
+    problem = None
+    if not args.no_balance:
+        try:
+            config = load_config()
+            checked = settings(config)
+        except ValueError as e:
+            problem = f"config: {e}"
+        else:
+            used = set(data["total"]) | providers_in_use(config)
+            shown = balances(checked, used, queries)
+    if args.json:
+        data["balances"] = None if shown is None else dict(shown)
+        if problem:
+            data["error"] = problem
+        print(json.dumps(data))
+    else:
+        print(render(data, shown, args.days))
+        if problem:
+            print(f"\nBalances not read: {problem}")
+    return 1 if problem else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

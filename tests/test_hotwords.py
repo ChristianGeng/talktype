@@ -167,7 +167,7 @@ def test_without_hotwords_whisper_gets_none(whisper, monkeypatch):
 def test_other_final_engines_do_not_call_whisper(whisper, monkeypatch, engine):
     if engine == "api":
         t.config.api = "http://localhost:8002/transcribe"
-        monkeypatch.setattr(t, "transcribe_api", lambda wav: "hello")
+        monkeypatch.setattr(t, "transcribe_api", lambda wav, kind="final": "hello")
     else:
         t.config.final_engine = engine
     monkeypatch.setattr(t.parakeet, "transcribe", lambda model, audio: "hello")

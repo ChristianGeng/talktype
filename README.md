@@ -554,7 +554,96 @@ text:
   api_vocabulary: false    # send the vocabulary to the API as its prompt; see Vocabulary
 
 replacements: {}           # heard -> written, e.g. onyx: onnx; see Replacements
+
+cost_per_min: {}           # USD per minute by engine, over the list prices; see Usage and cost
+usage: {}                  # balance keys and low_balance; see Usage and cost
 ```
+
+### Usage and cost
+
+TalkType counts what each dictation sends to a provider, and
+`talktype-usage`, installed with `talktype`, adds it up:
+
+```bash
+talktype-usage               # the last 7 days and every month, then the balances
+talktype-usage --days 30     # the last 30 days
+talktype-usage --no-balance  # no network: the counts alone
+talktype-usage --json        # the same as JSON
+```
+
+```
+TalkType usage, estimated at list prices of 2026-12
+Counted since 2026-12-09; dictations before usage tracking are not counted.
+
+Last 7 days
+  2026-12-09 deepgram         12.4 min  $0.07
+             local             3.0 min  free
+By month
+  2026-12    deepgram         12.4 min  $0.07
+             local             3.0 min  free
+
+Balances
+  Deepgram     $172.53
+  OpenAI       console only: https://platform.openai.com/settings/organization/billing
+```
+
+- **What is counted.** Each use of an engine appends one line to
+  `~/.cache/talktype/usage.jsonl` (readable by you only, like the
+  history): the time, the kind (`stream` while you speak, `final` after
+  you stop, `retry` from the retry key), the engine, the provider, the
+  model, the language, the seconds of audio and the price per minute
+  then. A cloud stream counts the audio it sent; an API request the
+  recording it sent, once the API answered. Streaming and an API final
+  pass or retry in one dictation are two lines. Local engines (Whisper,
+  Parakeet, Nemotron, a server on this machine) count as free. The file
+  holds no key and no text.
+- **Not counted:** dictations from before this feature (the file starts
+  with the first dictation after the update), and API requests that
+  failed (a cloud stream that fails counts the audio it sent).
+- **Estimated.** The cost is minutes times the list price of the
+  engine's model as of the date shown (Deepgram's price for `multi`
+  when no language is set), not what the provider bills: free credit,
+  minimum charges and rounding are left out. A model without a known
+  price (Mistral's API without `api_model`, OpenRouter, other
+  compatible APIs) shows its minutes "at an unknown price".
+- **Your own prices.** `cost_per_min` sets the USD per minute of an
+  engine, over the list price; records written from then on use it,
+  and the summary says "your cost_per_min". The names are
+  `whisper`, `parakeet`, `nemotron`, `openai-realtime`,
+  `mistral-realtime`, `deepgram-realtime`, `openai-api`, `mistral-api`,
+  `deepgram-api`, `openrouter-api`, `compatible-api` and `server-api`
+  (the API is named by `api_url`'s provider):
+
+  ```yaml
+  cost_per_min:
+    deepgram-realtime: 0.0077   # e.g. after Deepgram's promotion ends
+    compatible-api: 0.0011      # Groq
+  ```
+
+- **Balances.** Where a provider's API tells it, `talktype-usage` asks
+  for the credit left, with a key of its own in the `usage:` section:
+
+  ```yaml
+  usage:
+    # Deepgram: a key with only the billing:read scope (Deepgram console,
+    # API keys); the streaming key does not need that right.
+    deepgram_billing_key_command: gopass show -o api/deepgram/billing_read
+    # deepgram_billing_key_env: DEEPGRAM_BILLING_KEY   # or a variable
+    # deepgram_project: 1234abcd-...   # default: every project the key sees, summed
+    # ElevenLabs: the credits left in the plan
+    # elevenlabs_key_command: gopass show -o api/elevenlabs/key
+    # elevenlabs_key_env: ELEVENLABS_API_KEY
+    low_balance:               # warn at start below these; off by default
+      deepgram: 20             # USD
+      # elevenlabs: 10000      # credits
+  ```
+
+  OpenAI and Mistral have no such query (OpenAI's needs an organisation
+  admin key); for them the summary links the billing page of the console.
+- **Low balance.** With `low_balance`, TalkType asks once at start, in
+  the background (a short timeout; the start never waits for it), and
+  prints a warning for each balance below its threshold, or one it
+  could not read.
 
 ### Profiles
 
@@ -1246,6 +1335,12 @@ background, so Emacs does not wait for TalkType's restart, and shows its
 answer in the echo area (`TalkType: Profile: api. TalkType restarted.`).
 `talktype-profile-command` names the command; set it to the full path
 (`~/.local/bin/talktype-profile`) if Emacs's `exec-path` does not have it.
+
+`M-x talktype-usage` shows [what dictation costs](#usage-and-cost): it
+runs `talktype-usage` in the background and shows its summary in the
+buffer `*TalkType usage*` (`q` closes it); with a prefix argument
+(`C-u M-x talktype-usage`) it asks no provider for its balance.
+`talktype-usage-command` names the command, as for profiles.
 
 The five functions TalkType calls are also commands, so `M-x
 talktype-begin`, `talktype-append`, `talktype-set-tail`,

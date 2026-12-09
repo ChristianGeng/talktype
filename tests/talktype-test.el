@@ -913,4 +913,90 @@ Return the messages it showed, once the process has ended."
       (should (equal seen '("TalkType profile (active: none, gone is missing): "
                             "none" "  (active)"))))))
 
+;; Usage (#138)
+
+(defun talktype-test--usage-with-script (script &optional no-balance)
+  "Run `talktype-usage' with SCRIPT as the command, NO-BALANCE as prefix.
+Return the messages it showed, once the process has ended."
+  (let* ((file (make-temp-file "talktype-usage-" nil ".sh" script))
+         (talktype-usage-command file)
+         (messages nil)
+         process)
+    (unwind-protect
+        (progn
+          (set-file-modes file #o700)
+          (when (get-buffer "*TalkType usage*")
+            (kill-buffer "*TalkType usage*"))
+          (cl-letf* ((make (symbol-function 'make-process))
+                     ((symbol-function 'make-process)
+                      (lambda (&rest args) (setq process (apply make args))))
+                     ((symbol-function 'display-buffer) #'ignore)
+                     ((symbol-function 'message)
+                      (lambda (format-string &rest args)
+                        (push (apply #'format format-string args) messages))))
+            (talktype-usage no-balance)
+            (while (process-live-p process)
+              (accept-process-output process 0.1))
+            (accept-process-output nil 0.1)
+            (should-not (buffer-live-p (process-buffer process))))
+          (nreverse messages))
+      (delete-file file))))
+
+(ert-deftest talktype-test-usage-runs-the-command-in-the-background ()
+  (let ((talktype-usage-command "my-usage")
+        args)
+    (cl-letf (((symbol-function 'make-process)
+               (lambda (&rest plist) (setq args plist) nil))
+              ((symbol-function 'message) #'ignore))
+      (talktype-usage))
+    (should (equal (plist-get args :command) '("my-usage")))
+    (should (eq (plist-get args :sentinel) #'talktype--usage-sentinel))
+    (should (plist-get args :noquery))
+    (kill-buffer (plist-get args :buffer))))
+
+(ert-deftest talktype-test-usage-with-a-prefix-asks-no-provider ()
+  (let ((talktype-usage-command "my-usage")
+        args)
+    (cl-letf (((symbol-function 'make-process)
+               (lambda (&rest plist) (setq args plist) nil))
+              ((symbol-function 'message) #'ignore))
+      (talktype-usage '(4)))
+    (should (equal (plist-get args :command) '("my-usage" "--no-balance")))
+    (kill-buffer (plist-get args :buffer))))
+
+(ert-deftest talktype-test-usage-shows-the-summary-in-its-buffer ()
+  (should (equal (talktype-test--usage-with-script
+                  "#!/bin/sh\necho \"TalkType usage, estimated $*\"\necho \"  deepgram 2.0 min\"\n")
+                 '("TalkType: reading usage..." "TalkType: usage")))
+  (with-current-buffer "*TalkType usage*"
+    (should (equal (buffer-string)
+                   "TalkType usage, estimated \n  deepgram 2.0 min\n"))
+    (should (derived-mode-p 'special-mode))
+    (should buffer-read-only))
+  (talktype-test--usage-with-script "#!/bin/sh\necho \"args: $*\"\n" t)
+  (with-current-buffer "*TalkType usage*"
+    (should (equal (buffer-string) "args: --no-balance\n")))
+  (kill-buffer "*TalkType usage*"))
+
+(ert-deftest talktype-test-usage-shows-the-summary-of-a-failed-balance-read ()
+  (should (string-match-p
+           "\\`TalkType: usage (.* exited with 1)\\'"
+           (cadr (talktype-test--usage-with-script
+                  "#!/bin/sh\necho summary\necho 'Balances not read: config'\nexit 1\n"))))
+  (with-current-buffer "*TalkType usage*"
+    (should (string-match-p "Balances not read" (buffer-string))))
+  (kill-buffer "*TalkType usage*"))
+
+(ert-deftest talktype-test-usage-without-output-says-how-it-ended ()
+  (should (string-match-p
+           "exited with 3\\'"
+           (cadr (talktype-test--usage-with-script "#!/bin/sh\nexit 3\n"))))
+  (should-not (get-buffer "*TalkType usage*")))
+
+(ert-deftest talktype-test-usage-reports-a-missing-command ()
+  (let ((talktype-usage-command "talktype-usage-does-not-exist")
+        (before (length (buffer-list))))
+    (should-error (talktype-usage) :type 'user-error)
+    (should (= (length (buffer-list)) before))))
+
 ;;; talktype-test.el ends here

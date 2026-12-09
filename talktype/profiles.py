@@ -27,6 +27,7 @@ SECTIONS = (
     "recording",
     "text",
     "replacements",
+    "usage",
 )
 
 

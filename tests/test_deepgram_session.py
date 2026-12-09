@@ -238,7 +238,7 @@ def test_failing_before_any_word_with_final_engine_api_asks_the_api(
     api.conn.refuse = realtime.RealtimeError(
         "could not connect to wss://api.deepgram.com/v1/listen: OSError"
     )
-    monkeypatch.setattr(t, "transcribe_api", lambda wav: "hello there")
+    monkeypatch.setattr(t, "transcribe_api", lambda wav, kind="final": "hello there")
     t.transcribe_and_paste(LOUD, t.DeepgramRealtimeSession())
     assert typed(api) == " hello there"
     assert "deepgram-realtime wrote nothing; asking the API" in capsys.readouterr().out

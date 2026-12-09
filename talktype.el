@@ -44,6 +44,11 @@
 ;; folder), and runs `talktype-profile use NAME' in the
 ;; background, which restarts TalkType's service if it is running.
 ;;
+;; `talktype-usage' shows what dictation cost: `talktype-usage' (the
+;; command) runs in the background and its summary, minutes and
+;; estimated cost per provider by day and month and the providers'
+;; balances, appears in the buffer *TalkType usage*.
+;;
 ;; Setup: `(server-start)' and `(require 'talktype)' with this file's
 ;; directory on `load-path'.
 
@@ -82,6 +87,12 @@
   "The command that lists and switches TalkType's profiles.
 `talktype-switch-profile' runs it as `COMMAND --json' and
 `COMMAND use NAME'."
+  :type 'string
+  :group 'talktype)
+
+(defcustom talktype-usage-command "talktype-usage"
+  "The command that prints TalkType's usage summary.
+`talktype-usage' runs it, with `--no-balance' given a prefix argument."
   :type 'string
   :group 'talktype)
 
@@ -535,6 +546,66 @@ The result is shown in the echo area."
        (user-error "TalkType: can't run %s: %s"
                    talktype-profile-command (error-message-string err)))))
   (message "TalkType: switching to profile %s..." name))
+
+;;; Usage
+
+(defconst talktype--usage-buffer "*TalkType usage*"
+  "The buffer `talktype-usage' shows the summary in.")
+
+(defun talktype--usage-sentinel (process _event)
+  "Show the output of the usage PROCESS once it has ended.
+The summary goes to `talktype--usage-buffer', also when the command
+failed after printing it (a config it can't read for the balances);
+without output, the echo area says how it ended."
+  (unless (process-live-p process)
+    (let ((buffer (process-buffer process))
+          (output ""))
+      (when (buffer-live-p buffer)
+        (setq output (with-current-buffer buffer (buffer-string)))
+        (kill-buffer buffer))
+      (if (string-empty-p (string-trim output))
+          (message "TalkType: %s"
+                   (if (eq (process-status process) 'exit)
+                       (format "%s exited with %d" talktype-usage-command
+                               (process-exit-status process))
+                     (format "%s %s" talktype-usage-command
+                             (process-status process))))
+        (with-current-buffer (get-buffer-create talktype--usage-buffer)
+          (let ((inhibit-read-only t))
+            (erase-buffer)
+            (insert output)
+            (goto-char (point-min)))
+          (special-mode)
+          (display-buffer (current-buffer)))
+        (message "TalkType: usage%s"
+                 (if (and (eq (process-status process) 'exit)
+                          (/= (process-exit-status process) 0))
+                     (format " (%s exited with %d)" talktype-usage-command
+                             (process-exit-status process))
+                   ""))))))
+
+;;;###autoload
+(defun talktype-usage (&optional no-balance)
+  "Show TalkType's dictation minutes, estimated cost and balances.
+Runs `talktype-usage-command' in the background, since asking the
+providers for their balances takes a moment; the summary appears in
+the buffer *TalkType usage*.  With a prefix argument NO-BALANCE, no
+provider is asked."
+  (interactive "P")
+  (let ((buffer (generate-new-buffer " *talktype-usage*")))
+    (condition-case err
+        (make-process :name "talktype-usage"
+                      :buffer buffer
+                      :command (append (list talktype-usage-command)
+                                       (and no-balance '("--no-balance")))
+                      :connection-type 'pipe
+                      :noquery t
+                      :sentinel #'talktype--usage-sentinel)
+      (error
+       (kill-buffer buffer)
+       (user-error "TalkType: can't run %s: %s"
+                   talktype-usage-command (error-message-string err)))))
+  (message "TalkType: reading usage..."))
 
 (provide 'talktype)
 ;;; talktype.el ends here

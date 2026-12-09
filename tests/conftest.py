@@ -4,6 +4,8 @@ import threading
 
 import pytest
 
+from talktype import usage
+
 pytest_plugins = ["pytester"]  # test_no_global_sleep_patch runs this file
 
 CLIPBOARD_RESTORE_THREAD = "clipboard-restore"  # talktype.app names it so
@@ -16,6 +18,15 @@ def no_profile_of_the_developer(monkeypatch):
     Tests of the profile itself remove the variable again.
     """
     monkeypatch.setenv("TALKTYPE_PROFILE", "none")
+
+
+@pytest.fixture(autouse=True)
+def usage_file_of_the_test(monkeypatch, tmp_path):
+    """Dictations in tests are counted in a file of their own, never in the
+    real ~/.cache/talktype/usage.jsonl (#138). Returns its path."""
+    path = tmp_path / "usage-cache" / usage.FILE_NAME
+    monkeypatch.setattr(usage, "usage_file", lambda: path)
+    return path
 
 
 @pytest.fixture(autouse=True)

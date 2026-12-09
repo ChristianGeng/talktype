@@ -32,6 +32,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+import wave
 from datetime import datetime
 from pathlib import Path
 
@@ -46,6 +47,7 @@ import yaml
 from talktype import apikey
 from talktype import apiprompt
 from talktype import autostop
+from talktype import capabilities
 from talktype import deepgram
 from talktype import engines
 from talktype import mistral_realtime
@@ -57,6 +59,7 @@ from talktype import realtime
 from talktype import replacements
 from talktype import streaming
 from talktype import undo
+from talktype import usage
 from talktype.hotkey import MODES, PressGate, RecordKey
 from talktype.keynames import hotkey_label, hotkey_name, x_keysym, x_keysym_name  # noqa: F401
 
@@ -776,6 +779,9 @@ Examples:
             text.get("vocabulary"), text.get("vocabulary_files")
         )
         args.spellings = replacements.vocabulary(args.vocabulary)
+        # Prices of each dictation's usage record, and the balance keys (#138).
+        args.cost_per_min = capabilities.cost_overrides(file_config)
+        args.usage = usage.settings(file_config)
     except ValueError as e:
         print(f"Config error: {e}")
         sys.exit(1)
@@ -1308,12 +1314,16 @@ def uses_api_after_stop() -> bool:
     return bool(config.api) or config.final_engine == "api"
 
 
-def transcribe_api(wav_buffer: io.BytesIO) -> str:
-    """Transcribe using API (supports OpenAI-compatible and custom APIs)."""
+def transcribe_api(wav_buffer: io.BytesIO, kind: str = "final") -> str:
+    """Transcribe using API (supports OpenAI-compatible and custom APIs).
+
+    An answer counts the recording in the usage file as `kind` (final or
+    retry), at the API's price.
+    """
     wav_buffer.seek(0)
     url = api_endpoint()
     if deepgram.is_deepgram(url):
-        return transcribe_deepgram(url, wav_buffer)
+        return transcribe_deepgram(url, wav_buffer, kind)
 
     if is_openai_api(url):
         # OpenAI-compatible API format
@@ -1343,6 +1353,7 @@ def transcribe_api(wav_buffer: io.BytesIO) -> str:
         raise RuntimeError(f"API refused the key (HTTP {resp.status_code}) from {api_key.describe()}")
     if resp.status_code >= 400:
         raise RuntimeError(f"API at {redacted(url)} answered HTTP {resp.status_code}")
+    record_usage(kind, capabilities.for_api(url), wav_seconds(wav_buffer))
 
     # Handle both JSON {"text": "..."} and plain text responses
     try:
@@ -1352,7 +1363,7 @@ def transcribe_api(wav_buffer: io.BytesIO) -> str:
         return resp.text.strip()
 
 
-def transcribe_deepgram(url: str, wav_buffer: io.BytesIO) -> str:
+def transcribe_deepgram(url: str, wav_buffer: io.BytesIO, kind: str = "final") -> str:
     """Transcribe with Deepgram's pre-recorded endpoint (#135): the WAV as
     the body, the settings in the query, the key as `Authorization: Token`."""
     if not api_key:
@@ -1378,6 +1389,7 @@ def transcribe_deepgram(url: str, wav_buffer: io.BytesIO) -> str:
         raise RuntimeError(
             f"API at {redacted(url)} answered HTTP {resp.status_code}" + (f": {reason}" if reason else "")
         )
+    record_usage(kind, capabilities.for_api(url), wav_seconds(wav_buffer))
     try:
         return deepgram.transcript(resp.text)
     except ValueError as e:
@@ -1442,6 +1454,65 @@ def deepgram_vocabulary_line(label: str, terms: list[str]) -> str:
     fit = len(deepgram.keyterms_that_fit(terms))
     rest = f"; the other {len(terms) - fit} don't fit" if fit < len(terms) else ""
     return f"{label}: {fit} terms as keyterm{rest}"
+
+
+def wav_seconds(wav_buffer: io.BytesIO) -> float:
+    """The length of the WAV in `wav_buffer`, 0 if it doesn't read as one."""
+    position = wav_buffer.tell()
+    try:
+        wav_buffer.seek(0)
+        with wave.open(wav_buffer) as w:
+            return w.getnframes() / w.getframerate()
+    except (wave.Error, EOFError, ZeroDivisionError):
+        return 0.0
+    finally:
+        wav_buffer.seek(position)
+
+
+def model_of(entry: capabilities.Capability) -> str | None:
+    """The model `entry` is asked for, as config sets it."""
+    model = getattr(config, entry.model_key, None) if entry.model_key else None
+    return model if isinstance(model, str) and model.strip() else entry.default_model
+
+
+def stream_entry() -> capabilities.Capability:
+    """The capabilities entry of the engine that streams."""
+    keys = ("realtime_model", "realtime_url", "mistral_realtime_url", "deepgram_realtime_url")
+    settings = {key: getattr(config, key, None) for key in keys}
+    return capabilities.entry(config.stream_engine, settings)
+
+
+def record_usage(kind: str, entry: capabilities.Capability, seconds: float):
+    """Count `seconds` of audio `entry` transcribed in the usage file (#138).
+
+    Never fails the dictation: a record that can't be written is warned
+    about in the stream log, and the dictation goes on.
+    """
+    if not seconds or seconds <= 0:
+        return
+    try:
+        line = usage.record(
+            kind, entry, seconds, model_of(entry), getattr(config, "language", None),
+            getattr(config, "cost_per_min", None) or {},
+        )
+        usage.append(line)
+    except Exception as e:
+        log_stream_safely(f"usage not recorded: {type(e).__name__}: {e}")
+
+
+def record_dictation(audio: np.ndarray, live) -> None:
+    """Count what the dictation's engine heard: a cloud stream the seconds
+    it sent, a local one (or a local final engine) the recording. The API
+    counts its own requests in transcribe_api."""
+    try:
+        if isinstance(live, RealtimeSession):
+            record_usage("stream", stream_entry(), live.seconds_sent)
+        elif live is not None:
+            record_usage("stream", stream_entry(), len(audio) / SAMPLE_RATE)
+        elif not uses_api_after_stop():
+            record_usage("final", capabilities.ENTRIES[config.final_engine], len(audio) / SAMPLE_RATE)
+    except Exception as e:
+        log_stream_safely(f"usage not recorded: {type(e).__name__}: {e}")
 
 
 def to_wav(audio: np.ndarray) -> io.BytesIO:
@@ -2459,6 +2530,7 @@ class RealtimeSession:
         self._transcript = self._new_transcript()
         self._resampler = realtime.Resampler(SAMPLE_RATE, self.RATE)
         self._fed = 0  # entries of audio_chunks already sent
+        self.seconds_sent = 0.0  # audio sent, for the usage file (#138)
         self._conn = None
         self._closing = False  # finish() closes the socket: no failure then
         self._ended = False  # finish() wrote the last words: the receiver stops
@@ -2568,6 +2640,7 @@ class RealtimeSession:
                     if self.failure is not None:  # the rest of a backlog stays here
                         return
                     self._conn.send(event)
+                self.seconds_sent += len(audio) / self.RATE
                 self._sent(len(audio) / self.RATE)
 
     def _receive(self):
@@ -3085,6 +3158,7 @@ def transcribe_and_paste(
         if history and getattr(live, "wrote_any", False):
             history.clear_pending_audio()
     finally:
+        record_dictation(audio, live)
         if isinstance(live, StreamingSession):
             live.flush()  # words still held back for a phrase
         if live:
@@ -3357,7 +3431,7 @@ def create_retry_handler(retry_key):
                 api = uses_api_after_stop()
                 if api:
                     # No line breaks into a terminal, as for the stream (#126).
-                    text = realtime.clean(transcribe_api(wav_buffer))
+                    text = realtime.clean(transcribe_api(wav_buffer, kind="retry"))
                 else:
                     # Load audio from WAV for local transcription
                     wav_buffer.seek(0)
@@ -3778,6 +3852,8 @@ def main():
     api_key = apikey.ApiKey(config.api_key_env, config.api_key_command)
 
     print_banner(engine_warning)
+    # A low provider balance is warned about once the network answers (#138).
+    usage.warn_at_start(getattr(config, "usage", {}), lambda line: print(f"Warning: {line}", flush=True))
     check_dependencies()
     load_whisper_model()
 
