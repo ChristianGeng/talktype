@@ -1,9 +1,10 @@
 """`talktype-profile`: list the profiles and switch between them (#125).
 
-A profile is `~/.config/talktype/profiles/NAME.yaml`; the active one is
-what the link `~/.config/talktype/profile.yaml` points at (see
-`profiles.py`). Switching validates the profile, relinks, and restarts the
-`talktype` user service if it is running, so the new profile applies.
+A profile is `~/.config/talktype/profiles/NAME.yaml`, where NAME may name
+folders below profiles/ (`api/openai`, #129); the active one is what the
+link `~/.config/talktype/profile.yaml` points at (see `profiles.py`).
+Switching validates the profile, relinks, and restarts the `talktype`
+user service if it is running, so the new profile applies.
 
     talktype-profile                 list the profiles, mark the active one
     talktype-profile --json          the same as JSON (for Emacs, scripts)
@@ -50,29 +51,74 @@ def config_dir() -> Path:
 def selectable(name: str) -> bool:
     """Whether `use NAME` can choose profiles/NAME.yaml.
 
-    Not a path (no separators, no leading dot), not an option (no leading
-    dash), not one of the words for no profile, and printable, so listing
-    it never writes terminal controls.
+    `/` separates folders below profiles/ (`api/openai`). Each part is a
+    plain name (`part`), so no part is empty (no leading `/`: no absolute
+    path) or `..`. The whole name is not one of the words for no profile.
+    """
+    return bool(name) and name not in NONE and all(map(part, name.split("/")))
+
+
+def part(word: str) -> bool:
+    """Whether `word` can be one folder or file name in a profile name.
+
+    Not empty, no separator, no leading dot (no `..`, no hidden files), no
+    leading dash (no option), and printable, so listing it never writes
+    terminal controls.
     """
     return bool(
-        name
-        and name.isprintable()
-        and not any(sep in name for sep in ("/", "\\", os.sep))
-        and not name.startswith((".", "-"))
-        and name not in NONE
+        word
+        and word.isprintable()
+        and not any(sep in word for sep in ("/", "\\", os.sep))
+        and not word.startswith((".", "-"))
     )
 
 
+def group(name: str) -> str:
+    """The folder a profile name is in, "" for one directly in profiles/."""
+    return name.rpartition("/")[0]
+
+
 def available(directory: Path) -> list[str]:
-    """The names `use` accepts in `directory`/profiles, sorted."""
-    try:
-        return sorted(
-            path.stem
-            for path in (directory / "profiles").glob("*.yaml")
-            if path.is_file() and selectable(path.stem)
-        )
-    except OSError:
-        return []
+    """The names `use` accepts in `directory`/profiles: by folder, then name.
+
+    Folders are followed at any depth, links to folders too (a link is the
+    user's own choice, like a profile file that links elsewhere); a link
+    back to a folder above is skipped, so a loop ends.
+    """
+    names: list[str] = []
+
+    def walk(folder: str, prefix: str, above: frozenset) -> None:
+        try:
+            info = os.stat(folder)
+            with os.scandir(folder) as found:
+                entries = list(found)
+        except OSError:
+            return
+        key = (info.st_dev, info.st_ino)
+        if key in above:
+            return
+        for entry in entries:
+            try:
+                if entry.is_dir():
+                    if part(entry.name):
+                        walk(entry.path, f"{prefix}{entry.name}/", above | {key})
+                elif entry.name.endswith(".yaml") and entry.is_file():
+                    name = prefix + entry.name[: -len(".yaml")]
+                    if selectable(name):
+                        names.append(name)
+            except OSError:
+                continue
+
+    walk(str(directory / "profiles"), "", frozenset())
+    return sorted(names, key=lambda name: (group(name), name))
+
+
+def groups(names: list[str]) -> dict[str, list[str]]:
+    """`names` by folder: {"": [the flat ones], "api": ["api/openai", ...]}."""
+    grouped: dict[str, list[str]] = {}
+    for name in names:
+        grouped.setdefault(group(name), []).append(name)
+    return grouped
 
 
 def active(directory: Path) -> tuple[str | None, str]:
@@ -80,18 +126,15 @@ def active(directory: Path) -> tuple[str | None, str]:
 
     The state is `link`, `none`, `missing` (a link whose target is gone)
     or `file` (profile.yaml is a file of its own, not a link). The name is
-    the entry of profiles/ the link points at, as `use` wrote it, so it
-    matches the listing even if that entry is itself a link; a link to a
-    file elsewhere is named by its target path, which matches no listed
-    profile.
+    the entry below profiles/ the link points at, as `use` wrote it
+    (`api/openai`), so it matches the listing even if that entry is itself
+    a link; a link to a file elsewhere is named by its target path, which
+    matches no listed profile.
     """
     link = directory / "profile.yaml"
     if link.is_symlink():
         target = Path(os.path.normpath(directory / os.readlink(link)))
-        if target.parent == Path(os.path.normpath(directory / "profiles")):
-            name = target.stem
-        else:
-            name = str(target)
+        name = profiles.name_in(target, directory / "profiles") or str(target)
         return name, "link" if link.exists() else "missing"
     if link.exists():
         return None, "file"
@@ -100,7 +143,13 @@ def active(directory: Path) -> tuple[str | None, str]:
 
 def listing(directory: Path) -> dict:
     name, state = active(directory)
-    return {"active": name, "state": state, "profiles": available(directory)}
+    names = available(directory)
+    return {
+        "active": name,
+        "state": state,
+        "profiles": names,
+        "groups": groups(names),
+    }
 
 
 def show(directory: Path, as_json: bool) -> str:
@@ -115,8 +164,11 @@ def show(directory: Path, as_json: bool) -> str:
     else:
         head = f"active: {name or 'none'}"
     lines = [head]
-    for profile in data["profiles"]:
-        lines.append(("* " if profile == name else "  ") + profile)
+    for folder, names in data["groups"].items():
+        if folder:
+            lines.append(f"{folder}/")
+        for profile in names:
+            lines.append(("* " if profile == name else "  ") + profile)
     if not data["profiles"]:
         lines.append(f"  (no profiles in {directory / 'profiles'})")
     return "\n".join(lines)
@@ -131,7 +183,12 @@ def use(directory: Path, name: str) -> None:
     """Point profile.yaml at profiles/`name`.yaml, once it reads as a profile."""
     if not selectable(name):
         raise SwitchError(f"not a profile name: {name!r}")
-    target = directory / "profiles" / f"{name}.yaml"
+    root = directory / "profiles"
+    target = root / f"{name}.yaml"
+    # The parts can't leave profiles/; this also holds where a part could
+    # be a drive (Windows `C:`), from which a join would start.
+    if not profiles.lexical(target).is_relative_to(profiles.lexical(root)):
+        raise SwitchError(f"not a profile name: {name!r}")
     try:
         profile = profiles.read(target)
     except profiles.ProfileError as e:
@@ -213,7 +270,8 @@ def restart(run=subprocess.run) -> str:
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="talktype-profile",
-        description="List TalkType's profiles (~/.config/talktype/profiles/*.yaml) "
+        description="List TalkType's profiles (~/.config/talktype/profiles/*.yaml, "
+        "also in folders: api/openai is profiles/api/openai.yaml) "
         "or switch to one: link ~/.config/talktype/profile.yaml to it and "
         "restart the talktype user service if it is running.",
         epilog="Forms: (nothing) or list; use NAME, or just NAME; none (or off) "
@@ -223,7 +281,9 @@ def parser() -> argparse.ArgumentParser:
         "words", nargs="*", metavar="COMMAND", help="list, use NAME, NAME or none"
     )
     p.add_argument(
-        "--json", action="store_true", help="list as JSON: active, state, profiles"
+        "--json",
+        action="store_true",
+        help="list as JSON: active, state, profiles, groups",
     )
     p.add_argument(
         "--no-restart",

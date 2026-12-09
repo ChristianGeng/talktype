@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from talktype import profile_cli
+from talktype import profile_cli, profiles
 
 
 class Systemctl:
@@ -75,6 +75,7 @@ def test_list_as_json(home, capsys):
         "active": "local",
         "state": "link",
         "profiles": ["api", "local"],
+        "groups": {"": ["api", "local"]},
     }
 
 
@@ -88,6 +89,7 @@ def test_list_names_a_dangling_link_and_a_plain_file(home):
         "active": None,
         "state": "file",
         "profiles": ["api", "local"],
+        "groups": {"": ["api", "local"]},
     }
 
 
@@ -181,7 +183,7 @@ def test_a_profile_yaml_file_is_never_replaced(home, capsys, argv):
     assert "is a file, not a link" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("name", ["../x", ".hidden", "a/b", "", "a\\b", "esc\x1b[2J"])
+@pytest.mark.parametrize("name", ["../x", ".hidden", "", "a\\b", "esc\x1b[2J"])
 def test_names_outside_the_profiles_directory_are_refused(home, capsys, name):
     assert profile_cli.main(["use", name], run=Systemctl()) == 1
     assert "not a profile name" in capsys.readouterr().err
@@ -291,3 +293,172 @@ def test_use_without_a_name_says_so(home, capsys):
     with pytest.raises(SystemExit):
         profile_cli.main(["use"], run=Systemctl())
     assert "use needs a profile name" in capsys.readouterr().err
+
+
+# Profiles in folders below profiles/ (#129)
+
+
+@pytest.fixture
+def grouped(home):
+    for name in ("api/openai", "api/mistral", "local/nemotron", "a/b/deep"):
+        path = home / "profiles" / f"{name}.yaml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("transcription:\n  mode: api\n")
+    return home
+
+
+GROUPED = [
+    "api",
+    "local",
+    "a/b/deep",
+    "api/mistral",
+    "api/openai",
+    "local/nemotron",
+]
+
+
+def test_list_shows_the_groups(grouped, capsys):
+    os.symlink("profiles/api/openai.yaml", link(grouped))
+    assert profile_cli.main([], run=Systemctl()) == 0
+    assert capsys.readouterr().out == (
+        "active: api/openai\n"
+        "  api\n"
+        "  local\n"
+        "a/b/\n"
+        "  a/b/deep\n"
+        "api/\n"
+        "  api/mistral\n"
+        "* api/openai\n"
+        "local/\n"
+        "  local/nemotron\n"
+    )
+
+
+def test_list_as_json_gives_the_groups(grouped, capsys):
+    os.symlink("profiles/local/nemotron.yaml", link(grouped))
+    assert profile_cli.main(["--json"], run=Systemctl()) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "active": "local/nemotron",
+        "state": "link",
+        "profiles": GROUPED,
+        "groups": {
+            "": ["api", "local"],
+            "a/b": ["a/b/deep"],
+            "api": ["api/mistral", "api/openai"],
+            "local": ["local/nemotron"],
+        },
+    }
+
+
+@pytest.mark.parametrize("argv", [["use", "api/mistral"], ["api/mistral"]])
+def test_use_links_a_profile_in_a_folder(grouped, capsys, argv):
+    systemctl = Systemctl()
+    assert profile_cli.main(argv, run=systemctl) == 0
+    # The link points at the nested file, so TalkType names it api/mistral.
+    assert os.readlink(link(grouped)) == "profiles/api/mistral.yaml"
+    assert profiles.read(link(grouped), grouped / "profiles").name == "api/mistral"
+    assert capsys.readouterr().out == "Profile: api/mistral. TalkType restarted.\n"
+    assert systemctl.calls[-1] == ["systemctl", "--user", "try-restart", "talktype"]
+
+
+def test_flat_and_grouped_profiles_switch_back_and_forth(grouped):
+    assert profile_cli.main(["api/openai", "--no-restart"], run=Systemctl()) == 0
+    assert profile_cli.active(grouped) == ("api/openai", "link")
+    assert profile_cli.main(["api", "--no-restart"], run=Systemctl()) == 0
+    assert os.readlink(link(grouped)) == "profiles/api.yaml"
+    assert profile_cli.active(grouped) == ("api", "link")
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "api/../local",
+        "api/../../outside",
+        "../outside",
+        "api/./openai",
+        "api//openai",
+        "api/",
+        "/api/openai",
+        "api/.hidden",
+        "api/-x",
+        "api/esc\x1b[2J",
+        "api\\openai",
+    ],
+)
+def test_names_that_leave_profiles_or_hide_are_refused(grouped, name):
+    # A valid profile where each escape would land, so only the name refuses.
+    (grouped / "outside.yaml").write_text("{}\n")
+    (grouped.parent / "outside.yaml").write_text("{}\n")
+    (grouped / "profiles" / "api" / ".hidden.yaml").write_text("{}\n")
+    (grouped / "profiles" / "api" / "-x.yaml").write_text("{}\n")
+    os.symlink("profiles/local.yaml", link(grouped))
+    with pytest.raises(profile_cli.SwitchError, match="not a profile name"):
+        profile_cli.use(grouped, name)
+    assert os.readlink(link(grouped)) == "profiles/local.yaml"
+
+
+def test_an_absolute_path_is_refused_even_to_a_valid_profile(grouped, capsys):
+    path = str(grouped / "profiles" / "api" / "openai.yaml")
+    assert profile_cli.main(["use", path], run=Systemctl()) == 1
+    assert "not a profile name" in capsys.readouterr().err
+    assert not os.path.lexists(link(grouped))
+
+
+def test_use_refuses_a_name_that_would_leave_profiles_whatever_its_parts(
+    grouped, monkeypatch
+):
+    # The second guard: should a part ever pass that a join reads as a way
+    # out (a drive on Windows), the lexical check still refuses it.
+    monkeypatch.setattr(profile_cli, "selectable", lambda name: True)
+    (grouped / "outside.yaml").write_text("{}\n")
+    with pytest.raises(profile_cli.SwitchError, match="not a profile name"):
+        profile_cli.use(grouped, "../outside")
+    assert not os.path.lexists(link(grouped))
+
+
+def test_hidden_and_dash_folders_are_not_listed(grouped):
+    for folder in (".git", "-x", "esc\x1b"):
+        (grouped / "profiles" / folder).mkdir()
+        (grouped / "profiles" / folder / "p.yaml").write_text("{}\n")
+    (grouped / "profiles" / "api" / ".hidden.yaml").write_text("{}\n")
+    assert profile_cli.listing(grouped)["profiles"] == GROUPED
+
+
+def test_only_the_whole_name_none_means_no_profile(grouped):
+    (grouped / "profiles" / "api" / "none.yaml").write_text("{}\n")
+    assert "api/none" in profile_cli.listing(grouped)["profiles"]
+    assert profile_cli.main(["api/none", "--no-restart"], run=Systemctl()) == 0
+    assert os.readlink(link(grouped)) == "profiles/api/none.yaml"
+
+
+def test_a_linked_folder_elsewhere_is_listed_and_usable(grouped, tmp_path):
+    # A link is the user's own choice, as a profile file linking elsewhere
+    # is (#125); the name stays below profiles/, so it is no escape.
+    shared = tmp_path / "dotfiles" / "cloud"
+    shared.mkdir(parents=True)
+    (shared / "openai-mini.yaml").write_text("transcription:\n  mode: api\n")
+    os.symlink(shared, grouped / "profiles" / "cloud")
+    assert "cloud/openai-mini" in profile_cli.listing(grouped)["profiles"]
+    argv = ["cloud/openai-mini", "--no-restart"]
+    assert profile_cli.main(argv, run=Systemctl()) == 0
+    assert os.readlink(link(grouped)) == "profiles/cloud/openai-mini.yaml"
+    assert profile_cli.active(grouped) == ("cloud/openai-mini", "link")
+    profile = profiles.read(link(grouped), grouped / "profiles")
+    assert profile.name == "cloud/openai-mini"
+
+
+def test_a_folder_link_loop_ends(grouped):
+    os.symlink("..", grouped / "profiles" / "api" / "up")
+    os.symlink(".", grouped / "profiles" / "here")
+    assert profile_cli.listing(grouped)["profiles"] == GROUPED
+
+
+def test_a_dangling_nested_link_is_named_by_its_path(grouped):
+    os.symlink("profiles/api/gone.yaml", link(grouped))
+    assert profile_cli.active(grouped) == ("api/gone", "missing")
+
+
+def test_a_missing_nested_profile_is_refused(grouped, capsys):
+    assert profile_cli.main(["use", "api/gone"], run=Systemctl()) == 1
+    assert "no profile 'api/gone'" in capsys.readouterr().err
+    assert not os.path.lexists(link(grouped))

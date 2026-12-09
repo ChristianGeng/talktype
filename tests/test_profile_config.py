@@ -111,6 +111,23 @@ def test_the_start_up_lines_name_the_profile(home, monkeypatch, capsys):
     assert "Profile: api" in capsys.readouterr().out
 
 
+def test_a_profile_in_a_folder_is_named_by_its_path(home, monkeypatch, capsys):
+    # #129: profile.yaml -> profiles/api/openai.yaml starts as api/openai.
+    (home / "profiles" / "api").mkdir()
+    (home / "profiles" / "api" / "openai.yaml").write_text(API)
+    (home / "profile.yaml").symlink_to("profiles/api/openai.yaml")
+    assert t.load_config_file()["transcription"]["mode"] == "api"
+    assert t.active_profile == "api/openai"
+    monkeypatch.setattr(t, "config", t.parse_args(), raising=False)
+    t.print_banner()
+    assert "Profile: api/openai" in capsys.readouterr().out
+    # Named by its path, it is api/openai too.
+    path = str(home / "profiles" / "api" / "openai.yaml")
+    monkeypatch.setattr(sys, "argv", ["talktype", "--profile", path])
+    t.load_config_file()
+    assert t.active_profile == "api/openai"
+
+
 def test_naming_the_missing_default_path_is_still_an_error(home, monkeypatch, capsys):
     # Reviews on #90: an explicitly named profile.yaml that is missing was ignored.
     monkeypatch.setattr(
