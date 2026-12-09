@@ -504,5 +504,6 @@ def test_dot_dot_after_a_linked_folder_marks_no_listed_profile(grouped, tmp_path
     os.symlink(shared, grouped / "profiles" / "work")
     os.symlink("profiles/work/../api.yaml", link(grouped))
     name, state = profile_cli.active(grouped)
-    assert name != "api" and state == "link"
+    # Shown as written, not collapsed to profiles/api.yaml (round 4).
+    assert (name, state) == (str(grouped / "profiles/work/../api.yaml"), "link")
     assert "* api" not in profile_cli.show(grouped, as_json=False)
