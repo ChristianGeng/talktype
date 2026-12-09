@@ -471,6 +471,22 @@ def test_a_key_read_after_the_deadline_opens_no_connection(api, monkeypatch):
     assert api.opened == []  # the key never went out
 
 
+def test_a_malformed_event_fails_at_once(api):
+    session = t.RealtimeSession()
+    api.conn.push({"type": "error", "error": "not an object"})
+    wait_for(lambda: session.failure is not None)
+    assert session.failure == "unexpected AttributeError in a server event"
+    session.finish()
+
+
+def test_a_failure_after_the_stop_does_not_say_recording_goes_on(api, monkeypatch):
+    monkeypatch.setattr(t, "REALTIME_FINISH_S", 0.2)
+    session = t.RealtimeSession()
+    session.finish()
+    assert ("⚠️ STREAM FAILED", "Kept for the retry key") in api.shown
+    assert ("⚠️ STREAM FAILED", "Recording goes on, for the retry key") not in api.shown
+
+
 def test_a_server_closing_after_the_last_turn_is_no_failure(api):
     session = t.RealtimeSession()
     api.conn.push(*turn("a", "All."))

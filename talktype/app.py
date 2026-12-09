@@ -2363,19 +2363,26 @@ class RealtimeSession:
                 if not (self._closing or self._transcript.done()):
                     self._fail("the server closed the connection")
                 return
-            with self._changed:
-                if self._ended:  # finish() wrote the rest already
-                    return
-                for text, turn_ends in self._transcript.feed(event):
-                    self._emit(text)
-                    if turn_ends and self._replacing.holds_number:
-                        # A turn ends at a pause in speech: a number before
-                        # it is likely complete (#93). In the order spoken,
-                        # so a later turn completing first releases nothing.
-                        self._put(self._replacing.release())
-                if self._transcript.error:
-                    self._fail(self._transcript.error)
-                self._changed.notify_all()
+            try:
+                self._handle(event)
+            except Exception as e:  # malformed event: fail now, not after the deadline
+                self._fail(f"unexpected {type(e).__name__} in a server event")
+                return
+
+    def _handle(self, event: dict):
+        with self._changed:
+            if self._ended:  # finish() wrote the rest already
+                return
+            for text, turn_ends in self._transcript.feed(event):
+                self._emit(text)
+                if turn_ends and self._replacing.holds_number:
+                    # A turn ends at a pause in speech: a number before
+                    # it is likely complete (#93). In the order spoken,
+                    # so a later turn completing first releases nothing.
+                    self._put(self._replacing.release())
+            if self._transcript.error:
+                self._fail(self._transcript.error)
+            self._changed.notify_all()
 
     def _fail(self, reason: str):
         """Stop streaming: the words written stay, the rest goes to the retry key."""
@@ -2387,7 +2394,8 @@ class RealtimeSession:
         log_stream(f"openai-realtime failed: {reason}")
         beep_error()
         self.error_beeped = True
-        show_status("⚠️ STREAM FAILED", "Recording goes on, for the retry key")
+        detail = "Kept for the retry key" if self._stop.is_set() else "Recording goes on, for the retry key"
+        show_status("⚠️ STREAM FAILED", detail)
 
     def finish(self) -> str:
         """Recording stopped: send the rest, wait for its words; return all text.
