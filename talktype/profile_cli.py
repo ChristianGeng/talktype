@@ -444,7 +444,8 @@ def main(argv=None, run=subprocess.run) -> int:
     # The language set with `language CODE` stays across profiles (#139):
     # say what it does with this one's engines, or why TalkType won't start.
     info = language_info(directory)
-    if info.get("override") is not None or info.get("error"):
+    stale = any(" has no " in note for note in info.get("notes") or [])
+    if info.get("override") is not None or info.get("error") or stale:
         text = language_text(info)
         print(text[0].upper() + text[1:])
     return 0

@@ -1337,9 +1337,10 @@ def transcribe_api(wav_buffer: io.BytesIO, kind: str = "final") -> str:
         files = {"file": ("audio.wav", wav_buffer, "audio/wav")}
         data = apiprompt.form(url, config.api_model, config.language, api_vocabulary_terms())
     else:
-        # Custom API format (e.g., local faster-whisper server)
+        # Custom API format (e.g., local faster-whisper server), which
+        # refuses en-GB as Whisper here does
         files = {"file": ("audio.wav", wav_buffer, "audio/wav")}
-        data = {"language": config.language}
+        data = {"language": whisper_language()}
 
     if api_key and not safe_for_key(url):
         raise RuntimeError(

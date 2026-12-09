@@ -484,3 +484,10 @@ def test_regional_codes_are_accepted_for_every_engine_but_nemotrons_slots():
         {"streaming": True, "stream_engine": "deepgram-realtime"},
     ):
         language.check(setup(transcription), "en-GB")
+
+
+def test_a_stale_language_from_the_config_is_named_after_a_switch(home, capsys):
+    # Local Devin review on #144: yue in config.yaml, no language.yaml.
+    (home / "config.yaml").write_text(LOCAL.replace("language: en", "language: yue"))
+    assert profile_cli.main(["nemotron", "--no-restart"], run=Systemctl()) == 0
+    assert "Nemotron has no yue: it detects the language" in capsys.readouterr().out

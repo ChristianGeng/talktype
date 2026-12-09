@@ -814,7 +814,9 @@ What a language does depends on the engine, so it is checked against the
 engines the active profile (`profile.yaml`) runs with here, an engine
 whose extra is missing counted as the one TalkType falls back to (API
 keys count as set: the service's environment may differ from the
-shell's); a config TalkType would not start with is refused:
+shell's, and flags the service was started with, such as `--language`
+or `--stream-engine`, are not seen); a config TalkType would not start
+with is refused:
 
 - **Nemotron** takes only the languages it has a slot for (en, de, fr,
   es, …); another code is refused.
@@ -822,8 +824,9 @@ shell's); a config TalkType would not start with is refused:
   start-up line says it has no effect (with Whisper's final pass, Whisper
   uses it).
 - **Whisper** gets a regional code's language (`en` for `en-GB`, which
-  faster-whisper refuses), wherever it runs, the retry included; Deepgram
-  and the APIs get the code as written.
+  faster-whisper refuses), wherever it runs, the retry and a custom API
+  server such as whisper_server included; Deepgram and the OpenAI-form
+  APIs get the code as written.
 - **The cloud engines and APIs** take any code and pass it on.
 - **`auto`** leaves the language unset; Deepgram then gets `multi`, its
   multilingual mode (priced higher, see [Usage and cost](#usage-and-cost)).

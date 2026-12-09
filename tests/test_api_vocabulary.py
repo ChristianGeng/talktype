@@ -51,6 +51,8 @@ def test_a_custom_server_gets_no_terms(api, env, monkeypatch):  # noqa: F811
     env.config.api_url = "http://localhost:8002/transcribe"
     monkeypatch.setattr(t, "api_key", apikey.ApiKey())  # no key, as for a local server
     assert sent(api) == {"language": env.config.language}
+    env.config.language = "en-GB"  # faster-whisper, as whisper_server runs it, takes en (#139)
+    assert sent(api) == {"language": "en"}
 
 
 def test_the_start_up_lines_say_how_many_terms_go_to_the_api(api, env, capsys):  # noqa: F811
