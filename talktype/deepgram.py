@@ -64,7 +64,7 @@ DEFAULTS = {
     "utterance_end_ms": "1000",
 }
 # Deepgram keys are 40 hex digits; anything as long that looks like one is cut.
-_KEY_LIKE = re.compile(r"\b[A-Za-z0-9]{24,}\b")
+_KEY_LIKE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9]{24,}(?![A-Za-z0-9])")  # also after "_"
 
 
 def language(code: str | None) -> str:

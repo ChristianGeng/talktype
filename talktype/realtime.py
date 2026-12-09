@@ -47,7 +47,7 @@ CLOSE_TIMEOUT_S = 2  # the closing handshake, after the last turn
 # The error code of a commit with (almost) no audio in the buffer.
 EMPTY_COMMIT = "input_audio_buffer_commit_empty"
 _KEY_LIKE = re.compile(r"\bsk-[\w*.\-]+")
-_LONG_RUN = re.compile(r"\b[A-Za-z0-9]{24,}\b")  # a key of any provider, say
+_LONG_RUN = re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9]{24,}(?![A-Za-z0-9])")  # a key of any provider
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")  # one space each: deltas split runs
 
 

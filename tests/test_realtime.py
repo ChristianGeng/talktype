@@ -629,6 +629,7 @@ class ConnectionClosedError(Exception):
         (ConnectionClosedError(1008, ""), "ConnectionClosedError (1008)"),
         (ConnectionClosedError(1008, "bad sk-proj_ab_cd-ef12_gh key"), "ConnectionClosedError (1008 bad sk-[redacted] key)"),
         (ConnectionClosedError(1008, "key 0123456789abcdef0123456789abcdef01234567"), "ConnectionClosedError (1008 key [redacted])"),
+        (ConnectionClosedError(1008, "id_0123456789abcdef0123456789abcdef01234567"), "ConnectionClosedError (1008 id_[redacted])"),
         (ConnectionClosedError(1011, "x " * 100), "ConnectionClosedError (1011 " + ("x " * 60).strip() + ")"),
     ],
 )
