@@ -69,8 +69,8 @@ class Capability:
     # What is sent instead of a language when none is set, if anything
     # (Deepgram's `multi`); None: the language is left out.
     auto_language: str | None
-    # USD per minute of audio as of PRICE_DATE with the default model (the
-    # first in model_prices); 0 for local, None if unknown.
+    # USD per minute of audio as of PRICE_DATE with the default model;
+    # 0 for local, None if unknown.
     cost_per_min: float | None
     # The default model's price with auto_language sent, where it differs.
     auto_cost_per_min: float | None = None
@@ -79,6 +79,8 @@ class Capability:
     model_prices: Mapping[str, float] = field(default_factory=dict)
     # The model the code asks for when none is configured.
     default_model: str | None = None
+    # The transcription key that sets the model.
+    model_key: str | None = None
     balance: Balance | None = None
     vocabulary_hint: str | None = None  # HINTS
 
@@ -127,6 +129,7 @@ ENTRIES: dict[str, Capability] = {
                 "gpt-realtime-whisper": 0.017,
             },
             default_model=realtime.DEFAULT_MODEL,
+            model_key="realtime_model",
             vocabulary_hint="prompt",
         ),
         # Deltas, never corrected.
@@ -141,6 +144,7 @@ ENTRIES: dict[str, Capability] = {
             0.008,
             model_prices={"voxtral-mini-transcribe-realtime-3": 0.008},
             default_model=mistral_realtime.DEFAULT_MODEL,
+            model_key="mistral_realtime_model",
             vocabulary_hint="context_bias",
         ),
         # Final results per stretch of speech; interim ones only to the Emacs tail.
@@ -156,6 +160,7 @@ ENTRIES: dict[str, Capability] = {
             auto_cost_per_min=0.0058,
             model_prices={"nova-3": 0.0048},
             default_model=deepgram.DEFAULT_MODEL,
+            model_key="deepgram_realtime_model",
             vocabulary_hint="keyterm",
         ),
         Capability(
@@ -173,6 +178,7 @@ ENTRIES: dict[str, Capability] = {
                 "gpt-4o-mini-transcribe": 0.003,
             },
             default_model=OPENAI_FORM_MODEL,
+            model_key="api_model",
             vocabulary_hint="prompt",
         ),
         Capability(
@@ -183,7 +189,8 @@ ENTRIES: dict[str, Capability] = {
             None,
             True,
             None,
-            0.0035,
+            # Asked for whisper-1 without api_model, which Mistral doesn't price.
+            None,
             # Mistral's batch models; voxtral-mini-latest is an alias whose
             # target may change, so it has no price of its own.
             model_prices={
@@ -191,6 +198,7 @@ ENTRIES: dict[str, Capability] = {
                 "voxtral-small-transcribe-3": 0.004,
             },
             default_model=OPENAI_FORM_MODEL,
+            model_key="api_model",
             vocabulary_hint="context_bias",
         ),
         Capability(
@@ -205,6 +213,7 @@ ENTRIES: dict[str, Capability] = {
             auto_cost_per_min=0.0052,
             model_prices={"nova-3": 0.0043},
             default_model=deepgram.DEFAULT_MODEL,
+            model_key="api_model",
             vocabulary_hint="keyterm",
         ),
         # The price depends on the model routed to.
@@ -218,6 +227,7 @@ ENTRIES: dict[str, Capability] = {
             None,
             None,
             default_model=OPENAI_FORM_MODEL,
+            model_key="api_model",
             vocabulary_hint="prompt",
         ),
         # Another OpenAI-compatible API (Groq, a local server with that form);
@@ -232,6 +242,7 @@ ENTRIES: dict[str, Capability] = {
             None,
             None,
             default_model=OPENAI_FORM_MODEL,
+            model_key="api_model",
             vocabulary_hint="prompt",
         ),
         # A custom server such as whisper_server.py: the audio and
@@ -249,7 +260,13 @@ ENTRIES: dict[str, Capability] = {
     )
 }
 
-LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")  # as app.safe_for_key
+# The cloud engines' WebSocket URL: its transcription key and default.
+STREAM_URLS = {
+    "openai-realtime": ("realtime_url", realtime.DEFAULT_URL),
+    "mistral-realtime": ("mistral_realtime_url", mistral_realtime.DEFAULT_URL),
+    "deepgram-realtime": ("deepgram_realtime_url", deepgram.DEFAULT_URL),
+}
 
 
 def _host(url: str | None) -> str:
@@ -287,8 +304,12 @@ def for_api(url: str | None) -> Capability:
     Elsewhere its price is unknown unless the config gives it."""
     entry = ENTRIES[api_provider(url)]
     if entry.name in ("server-api", "compatible-api") and _host(url) in LOCAL_HOSTS:
-        entry = dataclasses.replace(entry, location="local", cost_per_min=0.0)
+        entry = _on_this_machine(entry)
     return entry
+
+
+def _on_this_machine(entry: Capability) -> Capability:
+    return dataclasses.replace(entry, location="local", cost_per_min=0.0, model_prices={})
 
 
 class Setup(NamedTuple):
@@ -299,7 +320,9 @@ class Setup(NamedTuple):
     finishes its own session (engines.NATIVE: nemotron, the cloud engines).
     `retry` is what the retry key sends the kept recording to: the API
     when it transcribes after the stop (mode api, final_engine api), else
-    local Whisper; with final_engine api also what Nemotron heard no words in.
+    local Whisper. With final_engine api it also gets a recording a
+    native stream engine heard no words in, or a cloud one failed on
+    before it wrote anything.
     """
 
     stream: Capability | None
@@ -325,8 +348,15 @@ def _entry(engine: str, trans: Mapping, api_url: str | None) -> Capability:
         model = trans.get("realtime_model") or realtime.DEFAULT_MODEL
         if model in realtime.NO_VAD_MODELS:  # no turns: text as the audio arrives
             entry = dataclasses.replace(entry, output="word")
-        if model == "gpt-realtime-whisper":  # takes no prompt
+        # RealtimeSession._prompt: the prompt field for this URL, if any;
+        # gpt-realtime-whisper takes none.
+        url = trans.get("realtime_url") or realtime.DEFAULT_URL
+        if model == "gpt-realtime-whisper" or "prompt" not in apiprompt.fields(url, ["x"])[0]:
             entry = dataclasses.replace(entry, vocabulary_hint=None)
+    if engine in STREAM_URLS:
+        key, default = STREAM_URLS[engine]
+        if _host(trans.get(key) or default) in LOCAL_HOSTS:  # ws:// to this machine
+            entry = _on_this_machine(entry)
     return entry
 
 
@@ -357,6 +387,8 @@ def capabilities_for(
     (key_set(config)) and `failed` (engines that failed to load, as
     engines.choose takes them) for the engines a start here runs.
     ValueError for an engine name the app refuses, or nothing to run.
+    Other values are taken as parse_args accepted them (it refuses a
+    non-text api_url, model or key setting before this matters).
     """
     trans = config.get("transcription") or {}
     stream_engine = trans.get("stream_engine")
@@ -417,22 +449,32 @@ def cost_overrides(config: Mapping) -> dict[str, float]:
     return prices
 
 
+_CONFIG = object()  # read from the config
+
+
 def cost_per_min(
     entry: Capability,
     config: Mapping,
-    language: str | None = None,
-    model: str | None = None,
+    language=_CONFIG,
+    model=_CONFIG,
 ) -> float | None:
-    """USD per minute of audio for `entry` with the configured `model`
-    (None: the one the code asks for): the config's price, else the
-    model's as of PRICE_DATE; with the default model and `language` unset
-    or the auto language (Deepgram's `multi`), the auto-language price.
-    None if unknown, as for a model without a listed price."""
+    """USD per minute of audio for `entry` in `config`: the config's
+    `cost_per_min` price, else the model's as of PRICE_DATE; with the
+    default model and the language unset or the auto language (Deepgram's
+    `multi`), the auto-language price. None if unknown, as for a model
+    without a listed price. The model (entry.model_key, else the one the
+    code asks for) and transcription.language come from the config unless
+    given."""
     overrides = cost_overrides(config)
     if entry.name in overrides:
         return overrides[entry.name]
     if not entry.model_prices:
         return entry.cost_per_min
+    trans = config.get("transcription") or {}
+    if language is _CONFIG:
+        language = _text(trans.get("language"))
+    if model is _CONFIG:
+        model = _text(trans.get(entry.model_key)) if entry.model_key else None
     model = model or entry.default_model
     auto = not language or language == entry.auto_language
     if auto and model == entry.default_model and entry.auto_cost_per_min is not None:

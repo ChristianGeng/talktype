@@ -454,10 +454,8 @@ def test_each_model_has_its_own_price():
 def test_cost_per_min_is_the_default_models_price():
     for entry in ENTRIES.values():
         if entry.model_prices:
-            first = next(iter(entry.model_prices.values()))
-            assert entry.cost_per_min == first
-            if entry.default_model in entry.model_prices:
-                assert entry.cost_per_min == entry.model_prices[entry.default_model]
+            assert entry.cost_per_min == entry.model_prices.get(entry.default_model)
+            assert entry.cost_per_min == capabilities.cost_per_min(entry, {}, "en")
         if entry.location == "local":
             assert not entry.model_prices
 
@@ -556,3 +554,56 @@ def test_the_app_starts_with_the_engines_capabilities_for_names(
         assert setup.final == for_api(t.api_endpoint())
     else:
         assert setup.final.name == config.final_engine
+
+
+def test_a_cloud_engine_on_this_machine_is_local_and_free():
+    for engine, (key, _) in capabilities.STREAM_URLS.items():
+        config = {"transcription": {"streaming": True, "stream_engine": engine,
+                                    key: "ws://127.0.0.1:9000/v1"}}
+        setup = capabilities_for(config)
+        assert setup.stream.location == "local"
+        assert capabilities.cost_per_min(setup.stream, config) == 0
+        default = {"transcription": {"streaming": True, "stream_engine": engine}}
+        assert capabilities_for(default).stream.location == "cloud"
+
+
+def test_the_model_and_language_come_from_the_config():
+    config = {"transcription": {"streaming": True, "stream_engine": "openai-realtime",
+                                "realtime_model": "gpt-4o-transcribe"}}
+    assert capabilities.cost_per_min(capabilities_for(config).stream, config) == 0.006
+    config = {"transcription": {"mode": "api", "api_url": MISTRAL,
+                                "api_model": "voxtral-mini-transcribe-3"}}
+    assert capabilities.cost_per_min(capabilities_for(config).final, config) == 0.0035
+    dg = ENTRIES["deepgram-realtime"]
+    assert capabilities.cost_per_min(dg, {"transcription": {"language": "de"}}) == dg.cost_per_min
+    assert capabilities.cost_per_min(dg, {"transcription": {}}) == dg.auto_cost_per_min
+    nova2 = {"transcription": {"deepgram_realtime_model": "nova-2"}}
+    assert capabilities.cost_per_min(dg, nova2) is None
+
+
+def test_openai_realtime_sends_no_prompt_to_a_url_that_takes_none():
+    config = {"transcription": {"streaming": True, "stream_engine": "openai-realtime",
+                                "realtime_url": "wss://api.mistral.ai/v1/realtime"}}
+    assert capabilities_for(config).stream.vocabulary_hint is None
+
+
+@needs_display
+def test_the_config_keys_and_local_hosts_are_the_apps(monkeypatch):
+    import talktype.app as t
+
+    keys = {e.model_key for e in ENTRIES.values() if e.model_key}
+    keys |= {key for key, _ in capabilities.STREAM_URLS.values()}
+    values = {key: f"wss://localhost/{key}" for key in keys}
+    monkeypatch.setattr(t, "load_config_file", lambda: {"transcription": dict(values)})
+    monkeypatch.setattr(sys, "argv", ["talktype"])
+    config = t.parse_args()
+    for key in keys:
+        assert getattr(config, key) == values[key]
+    monkeypatch.setattr(t, "load_config_file", lambda: {})
+    defaults = t.parse_args()
+    for key, default in capabilities.STREAM_URLS.values():
+        assert getattr(defaults, key) == default
+    for host in capabilities.LOCAL_HOSTS:
+        url = f"http://[{host}]/" if ":" in host else f"http://{host}/"
+        assert t.safe_for_key(url)
+    assert not t.safe_for_key("http://192.168.1.5/")
