@@ -450,34 +450,6 @@ def test_a_stale_language_is_named_after_a_profile_switch(home, capsys):
 def test_a_profile_switch_without_a_set_language_says_nothing_more(home, capsys):
     assert profile_cli.main(["nemotron", "--no-restart"], run=Systemctl()) == 0
     assert len(capsys.readouterr().out.splitlines()) == 1
-def test_whisper_takes_no_region_wherever_it_runs():
-    # Local Devin review on #144: faster-whisper raises on en-GB.
-    for transcription in (
-        {"streaming": True},  # Whisper streams
-        {"streaming": True, "stream_engine": "nemotron"},  # Whisper retries
-        {"streaming": True, "stream_engine": "deepgram-realtime"},
-    ):
-        with pytest.raises(
-            language.LanguageError, match="Whisper takes no region: en, not en-GB"
-        ):
-            language.check(setup(transcription), "en-GB")
-    # No Whisper at all: Deepgram takes regional codes.
-    language.check(
-        setup({"mode": "api", "api_url": "https://api.deepgram.com/v1/listen"}), "en-GB"
-    )
-    language.check(
-        setup(
-            {
-                "streaming": True,
-                "stream_engine": "deepgram-realtime",
-                "final_engine": "api",
-                "api_url": "https://api.deepgram.com/v1/listen",
-            }
-        ),
-        "en-GB",
-    )
-
-
 def test_a_failed_restart_after_none_says_cleared(home, capsys):
     class Failing(Systemctl):
         def __call__(self, cmd, **kwargs):
@@ -504,15 +476,11 @@ def test_a_switch_with_an_unreadable_language_file_says_so(home, capsys):
     assert "language: unknown (" in capsys.readouterr().out.lower()
 
 
-def test_the_retry_engine_counts_only_with_a_retry_key(home, capsys):
-    # Devin review on #144: Deepgram streams en-GB; Whisper only retries.
-    use(home, "deepgram")
-    assert profile_cli.main(["language", "en-GB", "--no-restart"], run=Systemctl()) == 0
-    assert language.read(home) == "en-GB"
-    (home / "config.yaml").write_text(LOCAL + "hotkeys:\n  retry: scroll_lock\n")
-    assert profile_cli.main(["language", "en-GB", "--no-restart"], run=Systemctl()) == 1
-    assert "Whisper takes no region" in capsys.readouterr().err
-    # Whisper streaming refuses it with or without the key.
-    use(home, "german")
-    (home / "config.yaml").write_text(LOCAL)
-    assert profile_cli.main(["language", "en-GB", "--no-restart"], run=Systemctl()) == 1
+def test_regional_codes_are_accepted_for_every_engine_but_nemotrons_slots():
+    # Whisper gets the base (app.whisper_language); Nemotron its base's slot.
+    for transcription in (
+        {"streaming": True},
+        {"streaming": True, "stream_engine": "nemotron"},
+        {"streaming": True, "stream_engine": "deepgram-realtime"},
+    ):
+        language.check(setup(transcription), "en-GB")

@@ -268,3 +268,13 @@ def test_the_retry_entry_is_the_api_with_final_engine_api(home, monkeypatch):
     assert t.engines_in_use().retry.name == "deepgram-api"
     t.config.final_engine = "whisper"
     assert t.engines_in_use().retry.name == "whisper"
+def test_whisper_gets_a_regional_codes_base(home, monkeypatch):
+    # Reviews on #144: faster-whisper refuses en-GB, in every pass and the retry.
+    monkeypatch.setattr(t, "config", t.parse_args(), raising=False)
+    for given, sent in (("en-GB", "en"), ("de", "de"), (None, None), ("", None)):
+        t.config.language = given
+        assert t.whisper_language() == sent
+    source = open(t.__file__, encoding="utf-8").read()
+    assert "language=config.language" not in source.replace(
+        "language=config.language)", ""
+    )

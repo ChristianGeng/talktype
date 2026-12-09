@@ -1531,6 +1531,12 @@ def to_wav(audio: np.ndarray) -> io.BytesIO:
     return wav_buffer
 
 
+def whisper_language() -> str | None:
+    """config.language as faster-whisper takes it: `en` for `en-GB`, which
+    it refuses (#139; Deepgram and the APIs get the code as written)."""
+    return languages.base(config.language) if config.language else None
+
+
 def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = None) -> str:
     """Transcribe audio to text.
 
@@ -1585,7 +1591,7 @@ def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = Non
         wav_buffer.seek(0)
         audio_for_whisper = tail.astype(np.float32)
         segments, _ = whisper_model.transcribe(
-            audio_for_whisper, language=config.language or language, hotwords=hotwords
+            audio_for_whisper, language=whisper_language() or language, hotwords=hotwords
         )
         text = " ".join(seg.text for seg in segments).strip()
 
@@ -2143,7 +2149,7 @@ def transcribe_partial(audio: np.ndarray) -> tuple[list[str], list[float] | None
         return parakeet.transcribe_words(stream_model, audio)
     global stream_language
     segments, info = whisper_model.transcribe(
-        audio.astype(np.float32), language=config.language, beam_size=1, word_timestamps=True,
+        audio.astype(np.float32), language=whisper_language(), beam_size=1, word_timestamps=True,
         hotwords=hotwords,
     )
     if not config.language:
@@ -3451,7 +3457,7 @@ def create_retry_handler(retry_key):
                     # Skip WAV header (44 bytes) and convert to float32
                     audio = np.frombuffer(wav_buffer.read()[44:], dtype=np.int16).astype(np.float32) / 32767
                     segments, _ = whisper_model.transcribe(
-                        audio, language=config.language, hotwords=hotwords
+                        audio, language=whisper_language(), hotwords=hotwords
                     )
                     text = " ".join(seg.text for seg in segments).strip()
                     record_usage("retry", capabilities.ENTRIES["whisper"], len(audio) / SAMPLE_RATE)
