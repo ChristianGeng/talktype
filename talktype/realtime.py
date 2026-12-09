@@ -313,8 +313,9 @@ class Connection:
     client allows it); recv() returns None once the socket is closed.
     """
 
-    def __init__(self, socket):
+    def __init__(self, socket, key: str | None = None):
         self._socket = socket
+        self._key = key  # cut out of a close reason, whatever its form
 
     def send(self, event: dict | bytes):
         """A JSON event as a text message; bytes as a binary one."""
@@ -335,7 +336,7 @@ class Connection:
             raise RealtimeError(f"no answer within {timeout:g} s", timeout=True) from None
         except ConnectionClosedError as e:
             # The server may say why in its close frame (Deepgram: "NET-0001 ...").
-            raise RealtimeError(f"connection lost: {_closed(e)}") from None
+            raise RealtimeError(f"connection lost: {_closed(e, self._key)}") from None
         except Exception as e:
             raise RealtimeError(f"connection lost: {type(e).__name__}") from None
         # A garbled frame may have been the answer finish() waits for:
@@ -367,7 +368,7 @@ class Connection:
         self.close()
 
 
-def _closed(error) -> str:
+def _closed(error, key: str | None = None) -> str:
     """A lost connection's error type, with the close frame's code and
     reason if the server sent one: shortened, key-like runs and control
     characters cut (it goes to the log)."""
@@ -375,7 +376,10 @@ def _closed(error) -> str:
     frame = getattr(error, "rcvd", None)
     if frame is None:
         return name
-    reason = _KEY_LIKE.sub("sk-[redacted]", str(frame.reason or ""))  # OpenAI's form
+    reason = str(frame.reason or "")
+    if key:
+        reason = reason.replace(key, "[redacted]")  # the key sent, in any form
+    reason = _KEY_LIKE.sub("sk-[redacted]", reason)  # OpenAI's form
     reason = clean(_LONG_RUN.sub("[redacted]", reason))[:120].strip()
     return f"{name} ({frame.code}{' ' + reason if reason else ''})"
 
@@ -417,4 +421,4 @@ def connect(url: str, key: str, timeout: float = 10, scheme: str = "Bearer") -> 
         raise RealtimeError(
             f"could not connect to {redacted(url)}: {type(e).__name__}"
         ) from None
-    return Connection(socket)
+    return Connection(socket, key)

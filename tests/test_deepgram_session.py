@@ -636,6 +636,13 @@ def test_a_refused_setting_is_named(rest):
     )
 
 
+def test_a_refusal_that_echoes_the_key_does_not_log_it(rest):
+    rest.answer = Answer(400, body={"err_msg": f"bad key {KEY}"})
+    with pytest.raises(RuntimeError) as error:
+        t.transcribe_api(io.BytesIO(b"RIFF"))
+    assert str(error.value).endswith("answered HTTP 400: bad key [redacted]")
+
+
 def test_a_dictation_without_results_chooses_no_route(api, emacs, monkeypatch):
     chosen = []
     monkeypatch.setattr(t, "choose_route", lambda: chosen.append(1) or "kitty")

@@ -1374,7 +1374,7 @@ def transcribe_deepgram(url: str, wav_buffer: io.BytesIO) -> str:
         raise RuntimeError(f"API refused the key (HTTP {resp.status_code}) from {api_key.describe()}")
     if resp.status_code >= 400:
         # Deepgram says which setting it refused (the query may come from api_url).
-        reason = deepgram.error_message(resp.text)
+        reason = deepgram.error_message(resp.text.replace(api_key.get(), "[redacted]"))
         raise RuntimeError(
             f"API at {redacted(url)} answered HTTP {resp.status_code}" + (f": {reason}" if reason else "")
         )
