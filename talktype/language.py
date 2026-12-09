@@ -23,7 +23,7 @@ from pathlib import Path
 
 import yaml
 
-from talktype import capabilities, numerals
+from talktype import capabilities, engines, numerals
 
 FILE_NAME = "language.yaml"
 AUTO = "auto"
@@ -95,7 +95,10 @@ def write(directory: Path, value: str) -> None:
     temporary = directory / f".{FILE_NAME}.{os.getpid()}"
     try:
         directory.mkdir(parents=True, exist_ok=True)
-        temporary.write_text(f"language: {normalised(value)}\n", encoding="utf-8")
+        # Dumped, so that a code YAML reads as something else stays a
+        # string: Norwegian `no` would read back as false.
+        text = yaml.safe_dump({"language": normalised(value)})
+        temporary.write_text(text, encoding="utf-8")
         os.replace(temporary, file)
     except OSError as e:
         temporary.unlink(missing_ok=True)
@@ -114,16 +117,38 @@ def apply(config: Mapping, override: str | None) -> dict:
     """`config` with the override on top; neither is changed. `auto` unsets
     transcription.language, so the engine detects the language."""
     config = dict(config)
-    if override is None:
-        return config
     trans = config.get("transcription")
-    trans = dict(trans) if isinstance(trans, Mapping) else {}
+    if override is None or not (trans is None or isinstance(trans, Mapping)):
+        return config  # a broken section stays as broken, for its error
+    trans = dict(trans or {})
     if override == AUTO:
         trans.pop("language", None)
     else:
         trans["language"] = override
     config["transcription"] = trans
     return config
+
+
+def installed(extra: str) -> bool:
+    """Whether an engine's extra is installed (tests replace it)."""
+    return engines.installed(extra)
+
+
+def setup_for(config: Mapping) -> capabilities.Setup:
+    """The engines a start with `config` writes with, the extras installed
+    here counted (talktype-profile runs from TalkType's own installation),
+    as app.resolve_engines decides. API keys count as set: the service's
+    environment may differ from this command's. LanguageError if TalkType
+    would not start with it."""
+    trans = config.get("transcription")
+    if trans is not None and not isinstance(trans, Mapping):
+        raise LanguageError(
+            f"transcription must be a mapping, got {type(trans).__name__}"
+        )
+    try:
+        return capabilities.capabilities_for(config, installed=installed)
+    except ValueError as e:
+        raise LanguageError(f"TalkType would not start with this config: {e}") from None
 
 
 def used(setup: capabilities.Setup) -> list[capabilities.Capability]:
@@ -170,6 +195,11 @@ def notes(
     entries = used(setup)
     said = []
     ignoring = [e.label for e in entries if e.languages == ()]
+    if value:
+        # A language set for another profile, say; Nemotron then detects.
+        for entry in entries:
+            if entry.languages and base(value) not in entry.languages:
+                said.append(f"{entry.label} has no {value}: it detects the language")
     if value and ignoring:
         if len(ignoring) == len(entries):
             said.append(f"no effect: {', '.join(ignoring)} detects the language itself")
@@ -208,16 +238,16 @@ def describe(config: Mapping, override: str | None) -> dict:
     """The language of `config` (the profile merged, without the override)
     with `override` on top, for `talktype-profile`: `language` (None: auto),
     `override`, `choices` and `only` (whether only those codes work),
-    `engines`, and `notes`; `error` instead of the engine fields if the
-    config names engines TalkType refuses."""
+    `engines`, and `notes`; `error` instead of the engine fields if
+    TalkType would not start with the config (`setup_for`)."""
     merged = apply(config, override)
     trans = merged.get("transcription") or {}
     value = trans.get("language") if isinstance(trans, Mapping) else None
     value = value if isinstance(value, str) and value.strip() else None
     data = {"language": value, "override": override}
     try:
-        setup = capabilities.capabilities_for(merged)
-    except ValueError as e:
+        setup = setup_for(merged)
+    except LanguageError as e:
         data["error"] = str(e)
         return data
     text = merged.get("text") or {}

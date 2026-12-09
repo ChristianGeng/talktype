@@ -810,7 +810,9 @@ cloud engine, a few with a local model; `--no-restart` skips it).
 `TALKTYPE_PROFILE=none`, config.yaml alone) ignores the file too.
 
 What a language does depends on the engine, so it is checked against the
-engines the active profile uses:
+engines the active profile (`profile.yaml`) runs with here, an engine
+whose extra is missing counted as the one TalkType falls back to; a
+config TalkType would not start with is refused:
 
 - **Nemotron** takes only the languages it has a slot for (en, de, fr,
   es, …; `en-GB` counts as `en`); another code is refused.
@@ -831,6 +833,13 @@ start-up lines show it too:
 Language: de (set by talktype-profile language)
 Language: auto-detect (set by talktype-profile language; Deepgram Nova-3 gets multi; numbers as digits off: they need en or de set)
 ```
+
+The language stays when you switch profiles. If the new profile's engine
+can't take it (a Nemotron profile after `language yue`), Nemotron detects
+the language, and both the switch and the start-up line say so
+(`Nemotron has no yue: it detects the language`); set another language or
+`none`. `language` is a command word, so a profile named `language` is
+chosen with `talktype-profile use language`.
 
 `talktype-usage` prices the dictations with this language as well. In
 Emacs, `M-x talktype-set-language` and `talktype-toggle-language` do the

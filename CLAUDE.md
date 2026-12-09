@@ -192,8 +192,10 @@ loads neither pynput, sounddevice nor X11
   `language [CODE]` shows or sets the dictation language (#139):
   `language_info` (also in the listing and its JSON) and `set_language`
   read config.yaml and the profile profile.yaml links to through
-  `usage.load_config` (not `$TALKTYPE_PROFILE`: the service's profile).
-  Imports no app, pynput or sounddevice (`tests/test_package_imports.py`),
+  `usage.load_config` (not `$TALKTYPE_PROFILE`: the service's profile);
+  after a profile switch it prints the set language's line. Imports
+  `usage` (with `balance` and `apikey`) and `language`, but no app,
+  pynput or sounddevice (`tests/test_package_imports.py`),
   so it runs beside a running TalkType; the instance lock is the app's.
 - **`talktype/language.py`** — the [dictation
   language](README.md#dictation-language) on top of the profile (#139):
@@ -201,9 +203,12 @@ loads neither pynput, sounddevice nor X11
   (`language: CODE` or `auto`), `apply` (merged after the profile by
   `load_config_file()` in `talktype/app.py` and by `usage.load_config`;
   `auto` unsets `transcription.language`; neither reads it with the
-  profile `none`), and, from `capabilities`, `check` (Nemotron's codes
+  profile `none`), and, from `capabilities`, `setup_for` (the engines a
+  start runs, the installed extras counted through `installed`, which
+  `tests/test_language.py` replaces), `check` (Nemotron's codes
   only), `choices` (what Emacs offers), `notes` (Parakeet ignores it,
-  Deepgram's `multi`, numbers off without en/de) and `line`, the
+  Nemotron has no slot for a stale code, Deepgram's `multi`, numbers off
+  without en/de) and `line`, the
   `Language:` start-up line (`language_line()` in the app). The app's
   global `language_override` holds what the file said.
 - **`talktype/engines.py`** — which engines run (`choose`): a configured

@@ -1122,3 +1122,13 @@ Return the messages it showed, once the process has ended."
 (ert-deftest talktype-test-language-cycle-default-is-english-and-german ()
   (should (equal (eval (car (get 'talktype-language-cycle 'standard-value)))
                  '("en" "de"))))
+
+;; Devin review on #144: the CLI stores codes normalised.
+(ert-deftest talktype-test-next-language-matches-codes-as-stored ()
+  (let ((talktype-language-cycle '("EN" "de")))
+    (should (equal (talktype--next-language "en") "de"))
+    (should (equal (talktype--next-language "de") "EN")))
+  (let ((talktype-language-cycle '("en_GB" "de" "AUTO")))
+    (should (equal (talktype--next-language "en-GB") "de"))
+    (should (equal (talktype--next-language "de") "AUTO"))
+    (should (equal (talktype--next-language nil) "en_GB"))))

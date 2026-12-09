@@ -623,10 +623,19 @@ which restarts TalkType's service if it is running."
                    talktype-profile-command (error-message-string err)))))
   (message "TalkType: setting the language to %s..." code))
 
+(defun talktype--language-key (code)
+  "CODE as compared: lower case, `_' as `-' (\"EN_gb\" is \"en-gb\")."
+  (subst-char-in-string ?_ ?- (downcase code)))
+
 (defun talktype--next-language (current)
   "The language after CURRENT in `talktype-language-cycle'.
-The first one if CURRENT (a code, or nil for auto-detect) is not in it."
-  (let ((rest (cdr (member (or current "auto") talktype-language-cycle))))
+The first one if CURRENT (a code, or nil for auto-detect) is not in it.
+Codes are compared as `talktype-profile' stores them, so \"EN\" in the
+cycle matches the stored \"en\"."
+  (let* ((key (talktype--language-key (or current "auto")))
+         (rest (cdr (seq-drop-while
+                     (lambda (code) (not (equal (talktype--language-key code) key)))
+                     talktype-language-cycle))))
     (or (car rest) (car talktype-language-cycle))))
 
 ;;;###autoload

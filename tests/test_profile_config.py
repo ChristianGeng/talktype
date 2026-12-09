@@ -236,3 +236,25 @@ def test_the_start_up_line_says_parakeet_ignores_it(home, monkeypatch, capsys):
     t.config.final_engine = "parakeet"  # what resolve_engines makes of it
     t.print_banner()
     assert "Language: en (no effect: Parakeet detects the language itself)" in capsys.readouterr().out
+def test_the_language_flag_equal_to_the_file_is_not_called_an_override(
+    home, monkeypatch, capsys
+):
+    # Claude review on #144: --language de with language.yaml de.
+    (home / "language.yaml").write_text("language: de\n")
+    for argv in (
+        ["talktype", "--language", "de"],
+        ["talktype", "-l", "de"],
+        ["talktype", "--language=de"],
+    ):
+        monkeypatch.setattr(sys, "argv", argv)
+        monkeypatch.setattr(t, "config", t.parse_args(), raising=False)
+        t.print_banner()
+        assert "Language: de\n" in capsys.readouterr().out
+
+
+def test_the_start_up_line_says_when_nemotron_has_no_slot(home, monkeypatch, capsys):
+    # Devin review on #144: yue set for Whisper, then a Nemotron profile.
+    (home / "language.yaml").write_text("language: yue\n")
+    monkeypatch.setattr(t, "config", t.parse_args(), raising=False)  # BASE: nemotron
+    t.print_banner()
+    assert "Nemotron has no yue: it detects the language" in capsys.readouterr().out

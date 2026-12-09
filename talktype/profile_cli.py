@@ -28,7 +28,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from talktype import capabilities, profiles, usage
+from talktype import profiles, usage
 from talktype import language as languages
 
 SERVICE = "talktype"
@@ -178,7 +178,7 @@ def language_info(directory: Path) -> dict:
     try:
         override = languages.read(directory)
         # The service's profile: profile.yaml, whatever $TALKTYPE_PROFILE says.
-        config = usage.load_config(directory, environ={}, language_override=False)
+        config = usage.load_config(directory, environ={}, with_language=False)
     except (languages.LanguageError, ValueError) as e:
         return {"language": None, "override": None, "error": str(e)}
     return languages.describe(config, override)
@@ -186,14 +186,13 @@ def language_info(directory: Path) -> dict:
 
 def language_text(info: dict) -> str:
     """`language: de (set by talktype-profile language; ...)`."""
-    if info.get("error") and "engines" not in info:
-        return f"language: unknown ({info['error']})"
+    if info.get("error"):
+        # One line in the listing: an engine error goes on with how to install.
+        return f"language: unknown ({info['error'].splitlines()[0]})"
     parts = []
     if info.get("override") is not None:
         parts.append("set by talktype-profile language")
     parts.extend(info.get("notes") or [])
-    if info.get("error"):
-        parts.append(info["error"])
     shown = info.get("language") or "auto-detect"
     return f"language: {shown}" + (f" ({'; '.join(parts)})" if parts else "")
 
@@ -209,14 +208,11 @@ def set_language(directory: Path, value: str) -> dict:
         return language_info(directory)
     try:
         value = languages.normalised(value)
-        config = usage.load_config(directory, environ={}, language_override=False)
+        config = usage.load_config(directory, environ={}, with_language=False)
     except (languages.LanguageError, ValueError) as e:
         raise SwitchError(str(e)) from None
     try:
-        setup = capabilities.capabilities_for(languages.apply(config, value))
-    except ValueError as e:
-        raise SwitchError(f"the config names engines TalkType refuses: {e}") from None
-    try:
+        setup = languages.setup_for(languages.apply(config, value))
         languages.check(setup, value)
         languages.write(directory, value)
     except languages.LanguageError as e:
@@ -231,7 +227,7 @@ def language_command(
     if len(words) == 1:
         info = language_info(directory)
         print(json.dumps(info) if as_json else language_text(info))
-        if info.get("error") and "engines" not in info:
+        if info.get("error"):
             if as_json:  # for Emacs, which shows stderr on failure
                 print(f"talktype-profile: {info['error']}", file=sys.stderr)
             return 1
@@ -444,6 +440,12 @@ def main(argv=None, run=subprocess.run) -> int:
         print(f"talktype-profile: {e}", file=sys.stderr)
         return 1
     print(f"Profile: {current}. {note}")
+    # The language set with `language CODE` stays across profiles (#139):
+    # say what it does with this one's engines.
+    info = language_info(directory)
+    if info.get("override") is not None:
+        text = language_text(info)
+        print(text[0].upper() + text[1:])
     return 0
 
 

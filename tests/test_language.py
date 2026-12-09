@@ -216,7 +216,7 @@ def test_the_override_goes_on_top_of_the_profile(home):
     language.write(home, "auto")
     assert "language" not in usage.load_config(home, environ={})["transcription"]
     assert (
-        usage.load_config(home, environ={}, language_override=False)["transcription"][
+        usage.load_config(home, environ={}, with_language=False)["transcription"][
             "language"
         ]
         == "de"
@@ -290,7 +290,7 @@ def test_a_bad_code_is_refused(home, capsys):
 def test_a_config_with_unknown_engines_refuses(home, capsys):
     use(home, "broken")
     assert profile_cli.main(["language", "de"], run=Systemctl()) == 1
-    assert "refuses" in capsys.readouterr().err
+    assert "TalkType would not start" in capsys.readouterr().err
     assert language.read(home) is None
 
 
@@ -385,3 +385,69 @@ def test_a_profile_named_language_is_still_reachable_with_use(home, capsys):
 def test_too_many_words_are_a_usage_error(home):
     with pytest.raises(SystemExit):
         profile_cli.main(["language", "de", "en"], run=Systemctl())
+# --- review round 1 on #144
+
+
+@pytest.fixture(autouse=True)
+def every_extra_installed(monkeypatch):
+    """The configured engines run, whatever extras this venv has."""
+    monkeypatch.setattr(language, "installed", lambda extra: True)
+
+
+def test_norwegian_survives_the_round_trip(tmp_path):
+    # Devin review: `language: no` reads back as false.
+    language.write(tmp_path, "no")
+    assert language.read(tmp_path) == "no"
+    language.write(tmp_path, "on")
+    assert language.read(tmp_path) == "on"
+
+
+def test_a_missing_extra_is_checked_as_the_fallback_runs(home, capsys, monkeypatch):
+    # Devin review: without the nemotron extra, Whisper streams; yue is fine.
+    use(home, "nemotron")
+    monkeypatch.setattr(language, "installed", lambda extra: extra == "local")
+    assert profile_cli.main(["language", "yue", "--no-restart"], run=Systemctl()) == 0
+    assert language.read(home) == "yue"
+    monkeypatch.setattr(language, "installed", lambda extra: True)
+    assert profile_cli.main(["language", "yue", "--no-restart"], run=Systemctl()) == 1
+
+
+def test_no_whisper_at_all_is_refused_as_talktype_would_not_start(
+    home, capsys, monkeypatch
+):
+    monkeypatch.setattr(language, "installed", lambda extra: False)
+    assert profile_cli.main(["language", "de"], run=Systemctl()) == 1
+    assert "TalkType would not start" in capsys.readouterr().err
+
+
+def test_a_transcription_that_is_no_mapping_keeps_the_listing(home, capsys):
+    # Devin review: transcription: local raised AttributeError.
+    (home / "config.yaml").write_text("transcription: local\n")
+    assert profile_cli.main(["--json"], run=Systemctl()) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert (
+        data["profiles"]
+        and "transcription must be a mapping" in data["language"]["error"]
+    )
+    assert profile_cli.main(["language", "de"], run=Systemctl()) == 1
+    assert "transcription must be a mapping" in capsys.readouterr().err
+    assert language.apply({"transcription": "local"}, "de") == {
+        "transcription": "local"
+    }
+
+
+def test_a_stale_language_is_named_after_a_profile_switch(home, capsys):
+    # Devin review: yue set for Whisper, then a Nemotron profile.
+    assert profile_cli.main(["language", "yue", "--no-restart"], run=Systemctl()) == 0
+    capsys.readouterr()
+    assert profile_cli.main(["nemotron", "--no-restart"], run=Systemctl()) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "Profile: nemotron. Not restarted: restart TalkType to apply it.",
+        "Language: yue (set by talktype-profile language; Nemotron has no yue: "
+        "it detects the language; numbers as digits off: they need en or de)",
+    ]
+
+
+def test_a_profile_switch_without_a_set_language_says_nothing_more(home, capsys):
+    assert profile_cli.main(["nemotron", "--no-restart"], run=Systemctl()) == 0
+    assert len(capsys.readouterr().out.splitlines()) == 1

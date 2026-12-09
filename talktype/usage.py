@@ -500,12 +500,12 @@ def load_config(
     directory: Path | None = None,
     environ: Mapping[str, str] = os.environ,
     profile: str | None = None,
-    language_override: bool = True,
+    with_language: bool = True,
 ) -> dict:
     """config.yaml with the profile merged, as the app reads them:
     `profile` (--profile: a path, or `none`), else $TALKTYPE_PROFILE, else
     profile.yaml if present, then language.yaml (#139) unless the profile
-    is `none` or `language_override` is False. ValueError if one can't be
+    is `none` or `with_language` is False. ValueError if one can't be
     read."""
     directory = directory or config_dir()
     config: dict = {}
@@ -530,7 +530,7 @@ def load_config(
         raise ValueError(f"profile {profile_path} does not exist")
     if profile:
         config = profiles.merge(config, profile.data)
-    if not language_override:
+    if not with_language:
         return config
     try:
         return languages.apply(config, languages.read(directory))
