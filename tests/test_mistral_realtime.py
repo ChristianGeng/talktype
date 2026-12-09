@@ -185,3 +185,10 @@ def test_control_characters_in_an_error_become_spaces():
     tr = m.Transcript()
     tr.feed({"type": "error", "error": {"message": "bad\x1b[2Jthing\n", "code": "x\x07"}})
     assert tr.error == "bad [2Jthing  (x )"
+
+
+def test_done_before_the_end_of_the_audio_stays_done():
+    tr = m.Transcript()
+    tr.handle(done("Ended by the server."))
+    tr.committing()
+    assert tr.done()

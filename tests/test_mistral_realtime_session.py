@@ -545,11 +545,16 @@ def test_the_delay_is_configurable(monkeypatch):
 @pytest.mark.parametrize("value", [0, 100, 1280, True, 480.5])
 def test_a_delay_the_api_refuses_is_a_config_error(monkeypatch, capsys, value):
     with pytest.raises(SystemExit):
-        parse(monkeypatch, {"mistral_realtime_delay_ms": value})
+        parse(monkeypatch, {"stream_engine": "mistral-realtime", "mistral_realtime_delay_ms": value})
     assert (
         "transcription.mistral_realtime_delay_ms must be 80 to 1200 in steps of 80"
         in capsys.readouterr().err
     )
+
+
+def test_the_delay_is_not_checked_for_another_engine(monkeypatch):
+    args = parse(monkeypatch, {"stream_engine": "whisper", "mistral_realtime_delay_ms": 600})
+    assert args.stream_engine == "whisper"
 
 
 @pytest.mark.parametrize("key", ["mistral_realtime_url", "mistral_realtime_model"])

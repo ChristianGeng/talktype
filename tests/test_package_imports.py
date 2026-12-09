@@ -26,6 +26,8 @@ ENGINE = (
     "talktype.engines",
     "talktype.numerals",
     "talktype.replacements",
+    "talktype.realtime",
+    "talktype.mistral_realtime",
     # talktype-profile runs beside a running TalkType (#125).
     "talktype.profile_cli",
 )

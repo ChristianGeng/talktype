@@ -718,7 +718,11 @@ Examples:
         if not safe:
             # The key goes with the connection: wss, or ws to this machine.
             parser.error(f"transcription.{key} must be a wss:// URL (ws:// only to this machine)")
-    if not mistral_realtime.valid_delay(args.mistral_realtime_delay_ms):
+    # Checked only when used, like the URL: a profile with another engine
+    # must not fail on it.
+    if args.stream_engine == "mistral-realtime" and not mistral_realtime.valid_delay(
+        args.mistral_realtime_delay_ms
+    ):
         parser.error(
             "transcription.mistral_realtime_delay_ms must be 80 to 1200 in steps of 80, "
             f"or 2400, got {args.mistral_realtime_delay_ms!r}"

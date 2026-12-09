@@ -148,8 +148,10 @@ class Transcript:
         return "".join(text for text, _ in self.feed(event))
 
     def committing(self):
-        """input_audio.end was sent; done() waits for transcription.done."""
-        self.final_commit = "sent"
+        """input_audio.end was sent; done() waits for transcription.done,
+        unless it came already (the server ended the session first)."""
+        if self.final_commit != "answered":
+            self.final_commit = "sent"
 
     def done(self) -> bool:
         return self.final_commit == "answered"
