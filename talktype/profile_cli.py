@@ -11,6 +11,10 @@ user service if it is running, so the new profile applies.
     talktype-profile use NAME        switch to profiles/NAME.yaml
     talktype-profile NAME            the same
     talktype-profile none            remove the link: config.yaml alone
+    talktype-profile language        the language in use (--json: and choices)
+    talktype-profile language CODE   set it on top of the profile (#139):
+                                     de, en, en-GB, ...; auto: detect it;
+                                     none: the profile's or config's again
 
 No app, pynput, sounddevice or X11 imports: it runs beside a running
 TalkType (whose single-instance lock only `talktype.app.main` takes) and
@@ -24,7 +28,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from talktype import profiles
+from talktype import capabilities, profiles, usage
+from talktype import language as languages
 
 SERVICE = "talktype"
 # No profile: `none`, `off`, `use none`, `use off`. A profile with one of
@@ -166,6 +171,88 @@ def active(directory: Path) -> tuple[str | None, str]:
     return None, "none"
 
 
+def language_info(directory: Path) -> dict:
+    """The language TalkType starts with (#139), as `language.describe`
+    gives it, for the profile profile.yaml links to; `error` if the config,
+    the profile or language.yaml can't be read."""
+    try:
+        override = languages.read(directory)
+        # The service's profile: profile.yaml, whatever $TALKTYPE_PROFILE says.
+        config = usage.load_config(directory, environ={}, language_override=False)
+    except (languages.LanguageError, ValueError) as e:
+        return {"language": None, "override": None, "error": str(e)}
+    return languages.describe(config, override)
+
+
+def language_text(info: dict) -> str:
+    """`language: de (set by talktype-profile language; ...)`."""
+    if info.get("error") and "engines" not in info:
+        return f"language: unknown ({info['error']})"
+    parts = []
+    if info.get("override") is not None:
+        parts.append("set by talktype-profile language")
+    parts.extend(info.get("notes") or [])
+    if info.get("error"):
+        parts.append(info["error"])
+    shown = info.get("language") or "auto-detect"
+    return f"language: {shown}" + (f" ({'; '.join(parts)})" if parts else "")
+
+
+def set_language(directory: Path, value: str) -> dict:
+    """Store `value` (a code, auto, or none to remove the override) once
+    the engines of the active profile take it; the language info after."""
+    if value.strip().lower() in languages.CLEAR:
+        try:
+            languages.clear(directory)
+        except languages.LanguageError as e:
+            raise SwitchError(str(e)) from None
+        return language_info(directory)
+    try:
+        value = languages.normalised(value)
+        config = usage.load_config(directory, environ={}, language_override=False)
+    except (languages.LanguageError, ValueError) as e:
+        raise SwitchError(str(e)) from None
+    try:
+        setup = capabilities.capabilities_for(languages.apply(config, value))
+    except ValueError as e:
+        raise SwitchError(f"the config names engines TalkType refuses: {e}") from None
+    try:
+        languages.check(setup, value)
+        languages.write(directory, value)
+    except languages.LanguageError as e:
+        raise SwitchError(str(e)) from None
+    return language_info(directory)
+
+
+def language_command(
+    directory: Path, words: list[str], as_json: bool, no_restart: bool, run
+) -> int:
+    """`language` (show it) or `language CODE` (set it, then restart)."""
+    if len(words) == 1:
+        info = language_info(directory)
+        print(json.dumps(info) if as_json else language_text(info))
+        if info.get("error") and "engines" not in info:
+            if as_json:  # for Emacs, which shows stderr on failure
+                print(f"talktype-profile: {info['error']}", file=sys.stderr)
+            return 1
+        return 0
+    try:
+        info = set_language(directory, words[1])
+        if no_restart:
+            note = "Not restarted: restart TalkType to apply it."
+        else:
+            note = restart(run, "the language is set")
+    except SwitchError as e:
+        print(f"talktype-profile: {e}", file=sys.stderr)
+        return 1
+    if as_json:
+        print(json.dumps({**info, "restart": note}))
+    else:
+        text = language_text(info)
+        print(text[0].upper() + text[1:] + f". {note}")
+    return 0
+
+
 def listing(directory: Path) -> dict:
     name, state = active(directory)
     names = available(directory)
@@ -174,6 +261,7 @@ def listing(directory: Path) -> dict:
         "state": state,
         "profiles": names,
         "groups": groups(names),
+        "language": language_info(directory),
     }
 
 
@@ -188,7 +276,7 @@ def show(directory: Path, as_json: bool) -> str:
         head = f"active: {name!r} (missing)"
     else:
         head = f"active: {name or 'none'}"
-    lines = [head]
+    lines = [head, language_text(data["language"])]
     for folder, names in data["groups"].items():
         if folder:
             lines.append(f"{folder}/")
@@ -242,8 +330,10 @@ def remove(directory: Path) -> None:
         raise SwitchError(f"can't remove {link}: {e.strerror or e}") from None
 
 
-def restart(run=subprocess.run) -> str:
-    """Restart the service if it is running; what happened, as a sentence."""
+def restart(run=subprocess.run, done_what: str = "the profile is switched") -> str:
+    """Restart the service if it is running; what happened, as a sentence.
+
+    `done_what` starts the errors: what was changed before the restart."""
     try:
         asked = run(
             ["systemctl", "--user", "is-active", SERVICE],
@@ -255,7 +345,7 @@ def restart(run=subprocess.run) -> str:
         return "No systemd: restart TalkType to apply it."
     except subprocess.TimeoutExpired:
         raise SwitchError(
-            "the profile is switched, but systemd did not say whether TalkType runs"
+            f"{done_what}, but systemd did not say whether TalkType runs"
         ) from None
     state = (asked.stdout or "").strip()
     if state in STOPPED:
@@ -263,8 +353,7 @@ def restart(run=subprocess.run) -> str:
     if state not in RUNNING:
         detail = (asked.stderr or "").strip() or state or f"exit {asked.returncode}"
         raise SwitchError(
-            "the profile is switched, but systemd did not say whether TalkType "
-            f"runs: {detail}"
+            f"{done_what}, but systemd did not say whether TalkType runs: {detail}"
         )
     try:
         done = run(
@@ -276,17 +365,15 @@ def restart(run=subprocess.run) -> str:
         )
     except subprocess.TimeoutExpired:
         raise SwitchError(
-            f"the profile is switched, but restarting TalkType did not finish in {RESTART_TIMEOUT_S} s; "
+            f"{done_what}, but restarting TalkType did not finish in {RESTART_TIMEOUT_S} s; "
             "systemd may still complete it"
         ) from None
     except OSError as e:
-        raise SwitchError(
-            f"the profile is switched, but restarting TalkType failed: {e}"
-        ) from None
+        raise SwitchError(f"{done_what}, but restarting TalkType failed: {e}") from None
     if done.returncode != 0:
         detail = (done.stderr or "").strip()
         raise SwitchError(
-            "the profile is switched, but restarting TalkType failed"
+            f"{done_what}, but restarting TalkType failed"
             + (f": {detail}" if detail else "")
         )
     return "TalkType restarted."
@@ -300,15 +387,22 @@ def parser() -> argparse.ArgumentParser:
         "or switch to one: link ~/.config/talktype/profile.yaml to it and "
         "restart the talktype user service if it is running.",
         epilog="Forms: (nothing) or list; use NAME, or just NAME; none (or off) "
-        "for config.yaml alone.",
+        "for config.yaml alone; language to show the dictation language, "
+        "language CODE (de, en, en-GB, ...) to set it on top of the profile, "
+        "language auto to let the engine detect it, language none to use the "
+        "profile's or config's again.",
     )
     p.add_argument(
-        "words", nargs="*", metavar="COMMAND", help="list, use NAME, NAME or none"
+        "words",
+        nargs="*",
+        metavar="COMMAND",
+        help="list, use NAME, NAME, none, language or language CODE",
     )
     p.add_argument(
         "--json",
         action="store_true",
-        help="list as JSON: active, state, profiles, groups",
+        help="list as JSON: active, state, profiles, groups, language; "
+        "with language: language, override, choices, only, engines, notes",
     )
     p.add_argument(
         "--no-restart",
@@ -326,9 +420,11 @@ def main(argv=None, run=subprocess.run) -> int:
     if words in ([], ["list"]):
         print(show(directory, args.json))
         return 0
+    if words[0] == "language" and len(words) <= 2:
+        return language_command(directory, words, args.json, args.no_restart, run)
     if len(words) == 2 and words[0] == "use":
         name = words[1]
-    elif len(words) == 1 and words[0] not in ("use", "list"):
+    elif len(words) == 1 and words[0] not in ("use", "list", "language"):
         name = words[0]
     else:
         if words[0] == "use" and len(words) == 1:

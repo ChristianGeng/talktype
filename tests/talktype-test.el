@@ -1000,3 +1000,125 @@ Return the messages it showed, once the process has ended."
     (should (= (length (buffer-list)) before))))
 
 ;;; talktype-test.el ends here
+
+;;; Language (#139)
+
+(ert-deftest talktype-test-language-reads-the-json ()
+  (talktype-test--listing
+      "{\"language\": \"de\", \"override\": \"de\", \"choices\": [\"de\", \"en\"], \"only\": true, \"engines\": [\"Nemotron\"], \"notes\": []}"
+    (let ((talktype-profile-command "my-profile"))
+      (let ((data (talktype--language)))
+        (should (equal (alist-get 'language data) "de"))
+        (should (eq (alist-get 'only data) t)))
+      (should (equal calls '(("my-profile" "language" "--json")))))))
+
+(ert-deftest talktype-test-language-failure-names-the-arguments ()
+  (cl-letf (((symbol-function 'call-process)
+             (lambda (_program _infile destination _display &rest _args)
+               (with-temp-file (cadr destination) (insert "bad file"))
+               1)))
+    (should (equal (cadr (should-error (talktype--language) :type 'user-error))
+                   "TalkType: talktype-profile language --json failed (1): bad file"))))
+
+(ert-deftest talktype-test-read-language-offers-what-the-engine-takes ()
+  (talktype-test--listing
+      "{\"language\": \"de\", \"override\": \"de\", \"choices\": [\"de\", \"en\"], \"only\": true}"
+    (let* (seen
+           (completing-read-function
+            (lambda (prompt collection _pred require-match _init _hist default &rest _)
+              (setq seen (list prompt collection require-match default
+                               (mapcar (plist-get completion-extra-properties
+                                                  :annotation-function)
+                                       collection)))
+              "en")))
+      (should (equal (talktype--read-language) "en"))
+      (should (equal seen
+                     '("TalkType language (active: de, set here): "
+                       ("auto" "de" "en" "none") t "de"
+                       ("  (the engine detects it)" "  (active)" nil
+                        "  (the profile's or config's language)")))))))
+
+(ert-deftest talktype-test-read-language-allows-any-code-when-the-engine-does ()
+  (talktype-test--listing
+      "{\"language\": null, \"override\": null, \"choices\": [\"de\"], \"only\": false}"
+    (let* (seen
+           (completing-read-function
+            (lambda (prompt _collection _pred require-match _init _hist default &rest _)
+              (setq seen (list prompt require-match default))
+              "yue")))
+      (should (equal (talktype--read-language) "yue"))
+      (should (equal seen '("TalkType language (active: auto): " nil "auto"))))))
+
+(ert-deftest talktype-test-set-language-runs-the-command-in-the-background ()
+  (let ((talktype-profile-command "my-profile")
+        args)
+    (cl-letf (((symbol-function 'make-process)
+               (lambda (&rest plist) (setq args plist) nil))
+              ((symbol-function 'message) #'ignore))
+      (talktype-set-language "de"))
+    (should (equal (plist-get args :command) '("my-profile" "language" "de")))
+    (should (eq (plist-get args :sentinel) #'talktype--profile-sentinel))
+    (should (plist-get args :noquery))
+    (kill-buffer (plist-get args :buffer))))
+
+(ert-deftest talktype-test-set-language-refuses-an-empty-code ()
+  (cl-letf (((symbol-function 'make-process)
+             (lambda (&rest _) (error "Must not run"))))
+    (should-error (talktype-set-language "") :type 'user-error)))
+
+(ert-deftest talktype-test-set-language-reports-a-missing-command ()
+  (let ((talktype-profile-command "talktype-profile-does-not-exist")
+        (before (length (buffer-list))))
+    (should-error (talktype-set-language "de") :type 'user-error)
+    (should (= (length (buffer-list)) before))))
+
+(ert-deftest talktype-test-set-language-shows-the-commands-output ()
+  (let* ((file (make-temp-file "talktype-profile-" nil ".sh"
+                               "#!/bin/sh\necho \"Language: $2. TalkType restarted.\"\n"))
+         (talktype-profile-command file)
+         (messages nil)
+         process)
+    (unwind-protect
+        (progn
+          (set-file-modes file #o700)
+          (cl-letf* ((make (symbol-function 'make-process))
+                     ((symbol-function 'make-process)
+                      (lambda (&rest args) (setq process (apply make args))))
+                     ((symbol-function 'message)
+                      (lambda (format-string &rest args)
+                        (push (apply #'format format-string args) messages))))
+            (talktype-set-language "de")
+            (while (process-live-p process)
+              (accept-process-output process 0.1))
+            (accept-process-output nil 0.1)))
+      (delete-file file))
+    (should (equal (nreverse messages)
+                   '("TalkType: setting the language to de..."
+                     "TalkType: Language: de. TalkType restarted.")))))
+
+(ert-deftest talktype-test-next-language-cycles ()
+  (let ((talktype-language-cycle '("en" "de")))
+    (should (equal (talktype--next-language "en") "de"))
+    (should (equal (talktype--next-language "de") "en"))
+    (should (equal (talktype--next-language "fr") "en"))
+    (should (equal (talktype--next-language nil) "en")))
+  (let ((talktype-language-cycle '("en" "de" "auto")))
+    (should (equal (talktype--next-language "de") "auto"))
+    (should (equal (talktype--next-language nil) "en"))))
+
+(ert-deftest talktype-test-toggle-language-sets-the-next-one ()
+  (talktype-test--listing "{\"language\": \"en\", \"override\": null}"
+    (let ((talktype-language-cycle '("en" "de"))
+          set)
+      (cl-letf (((symbol-function 'talktype-set-language)
+                 (lambda (code) (setq set code))))
+        (talktype-toggle-language))
+      (should (equal set "de")))))
+
+(ert-deftest talktype-test-toggle-language-refuses-an-empty-cycle ()
+  (let ((talktype-language-cycle nil))
+    (should-error (talktype-toggle-language) :type 'user-error)))
+
+(ert-deftest talktype-test-language-cycle-default-is-english-and-german ()
+  (should (equal (eval (car (get 'talktype-language-cycle 'standard-value)))
+                 '("en" "de"))))

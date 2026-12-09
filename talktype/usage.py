@@ -38,6 +38,7 @@ from pathlib import Path
 import yaml
 
 from talktype import apikey, balance, capabilities, profiles
+from talktype import language as languages
 
 FILE_NAME = "usage.jsonl"
 KINDS = ("stream", "final", "retry")
@@ -499,10 +500,13 @@ def load_config(
     directory: Path | None = None,
     environ: Mapping[str, str] = os.environ,
     profile: str | None = None,
+    language_override: bool = True,
 ) -> dict:
     """config.yaml with the profile merged, as the app reads them:
     `profile` (--profile: a path, or `none`), else $TALKTYPE_PROFILE, else
-    profile.yaml if present. ValueError if either can't be read."""
+    profile.yaml if present, then language.yaml (#139) unless the profile
+    is `none` or `language_override` is False. ValueError if one can't be
+    read."""
     directory = directory or config_dir()
     config: dict = {}
     path = directory / "config.yaml"
@@ -524,7 +528,14 @@ def load_config(
     if profile is None and chosen:
         # Named, as for talktype: a missing one is an error, not no profile.
         raise ValueError(f"profile {profile_path} does not exist")
-    return profiles.merge(config, profile.data) if profile else config
+    if profile:
+        config = profiles.merge(config, profile.data)
+    if not language_override:
+        return config
+    try:
+        return languages.apply(config, languages.read(directory))
+    except languages.LanguageError as e:
+        raise ValueError(str(e)) from None
 
 
 def providers_in_use(config: Mapping) -> set[str]:

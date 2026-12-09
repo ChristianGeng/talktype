@@ -35,6 +35,8 @@ ENGINE = (
     # talktype-usage too (#138).
     "talktype.balance",
     "talktype.usage",
+    # talktype-profile language (#139).
+    "talktype.language",
 )
 
 

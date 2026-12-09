@@ -50,6 +50,7 @@ from talktype import autostop
 from talktype import capabilities
 from talktype import deepgram
 from talktype import engines
+from talktype import language as languages
 from talktype import mistral_realtime
 from talktype import nemotron
 from talktype import numerals
@@ -321,6 +322,9 @@ CONFIG_PATH = Path.home() / ".config" / "talktype" / "config.yaml"
 # Merged on top of the config: usually a symlink to one of several profiles.
 PROFILE_PATH = CONFIG_PATH.with_name("profile.yaml")
 active_profile: str | None = None  # the profile's name, for the start-up lines
+# language.yaml's language (a code or auto), set by `talktype-profile
+# language` on top of the profile (#139); None without one.
+language_override: str | None = None
 
 
 def profile_path() -> tuple[Path | None, bool]:
@@ -343,7 +347,7 @@ def profile_path() -> tuple[Path | None, bool]:
 
 def load_config_file() -> dict:
     """Load config from YAML file if it exists, with the profile on top."""
-    global active_profile
+    global active_profile, language_override
     config = {}
     if CONFIG_PATH.exists():
         try:
@@ -354,8 +358,9 @@ def load_config_file() -> dict:
         except Exception:
             pass
     active_profile = None
+    language_override = None
     path, named = profile_path()
-    if path is None:
+    if path is None:  # config.yaml alone: no language.yaml either
         return config
     # --help still shows the help with a broken profile, after the error.
     wants_help = any(arg in ("-h", "--help") for arg in sys.argv[1:])
@@ -363,15 +368,17 @@ def load_config_file() -> dict:
         profile = profiles.read(path, CONFIG_PATH.with_name("profiles"))
         if profile is None and named:
             raise profiles.ProfileError(f"profile {path} does not exist")
-    except profiles.ProfileError as e:
+        override = languages.read(CONFIG_PATH.parent)
+    except (profiles.ProfileError, languages.LanguageError) as e:
         print(f"Config error: {e}")
         if wants_help:
             return config
         sys.exit(1)
-    if profile is None:
-        return config
-    active_profile = profile.name
-    return profiles.merge(config, profile.data)
+    if profile is not None:
+        active_profile = profile.name
+        config = profiles.merge(config, profile.data)
+    language_override = override
+    return languages.apply(config, override)
 
 
 # === Argument Parsing ===
@@ -3751,6 +3758,37 @@ def resolve_engines(failed: dict[str, str] | None = None) -> str | None:
     return choice.warning
 
 
+def engines_in_use() -> capabilities.Setup | None:
+    """The engines the started config writes with, as capabilities sees
+    them (for the language line); None if they can't be told."""
+    try:
+        api = getattr(config, "api", None)
+        if api:
+            entry = capabilities.for_api(api)
+            return capabilities.Setup(None, entry, entry, config.language)
+        stream = None
+        if config.stream:
+            stream = capabilities.entry(config.stream_engine, {}, api_endpoint())
+        final = None
+        if not (config.stream and config.stream_engine in engines.NATIVE):
+            final = capabilities.entry(config.final_engine or "whisper", {}, api_endpoint())
+        return capabilities.Setup(stream, final, final or capabilities.ENTRIES["whisper"], config.language)
+    except (AttributeError, KeyError):
+        return None
+
+
+def language_line() -> str:
+    """`Language: de (...)`: the language in use, whether talktype-profile
+    set it, and what it does with these engines (#139)."""
+    language = getattr(config, "language", None) or None
+    # --language given on the command line wins over language.yaml.
+    expected = None if language_override == languages.AUTO else language_override
+    overridden = language_override is not None and language == expected
+    return languages.line(
+        engines_in_use(), language, overridden, bool(getattr(config, "numbers", True))
+    )
+
+
 def print_banner(engine_warning: str | None = None):
     """The start-up lines; an engine fallback is warned about with the error beep."""
     print("TalkType - Voice Typing for Your Terminal")
@@ -3758,6 +3796,7 @@ def print_banner(engine_warning: str | None = None):
     print(f"System: {SYSTEM}")
     if active_profile:
         print(f"Profile: {active_profile}")
+    print(language_line())
     if config.final_engine == "api" and not config.api:
         url = api_endpoint()
         # transcribe_api sends a model only to OpenAI-compatible endpoints.

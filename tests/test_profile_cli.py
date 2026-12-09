@@ -58,22 +58,33 @@ def link(home):
     return home / "profile.yaml"
 
 
+def without_language(listed):
+    """A listing without the language (#139), which tests of their own check."""
+    if isinstance(listed, dict):
+        return {k: v for k, v in listed.items() if k != "language"}
+    return "".join(
+        line
+        for line in listed.splitlines(keepends=True)
+        if not line.startswith("language: ")
+    )
+
+
 def test_list_marks_the_active_profile(home, capsys):
     os.symlink("profiles/api.yaml", link(home))
     assert profile_cli.main([], run=Systemctl()) == 0
-    assert capsys.readouterr().out == "active: api\n* api\n  local\n"
+    assert without_language(capsys.readouterr().out) == "active: api\n* api\n  local\n"
 
 
 def test_list_without_a_link_says_none(home, capsys):
     assert profile_cli.main(["list"], run=Systemctl()) == 0
-    assert capsys.readouterr().out == "active: none\n  api\n  local\n"
+    assert without_language(capsys.readouterr().out) == "active: none\n  api\n  local\n"
 
 
 def test_list_as_json(home, capsys):
     os.symlink("profiles/local.yaml", link(home))
     (home / "profiles" / "notes.txt").write_text("not a profile")
     assert profile_cli.main(["--json"], run=Systemctl()) == 0
-    assert json.loads(capsys.readouterr().out) == {
+    assert without_language(json.loads(capsys.readouterr().out)) == {
         "active": "local",
         "state": "link",
         "profiles": ["api", "local"],
@@ -87,7 +98,7 @@ def test_list_names_a_dangling_link_and_a_plain_file(home):
     assert profile_cli.listing(home)["state"] == "missing"
     link(home).unlink()
     link(home).write_text("ui: {}\n")
-    assert profile_cli.listing(home) == {
+    assert without_language(profile_cli.listing(home)) == {
         "active": None,
         "state": "file",
         "profiles": ["api", "local"],
@@ -322,7 +333,7 @@ GROUPED = [
 def test_list_shows_the_groups(grouped, capsys):
     os.symlink("profiles/api/openai.yaml", link(grouped))
     assert profile_cli.main([], run=Systemctl()) == 0
-    assert capsys.readouterr().out == (
+    assert without_language(capsys.readouterr().out) == (
         "active: api/openai\n"
         "  api\n"
         "  local\n"
@@ -339,7 +350,7 @@ def test_list_shows_the_groups(grouped, capsys):
 def test_list_as_json_gives_the_groups(grouped, capsys):
     os.symlink("profiles/local/nemotron.yaml", link(grouped))
     assert profile_cli.main(["--json"], run=Systemctl()) == 0
-    assert json.loads(capsys.readouterr().out) == {
+    assert without_language(json.loads(capsys.readouterr().out)) == {
         "active": "local/nemotron",
         "state": "link",
         "profiles": GROUPED,

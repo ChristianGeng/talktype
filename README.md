@@ -515,7 +515,7 @@ transcription:
   # api_key_env: MISTRAL_API_KEY            # variable holding the API key; see API key
   # api_key_command: gopass show -o api/key # or a command printing it, run on first use
   model: base              # Whisper: tiny, base, small, medium, large-v3
-  # language: en           # default: auto-detect
+  # language: en           # default: auto-detect; talktype-profile language sets it on top
   # cpu_threads: 8         # default: min(8, CPU count); local model
 
   streaming: false         # true: type while you speak (mode local)
@@ -789,6 +789,53 @@ it (`Profile: api`, `Profile: api/openai`).
 ignores the profile. A profile that can't be read, isn't a mapping, or was
 named with `--profile` but doesn't exist stops TalkType with a config
 error.
+
+### Dictation language
+
+To dictate in another language without a profile per language, set the
+language on top of the active profile:
+
+```bash
+talktype-profile language de       # German, whatever the profile says
+talktype-profile language auto     # let the engine detect the language
+talktype-profile language none     # the profile's or config.yaml's language again (also: off)
+talktype-profile language          # the language in use; --json for Emacs and scripts
+```
+
+It writes `~/.config/talktype/language.yaml` (`language: de`), which
+TalkType reads after `config.yaml` and the profile, and restarts the
+`talktype` service as switching profiles does (about a second with a
+cloud engine, a few with a local model; `--no-restart` skips it).
+`--language` on the command line still wins, and `--profile none` (or
+`TALKTYPE_PROFILE=none`, config.yaml alone) ignores the file too.
+
+What a language does depends on the engine, so it is checked against the
+engines the active profile uses:
+
+- **Nemotron** takes only the languages it has a slot for (en, de, fr,
+  es, …; `en-GB` counts as `en`); another code is refused.
+- **Parakeet** detects the language itself: a code is accepted, and the
+  start-up line says it has no effect (with Whisper's final pass, Whisper
+  uses it).
+- **Whisper and the cloud engines and APIs** take any code and pass it on.
+- **`auto`** leaves the language unset; Deepgram then gets `multi`, its
+  multilingual mode (priced higher, see [Usage and cost](#usage-and-cost)).
+
+[Numbers as digits](#numbers) need en or de: with `auto` or another
+language they stay as the engine wrote them, and `talktype-profile` and
+the start-up line say so. The listing (`talktype-profile`) shows the
+language below the active profile, the JSON as `language`, and TalkType's
+start-up lines show it too:
+
+```
+Language: de (set by talktype-profile language)
+Language: auto-detect (set by talktype-profile language; Deepgram Nova-3 gets multi; numbers as digits off: they need en or de set)
+```
+
+`talktype-usage` prices the dictations with this language as well. In
+Emacs, `M-x talktype-set-language` and `talktype-toggle-language` do the
+same (see [Emacs](#emacs)). Switching without a restart is not possible
+yet.
 
 ## Streaming: type while you speak
 
@@ -1342,6 +1389,20 @@ background, so Emacs does not wait for TalkType's restart, and shows its
 answer in the echo area (`TalkType: Profile: api. TalkType restarted.`).
 `talktype-profile-command` names the command; set it to the full path
 (`~/.local/bin/talktype-profile`) if Emacs's `exec-path` does not have it.
+
+`M-x talktype-set-language` sets the [dictation
+language](#dictation-language): it offers `auto`, the codes the active
+engine takes (only those for Nemotron; for the others a list of common
+ones, and any other code can be typed) and `none` (the profile's
+language again), the active one marked and the default, then runs
+`talktype-profile language CODE` in the background, as profile switching
+does. `M-x talktype-toggle-language` switches to the next language of
+`talktype-language-cycle` (default `("en" "de")`: English and German
+alternate), for a key:
+
+```elisp
+(global-set-key (kbd "C-c t l") #'talktype-toggle-language)
+```
 
 `M-x talktype-usage` shows [what dictation costs](#usage-and-cost): it
 runs `talktype-usage` in the background and shows its summary in the

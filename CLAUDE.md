@@ -142,7 +142,7 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
 - New behaviour comes with tests (pytest, and ERT for `talktype.el`).
   Keep logic that can be tested without audio or X11 in its own module in
   `talktype/`, as
-  `apikey.py`, `engines.py`, `capabilities.py`, `balance.py`, `usage.py`, `profiles.py`, `profile_cli.py`, `streaming.py`, `numerals.py`,
+  `apikey.py`, `engines.py`, `capabilities.py`, `balance.py`, `usage.py`, `profiles.py`, `profile_cli.py`, `language.py`, `streaming.py`, `numerals.py`,
   `replacements.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py` and
   `wizard_config.py` do.
 - `requirements.txt` is the older all-in-one list: the core dependencies
@@ -189,8 +189,23 @@ loads neither pynput, sounddevice nor X11
   `--json`, which `talktype-switch-profile` reads), `use` / `remove`
   (validated with `profiles.read`, the link replaced atomically) and
   `restart` (`systemctl --user is-active`, `run` injected for tests).
+  `language [CODE]` shows or sets the dictation language (#139):
+  `language_info` (also in the listing and its JSON) and `set_language`
+  read config.yaml and the profile profile.yaml links to through
+  `usage.load_config` (not `$TALKTYPE_PROFILE`: the service's profile).
   Imports no app, pynput or sounddevice (`tests/test_package_imports.py`),
   so it runs beside a running TalkType; the instance lock is the app's.
+- **`talktype/language.py`** — the [dictation
+  language](README.md#dictation-language) on top of the profile (#139):
+  `read` / `write` / `clear` of `~/.config/talktype/language.yaml`
+  (`language: CODE` or `auto`), `apply` (merged after the profile by
+  `load_config_file()` in `talktype/app.py` and by `usage.load_config`;
+  `auto` unsets `transcription.language`; neither reads it with the
+  profile `none`), and, from `capabilities`, `check` (Nemotron's codes
+  only), `choices` (what Emacs offers), `notes` (Parakeet ignores it,
+  Deepgram's `multi`, numbers off without en/de) and `line`, the
+  `Language:` start-up line (`language_line()` in the app). The app's
+  global `language_override` holds what the file said.
 - **`talktype/engines.py`** — which engines run (`choose`): a configured
   `stream_engine` or `final_engine` whose extra is missing falls back to
   an installed one (stream: nemotron, else parakeet, else whisper; final:
@@ -344,7 +359,10 @@ In the repository root:
   `talktype-append`, `talktype-set-tail`, `talktype-replace-region`,
   `talktype-end`, called via `emacsclient --eval`; also
   `talktype-switch-profile`, which runs `talktype-profile` (the list
-  synchronously, the switch in the background), and `talktype-usage`,
+  synchronously, the switch in the background), `talktype-set-language`
+  and `talktype-toggle-language` (`talktype-profile language --json`
+  synchronously, `language CODE` in the background; the toggle cycles
+  `talktype-language-cycle`), and `talktype-usage`,
   which runs `talktype-usage` in the background and shows its output in
   `*TalkType usage*`. The tail is a second
   overlay at the end of the dictation overlay; append and replace work

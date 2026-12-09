@@ -157,3 +157,82 @@ def test_an_empty_selected_profile_is_named(home):
     (home / "profile.yaml").symlink_to(home / "profiles" / "quiet.yaml")
     assert t.load_config_file()["transcription"]["mode"] == "local"
     assert t.active_profile == "quiet"
+
+
+# The language set by `talktype-profile language` (#139)
+
+
+def test_language_yaml_goes_on_top_of_the_profile(home):
+    (home / "profiles" / "german.yaml").write_text("transcription:\n  language: de\n")
+    (home / "profile.yaml").symlink_to(home / "profiles" / "german.yaml")
+    assert t.load_config_file()["transcription"]["language"] == "de"
+    (home / "language.yaml").write_text("language: fr\n")
+    assert t.load_config_file()["transcription"]["language"] == "fr"
+    assert t.language_override == "fr"
+    (home / "language.yaml").write_text("language: auto\n")
+    assert "language" not in t.load_config_file()["transcription"]
+    assert t.parse_args().language is None
+
+
+def test_language_yaml_applies_without_a_profile_link(home):
+    (home / "language.yaml").write_text("language: de\n")
+    assert t.parse_args().language == "de"
+
+
+def test_no_profile_reads_no_language_yaml(home, monkeypatch):
+    (home / "language.yaml").write_text("language: de\n")
+    monkeypatch.setenv("TALKTYPE_PROFILE", "none")
+    assert t.load_config_file()["transcription"]["language"] == "en"
+    assert t.language_override is None
+
+
+def test_a_bad_language_yaml_stops_with_a_config_error(home, capsys):
+    (home / "language.yaml").write_text("language: deutsch\n")
+    with pytest.raises(SystemExit):
+        t.load_config_file()
+    assert "Config error:" in capsys.readouterr().out
+
+
+def test_the_start_up_lines_name_the_language(home, monkeypatch, capsys):
+    monkeypatch.setattr(t, "config", t.parse_args(), raising=False)
+    t.print_banner()
+    assert "Language: en\n" in capsys.readouterr().out
+    (home / "language.yaml").write_text("language: de\n")
+    monkeypatch.setattr(t, "config", t.parse_args(), raising=False)
+    t.print_banner()
+    assert "Language: de (set by talktype-profile language)\n" in capsys.readouterr().out
+    (home / "language.yaml").write_text("language: auto\n")
+    monkeypatch.setattr(t, "config", t.parse_args(), raising=False)
+    t.print_banner()
+    assert (
+        "Language: auto-detect (set by talktype-profile language; "
+        "numbers as digits off: they need en or de set)\n"
+    ) in capsys.readouterr().out
+
+
+def test_the_language_flag_wins_and_is_not_called_an_override(home, monkeypatch, capsys):
+    (home / "language.yaml").write_text("language: de\n")
+    monkeypatch.setattr(sys, "argv", ["talktype", "--language", "en"])
+    monkeypatch.setattr(t, "config", t.parse_args(), raising=False)
+    t.print_banner()
+    assert "Language: en\n" in capsys.readouterr().out
+
+
+def test_the_start_up_line_says_deepgram_gets_multi(home, monkeypatch, capsys):
+    (home / "profiles" / "dg.yaml").write_text(
+        "transcription:\n  stream_engine: deepgram-realtime\n  api_key_env: DG\n"
+    )
+    (home / "profile.yaml").symlink_to("profiles/dg.yaml")
+    (home / "language.yaml").write_text("language: auto\n")
+    monkeypatch.setattr(t, "config", t.parse_args(), raising=False)
+    t.print_banner()
+    assert "Deepgram Nova-3 gets multi" in capsys.readouterr().out
+
+
+def test_the_start_up_line_says_parakeet_ignores_it(home, monkeypatch, capsys):
+    (home / "profiles" / "pk.yaml").write_text("transcription:\n  stream_engine: parakeet\n")
+    (home / "profile.yaml").symlink_to("profiles/pk.yaml")
+    monkeypatch.setattr(t, "config", t.parse_args(), raising=False)
+    t.config.final_engine = "parakeet"  # what resolve_engines makes of it
+    t.print_banner()
+    assert "Language: en (no effect: Parakeet detects the language itself)" in capsys.readouterr().out

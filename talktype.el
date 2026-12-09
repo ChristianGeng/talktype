@@ -44,6 +44,12 @@
 ;; folder), and runs `talktype-profile use NAME' in the
 ;; background, which restarts TalkType's service if it is running.
 ;;
+;; `talktype-set-language' sets the dictation language on top of the
+;; profile (`talktype-profile language CODE'), completing over the
+;; codes the active engine takes; `talktype-toggle-language' switches
+;; to the next language of `talktype-language-cycle' (English and
+;; German by default), for a key binding.
+;;
 ;; `talktype-usage' shows what dictation cost: `talktype-usage' (the
 ;; command) runs in the background and its summary, minutes and
 ;; estimated cost per provider by day and month and the providers'
@@ -88,6 +94,13 @@
 `talktype-switch-profile' runs it as `COMMAND --json' and
 `COMMAND use NAME'."
   :type 'string
+  :group 'talktype)
+
+(defcustom talktype-language-cycle '("en" "de")
+  "The languages `talktype-toggle-language' switches between, in order.
+Language codes as `talktype-profile language' takes them; \"auto\"
+lets the engine detect the language."
+  :type '(repeat string)
   :group 'talktype)
 
 (defcustom talktype-usage-command "talktype-usage"
@@ -437,36 +450,43 @@ inside or at the end of it."
 
 ;;; Profiles
 
-(defun talktype--profiles ()
-  "TalkType's profiles, as `talktype-profile --json' lists them.
-An alist: `active' (a name or nil), `state', `profiles' (names, those
-in folders as `api/openai') and `groups' (names by folder).
-Synchronous: listing only reads a directory."
-  (let ((errors (make-temp-file "talktype-profile-")))
+(defun talktype--profile-json (&rest args)
+  "What `talktype-profile-command' ARGS prints as JSON, as an alist.
+Synchronous: it only reads files."
+  (let ((errors (make-temp-file "talktype-profile-"))
+        (shown (string-join args " ")))
     (unwind-protect
         (with-temp-buffer
           (let ((status
                  (condition-case err
-                     (call-process talktype-profile-command nil
-                                   (list t errors) nil "--json")
+                     (apply #'call-process talktype-profile-command nil
+                            (list t errors) nil args)
                    (file-error
                     (user-error "TalkType: can't run %s: %s"
                                 talktype-profile-command
                                 (error-message-string err))))))
             (unless (eq status 0)
-              (user-error "TalkType: %s --json failed (%s)%s"
-                          talktype-profile-command status
+              (user-error "TalkType: %s %s failed (%s)%s"
+                          talktype-profile-command shown status
                           (talktype--file-text errors ": "))))
           (goto-char (point-min))
           (let ((json-object-type 'alist)
                 (json-array-type 'list)
                 (json-key-type 'symbol)
-                (json-null nil))
+                (json-null nil)
+                (json-false nil))
             (condition-case nil
                 (json-read)
-              (error (user-error "TalkType: %s --json printed no JSON"
-                                 talktype-profile-command)))))
+              (error (user-error "TalkType: %s %s printed no JSON"
+                                 talktype-profile-command shown)))))
       (delete-file errors))))
+
+(defun talktype--profiles ()
+  "TalkType's profiles, as `talktype-profile --json' lists them.
+An alist: `active' (a name or nil), `state', `profiles' (names, those
+in folders as `api/openai'), `groups' (names by folder) and
+`language'.  Synchronous: listing only reads a directory."
+  (talktype--profile-json "--json"))
 
 (defun talktype--file-text (file prefix)
   "FILE's text, trimmed, after PREFIX; the empty string if it has none."
@@ -546,6 +566,79 @@ The result is shown in the echo area."
        (user-error "TalkType: can't run %s: %s"
                    talktype-profile-command (error-message-string err)))))
   (message "TalkType: switching to profile %s..." name))
+
+;;; Language (#139)
+
+(defun talktype--language ()
+  "The dictation language, as `talktype-profile language --json' gives it.
+An alist: `language' (a code, nil for auto-detect), `override' (what
+`talktype-set-language' stored, nil if nothing), `choices' (the codes
+to offer), `only' (non-nil if the engine takes only those), `engines'
+and `notes'."
+  (talktype--profile-json "language" "--json"))
+
+(defun talktype--read-language ()
+  "Read a language for the active engine: a code, \"auto\" or \"none\"."
+  (let* ((data (talktype--language))
+         (current (or (alist-get 'language data) "auto"))
+         (override (alist-get 'override data))
+         (choices (append '("auto")
+                          (remove "auto" (alist-get 'choices data))
+                          '("none")))
+         (completion-extra-properties
+          (list :annotation-function
+                (lambda (code)
+                  (cond ((equal code current) "  (active)")
+                        ((equal code "auto") "  (the engine detects it)")
+                        ((equal code "none")
+                         "  (the profile's or config's language)"))))))
+    (completing-read (format "TalkType language (active: %s%s): "
+                             current
+                             (if override ", set here" ""))
+                     choices nil (and (alist-get 'only data) t) nil nil
+                     current)))
+
+;;;###autoload
+(defun talktype-set-language (code)
+  "Set TalkType's dictation language to CODE, on top of the profile.
+CODE is a language code such as \"de\", \"auto\" to let the engine
+detect the language, or \"none\" for the profile's or config's
+language again.  Interactively, completes over the codes the active
+engine takes.  Runs `talktype-profile-command' in the background,
+which restarts TalkType's service if it is running."
+  (interactive (list (talktype--read-language)))
+  (when (or (null code) (string-empty-p code))
+    (user-error "TalkType: no language given"))
+  (let ((buffer (generate-new-buffer " *talktype-language*")))
+    (condition-case err
+        (make-process :name "talktype-language"
+                      :buffer buffer
+                      :command (list talktype-profile-command "language" code)
+                      :connection-type 'pipe
+                      :noquery t
+                      :sentinel #'talktype--profile-sentinel)
+      (error
+       (kill-buffer buffer)
+       (user-error "TalkType: can't run %s: %s"
+                   talktype-profile-command (error-message-string err)))))
+  (message "TalkType: setting the language to %s..." code))
+
+(defun talktype--next-language (current)
+  "The language after CURRENT in `talktype-language-cycle'.
+The first one if CURRENT (a code, or nil for auto-detect) is not in it."
+  (let ((rest (cdr (member (or current "auto") talktype-language-cycle))))
+    (or (car rest) (car talktype-language-cycle))))
+
+;;;###autoload
+(defun talktype-toggle-language ()
+  "Switch TalkType to the next language of `talktype-language-cycle'.
+With the default (\"en\" \"de\"), English and German alternate.  Bind
+it to a key to switch with one press."
+  (interactive)
+  (unless talktype-language-cycle
+    (user-error "TalkType: `talktype-language-cycle' is empty"))
+  (talktype-set-language
+   (talktype--next-language (alist-get 'language (talktype--language)))))
 
 ;;; Usage
 

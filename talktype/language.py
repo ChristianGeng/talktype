@@ -1,0 +1,232 @@
+"""The dictation language, set on top of the profile (#139).
+
+`talktype-profile language de` writes `~/.config/talktype/language.yaml`
+(`language: de`), which TalkType merges after config.yaml and the profile:
+it sets `transcription.language`, whatever the profile says. `auto`
+leaves the language unset, so the engine detects it (Deepgram gets
+`multi`); `none` removes the file, and the profile's or config's language
+applies again. Without a profile (`--profile none`, TALKTYPE_PROFILE=none:
+config.yaml alone) the file is not read either.
+
+Which codes an engine takes comes from `capabilities`: Nemotron only its
+prompt slots, Parakeet none at all (it detects the language itself, so a
+code has no effect), the others any code, passed on as written.
+
+No app, audio or X11 imports: `talktype-profile` uses it beside a running
+TalkType.
+"""
+
+import os
+import re
+from collections.abc import Mapping
+from pathlib import Path
+
+import yaml
+
+from talktype import capabilities, numerals
+
+FILE_NAME = "language.yaml"
+AUTO = "auto"
+# Remove the override: the profile's or config's language applies.
+CLEAR = ("none", "off")
+# A language code as the engines take it: `de`, `en-GB`, `yue`.
+_CODE = re.compile(r"[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})?")
+# Offered for engines that take any code (Whisper, the cloud ones): the
+# codes Nemotron has slots for, a set of widely spoken languages; any
+# other code can still be given.
+COMMON = tuple(sorted(capabilities.ENTRIES["nemotron"].languages or ()))
+
+
+class LanguageError(Exception):
+    """The language can't be set or read; the message says why."""
+
+
+def path(directory: Path) -> Path:
+    return directory / FILE_NAME
+
+
+def normalised(value: str) -> str:
+    """`value` as stored: `auto`, or a code with its language part in
+    lower case (`en-GB`). LanguageError for anything else."""
+    text = value.strip() if isinstance(value, str) else ""
+    if text.lower() == AUTO:
+        return AUTO
+    if not _CODE.fullmatch(text):
+        raise LanguageError(
+            f"not a language code: {value!r} (e.g. en, de, en-GB, or auto)"
+        )
+    base, sep, region = text.partition("-") if "-" in text else text.partition("_")
+    return base.lower() + (f"-{region}" if sep else "")
+
+
+def base(code: str) -> str:
+    """A code's language part: `en` of `en-GB`."""
+    return code.lower().replace("_", "-").split("-")[0]
+
+
+def read(directory: Path) -> str | None:
+    """The override in `directory`: a code, `auto`, or None without one."""
+    file = path(directory)
+    try:
+        text = file.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeError) as e:
+        raise LanguageError(
+            f"{file} can't be read: {getattr(e, 'strerror', None) or e}"
+        ) from None
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as e:
+        raise LanguageError(f"{file} can't be read: {e}") from None
+    if data is None:
+        return None
+    if not isinstance(data, dict) or set(data) != {"language"}:
+        raise LanguageError(f"{file} must hold only `language: CODE` (or auto)")
+    try:
+        return normalised(data["language"])
+    except LanguageError as e:
+        raise LanguageError(f"{file}: {e}") from None
+
+
+def write(directory: Path, value: str) -> None:
+    """Store `value` (normalised) as the override, replacing the file whole."""
+    file = path(directory)
+    temporary = directory / f".{FILE_NAME}.{os.getpid()}"
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        temporary.write_text(f"language: {normalised(value)}\n", encoding="utf-8")
+        os.replace(temporary, file)
+    except OSError as e:
+        temporary.unlink(missing_ok=True)
+        raise LanguageError(f"can't write {file}: {e.strerror or e}") from None
+
+
+def clear(directory: Path) -> None:
+    file = path(directory)
+    try:
+        file.unlink(missing_ok=True)
+    except OSError as e:
+        raise LanguageError(f"can't remove {file}: {e.strerror or e}") from None
+
+
+def apply(config: Mapping, override: str | None) -> dict:
+    """`config` with the override on top; neither is changed. `auto` unsets
+    transcription.language, so the engine detects the language."""
+    config = dict(config)
+    if override is None:
+        return config
+    trans = config.get("transcription")
+    trans = dict(trans) if isinstance(trans, Mapping) else {}
+    if override == AUTO:
+        trans.pop("language", None)
+    else:
+        trans["language"] = override
+    config["transcription"] = trans
+    return config
+
+
+def used(setup: capabilities.Setup) -> list[capabilities.Capability]:
+    """The entries whose text you get: the stream engine and the final one."""
+    entries = []
+    for entry in (setup.stream, setup.final):
+        if entry is not None and entry not in entries:
+            entries.append(entry)
+    return entries
+
+
+def choices(setup: capabilities.Setup) -> tuple[list[str], bool]:
+    """The codes to offer for `setup` and whether they are all it takes
+    (False: any other code works too). An engine with fixed codes limits
+    them; one that takes none (Parakeet) doesn't."""
+    fixed = [set(e.languages) for e in used(setup) if e.languages]
+    if fixed:
+        return sorted(set.intersection(*fixed)), True
+    return list(COMMON), False
+
+
+def check(setup: capabilities.Setup, value: str) -> None:
+    """LanguageError if an engine of `setup` can't take `value`."""
+    if value == AUTO:
+        cannot = [e.label for e in used(setup) if not e.detects_language]
+        if cannot:
+            raise LanguageError(
+                f"{', '.join(cannot)} can't detect the language; set one"
+            )
+        return
+    for entry in used(setup):
+        if entry.languages and base(value) not in entry.languages:
+            raise LanguageError(
+                f"{entry.label} takes no {value!r}; one of {', '.join(sorted(entry.languages))} or auto"
+            )
+
+
+def notes(
+    setup: capabilities.Setup, value: str | None, numbers: bool = True
+) -> list[str]:
+    """What the language does with `setup`, as short phrases: the engines
+    that ignore it, Deepgram's `multi`, numbers as digits turned off.
+    `value` is the language in use, None for auto-detect."""
+    entries = used(setup)
+    said = []
+    ignoring = [e.label for e in entries if e.languages == ()]
+    if value and ignoring:
+        if len(ignoring) == len(entries):
+            said.append(f"no effect: {', '.join(ignoring)} detects the language itself")
+        else:
+            said.append(f"{', '.join(ignoring)} ignores it")
+    if not value:
+        for entry in entries:
+            if entry.auto_language:
+                said.append(f"{entry.label} gets {entry.auto_language}")
+    if numbers and numerals.Numerals(value).language is None:
+        said.append(
+            "numbers as digits off: they need "
+            + " or ".join(numerals.LANGUAGES)
+            + ("" if value else " set")
+        )
+    return said
+
+
+def line(
+    setup: capabilities.Setup | None,
+    value: str | None,
+    overridden: bool,
+    numbers: bool = True,
+) -> str:
+    """The start-up line: `Language: de (set by talktype-profile language)`."""
+    parts = []
+    if overridden:
+        parts.append("set by talktype-profile language")
+    if setup is not None:
+        parts.extend(notes(setup, value, numbers))
+    shown = value or "auto-detect"
+    return f"Language: {shown}" + (f" ({'; '.join(parts)})" if parts else "")
+
+
+def describe(config: Mapping, override: str | None) -> dict:
+    """The language of `config` (the profile merged, without the override)
+    with `override` on top, for `talktype-profile`: `language` (None: auto),
+    `override`, `choices` and `only` (whether only those codes work),
+    `engines`, and `notes`; `error` instead of the engine fields if the
+    config names engines TalkType refuses."""
+    merged = apply(config, override)
+    trans = merged.get("transcription") or {}
+    value = trans.get("language") if isinstance(trans, Mapping) else None
+    value = value if isinstance(value, str) and value.strip() else None
+    data = {"language": value, "override": override}
+    try:
+        setup = capabilities.capabilities_for(merged)
+    except ValueError as e:
+        data["error"] = str(e)
+        return data
+    text = merged.get("text") or {}
+    numbers = text.get("numbers", True) if isinstance(text, Mapping) else True
+    offered, only = choices(setup)
+    data.update(
+        choices=offered,
+        only=only,
+        engines=[e.label for e in used(setup)],
+        notes=notes(setup, value, bool(numbers)),
+    )
+    return data
