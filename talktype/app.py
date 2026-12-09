@@ -798,7 +798,7 @@ def check_realtime():
         return
     try:
         import websockets.sync.client  # noqa: F401
-    except ImportError as error:
+    except Exception as error:  # ImportError, or a module failing as it loads
         reason = str(error).splitlines()[0] if str(error) else type(error).__name__
         warn_engines(resolve_engines({"openai-realtime": reason}))
 
@@ -2394,12 +2394,14 @@ class RealtimeSession:
                 event = self._conn.recv()
             except realtime.RealtimeError as e:
                 # A close after everything arrived loses nothing.
-                if not (self._closing or self._transcript.done()):
-                    self._fail(str(e))
+                with self._changed:
+                    if not (self._closing or self._transcript.done()):
+                        self._fail(str(e))
                 return
             if event is None:
-                if not (self._closing or self._transcript.done()):
-                    self._fail("the server closed the connection")
+                with self._changed:
+                    if not (self._closing or self._transcript.done()):
+                        self._fail("the server closed the connection")
                 return
             try:
                 self._handle(event)
@@ -2429,7 +2431,7 @@ class RealtimeSession:
                 return
             self.failure = reason
             self._changed.notify_all()
-        log_stream(f"openai-realtime failed: {reason}")
+        log_stream_safely(f"openai-realtime failed: {reason}")  # the beep must still come
         beep_error()
         self.error_beeped = True
         detail = "Kept for the retry key" if self._stop.is_set() else "Recording goes on, for the retry key"
@@ -2935,7 +2937,8 @@ def create_retry_handler(retry_key):
                 wav_buffer = io.BytesIO(pending)
                 api = uses_api_after_stop()
                 if api:
-                    text = transcribe_api(wav_buffer)
+                    # No line breaks into a terminal, as for the stream (#126).
+                    text = realtime.clean(transcribe_api(wav_buffer))
                 else:
                     # Load audio from WAV for local transcription
                     wav_buffer.seek(0)
@@ -3234,7 +3237,8 @@ def resolve_engines(failed: dict[str, str] | None = None) -> str | None:
     # The variable can be checked now; the command runs on first use (a
     # password store may still be locked at start), so it counts as a key.
     env = getattr(config, "api_key_env", None)
-    has_key = bool(getattr(config, "api_key_command", None)) or bool(
+    command = getattr(config, "api_key_command", None)
+    has_key = bool(isinstance(command, str) and command.strip()) or bool(
         env and os.environ.get(env, "").strip()
     )
     choice = engines.choose(

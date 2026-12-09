@@ -402,3 +402,8 @@ def test_openai_realtime_without_extra_and_key_names_both():
         "stream_engine openai-realtime needs the 'realtime' extra, which is not installed, "
         "and an API key" in choice.warning
     )
+
+
+def test_a_realtime_client_that_failed_to_load_says_so_also_without_a_key():
+    choice = engines.choose(True, "openai-realtime", None, only(*REALTIME), failed={"openai-realtime": "boom"})
+    assert "stream_engine openai-realtime failed to load (boom)" in choice.warning

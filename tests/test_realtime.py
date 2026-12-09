@@ -440,13 +440,13 @@ def test_flush_takes_a_later_completed_turn_whole():
 
 # --- the connection, against a local WebSocket server ---
 
-websockets = pytest.importorskip("websockets")
-from websockets.sync.server import serve  # noqa: E402
-
-
 @pytest.fixture
 def server():
     """A local server; `handle(socket)` answers each connection."""
+    # Only these tests need websockets: the pure ones above run without it.
+    pytest.importorskip("websockets")
+    from websockets.sync.server import serve
+
     seen = {}
 
     def start(handle, status=None):
@@ -497,6 +497,7 @@ def test_a_refused_handshake_names_the_status_without_the_key_or_query(
 
 
 def test_a_server_that_is_not_there_is_a_realtime_error():
+    pytest.importorskip("websockets")
     with pytest.raises(realtime.RealtimeError) as error:
         realtime.connect("ws://localhost:9/v1/realtime", "sk-x", timeout=2)
     assert "could not connect to ws://localhost:9/v1/realtime" in str(error.value)
@@ -570,6 +571,7 @@ def test_a_line_break_run_split_across_deltas_keeps_the_rest_of_the_turn():
 
 def test_a_refusal_when_entering_the_connection_still_counts_as_refused(monkeypatch):
     # A websockets that shakes hands in __enter__ must still report 401 as refused.
+    pytest.importorskip("websockets")
     from websockets.datastructures import Headers
     from websockets.exceptions import InvalidStatus
     from websockets.http11 import Response

@@ -514,6 +514,28 @@ def test_the_api_rescue_types_no_line_breaks(api, monkeypatch):
     assert typed(api) == " ls rm x"
 
 
+def test_the_api_retry_types_no_line_breaks(api, monkeypatch):
+    api.env.config.final_engine = "api"
+    api.history.pending = t.to_wav(LOUD).read()
+    monkeypatch.setattr(t, "transcribe_api", lambda wav: "ls\nrm x")
+    monkeypatch.setattr(t, "state", t.State.IDLE)
+    monkeypatch.setattr(t, "get_active_window", lambda: None)
+    t.create_retry_handler("scroll_lock")("scroll_lock").join(5)
+    assert api.env.pasted == [" ls rm x"]
+
+
+def test_a_failure_still_beeps_when_the_log_is_closed(api, monkeypatch):
+    def closed(message):
+        raise ValueError("I/O operation on closed file")
+
+    monkeypatch.setattr(t, "log_stream", closed)
+    session = t.RealtimeSession()
+    api.conn.push({"type": "error", "error": {"message": "boom"}})
+    wait_for(lambda: ("⚠️ STREAM FAILED", "Recording goes on, for the retry key") in api.shown)
+    assert api.beeps == ["error"]
+    session.finish()
+
+
 def test_a_malformed_event_fails_at_once(api):
     session = t.RealtimeSession()
     api.conn.push({"type": "error", "error": "not an object"})
@@ -658,6 +680,39 @@ def test_an_unset_key_variable_falls_back_at_start(cloud, monkeypatch, capsys):
     warning = t.resolve_engines()
     assert cloud.stream_engine == "parakeet"
     assert "openai-realtime needs an API key" in warning
+
+
+def test_a_blank_key_command_is_no_key(cloud, monkeypatch):
+    cloud.api_key_command = "   "
+    for module in ("faster_whisper",):
+        stub = types.ModuleType(module)
+        stub.__spec__ = importlib.machinery.ModuleSpec(module, None)
+        monkeypatch.setitem(sys.modules, module, stub)
+    assert "openai-realtime needs an API key" in t.resolve_engines()
+
+
+def test_a_realtime_client_failing_as_it_loads_falls_back(cloud, monkeypatch, capsys):
+    import builtins
+
+    real_import = builtins.__import__
+
+    def failing(name, *args, **kwargs):
+        if name == "websockets.sync.client":
+            raise RuntimeError("broken install")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", failing)
+    cloud.final_engine = None
+    module = types.ModuleType("faster_whisper")
+    module.__spec__ = importlib.machinery.ModuleSpec("faster_whisper", None)
+    module.WhisperModel = lambda *a, **k: "whisper"
+    monkeypatch.setitem(sys.modules, "faster_whisper", module)
+    monkeypatch.setattr(t, "load_hotwords", lambda: None)
+    monkeypatch.setattr(t, "whisper_model", None)
+    t.resolve_engines()
+    t.load_whisper_model()
+    assert cloud.stream_engine == "whisper"
+    assert "openai-realtime failed to load (broken install)" in capsys.readouterr().out
 
 
 def test_a_set_key_variable_streams_with_openai_realtime(cloud, monkeypatch):
