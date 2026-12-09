@@ -46,13 +46,16 @@ def name_in(entry: Path, root: Path) -> str | None:
     """`entry`'s profile name below `root` (`api/openai`), None if not below.
 
     Compared as written first (normalised, not resolved), so a config
-    directory that is itself a link still names its profiles; then
-    resolved, for a link written with the real path. The name never
-    contains `..`: a path that leaves `root` has none.
+    directory that is itself a link still names its profiles; then with
+    the folders resolved, for a link written with the real path. The
+    file itself is never resolved: an entry that links to another
+    profile keeps its own name. The name never contains `..`: a path that
+    leaves `root` has none.
     """
     candidates = [(lexical(entry), lexical(root))]
     try:
-        candidates.append((entry.resolve(), root.resolve()))
+        folder = lexical(entry).parent.resolve()
+        candidates.append((folder / lexical(entry).name, root.resolve()))
     except (OSError, RuntimeError):
         pass
     for path, base in candidates:

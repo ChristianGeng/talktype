@@ -83,33 +83,40 @@ def available(directory: Path) -> list[str]:
 
     Folders are followed at any depth, links to folders too (a link is the
     user's own choice, like a profile file that links elsewhere); a link
-    back to a folder above is skipped, so a loop ends.
+    back to a folder above is skipped, so a loop ends. A folder that can't
+    be read is left out, as a missing profiles/ lists nothing (#125); `use`
+    on a profile in it says why. `.yaml` is matched in the system's case
+    (any case on Windows, where `use` finds `X.YAML` as `X.yaml` too).
     """
     names: list[str] = []
-
-    def walk(folder: str, prefix: str, above: frozenset) -> None:
+    # Folders still to read, without recursion: (path, name prefix, the
+    # folders above it as (device, inode)).
+    folders = [(str(directory / "profiles"), "", frozenset())]
+    while folders:
+        folder, prefix, above = folders.pop()
         try:
             info = os.stat(folder)
-            with os.scandir(folder) as found:
-                entries = list(found)
-        except OSError:
-            return
-        key = (info.st_dev, info.st_ino)
-        if key in above:
-            return
-        for entry in entries:
-            try:
-                if entry.is_dir():
-                    if part(entry.name):
-                        walk(entry.path, f"{prefix}{entry.name}/", above | {key})
-                elif entry.name.endswith(".yaml") and entry.is_file():
-                    name = prefix + entry.name[: -len(".yaml")]
-                    if selectable(name):
-                        names.append(name)
-            except OSError:
+            key = (info.st_dev, info.st_ino)
+            if key in above:
                 continue
-
-    walk(str(directory / "profiles"), "", frozenset())
+            with os.scandir(folder) as found:
+                for entry in found:
+                    try:
+                        if entry.is_dir():
+                            if part(entry.name):
+                                below = (entry.path, f"{prefix}{entry.name}/")
+                                folders.append((*below, above | {key}))
+                        elif (
+                            os.path.normcase(entry.name).endswith(".yaml")
+                            and entry.is_file()
+                        ):
+                            name = prefix + entry.name[: -len(".yaml")]
+                            if selectable(name):
+                                names.append(name)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
     return sorted(names, key=lambda name: (group(name), name))
 
 

@@ -1,8 +1,10 @@
 """`talktype-profile` lists and switches profiles (#125); no display needed."""
 
+import inspect
 import json
 import os
 import subprocess
+import sys
 
 import pytest
 
@@ -364,6 +366,9 @@ def test_use_links_a_profile_in_a_folder(grouped, capsys, argv):
 def test_flat_and_grouped_profiles_switch_back_and_forth(grouped):
     assert profile_cli.main(["api/openai", "--no-restart"], run=Systemctl()) == 0
     assert profile_cli.active(grouped) == ("api/openai", "link")
+    assert profile_cli.main(["a/b/deep", "--no-restart"], run=Systemctl()) == 0
+    assert os.readlink(link(grouped)) == "profiles/a/b/deep.yaml"
+    assert profile_cli.active(grouped) == ("a/b/deep", "link")
     assert profile_cli.main(["api", "--no-restart"], run=Systemctl()) == 0
     assert os.readlink(link(grouped)) == "profiles/api.yaml"
     assert profile_cli.active(grouped) == ("api", "link")
@@ -462,3 +467,29 @@ def test_a_missing_nested_profile_is_refused(grouped, capsys):
     assert profile_cli.main(["use", "api/gone"], run=Systemctl()) == 1
     assert "no profile 'api/gone'" in capsys.readouterr().err
     assert not os.path.lexists(link(grouped))
+
+
+def test_yaml_is_matched_in_the_systems_case(grouped, monkeypatch):
+    # Review on #131: on Windows (case-insensitive names) X.YAML is a
+    # profile that `use X` reaches, so it is listed; elsewhere it is not.
+    (grouped / "profiles" / "api" / "Upper.YAML").write_text("{}\n")
+    assert "api/Upper" not in profile_cli.listing(grouped)["profiles"]
+    monkeypatch.setattr(profile_cli.os.path, "normcase", str.lower)
+    assert "api/Upper" in profile_cli.listing(grouped)["profiles"]
+
+
+def test_a_tree_deeper_than_the_recursion_limit_still_lists(grouped):
+    # Review on #131: the walk keeps its own stack, not Python's.
+    folder = grouped / "profiles"
+    for _ in range(80):
+        folder = folder / "d"
+    folder.mkdir(parents=True)
+    (folder / "deep.yaml").write_text("{}\n")
+    depth = len(inspect.stack())
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(depth + 40)
+    try:
+        names = profile_cli.listing(grouped)["profiles"]
+    finally:
+        sys.setrecursionlimit(limit)
+    assert "d/" * 80 + "deep" in names

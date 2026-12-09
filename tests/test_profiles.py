@@ -223,6 +223,24 @@ def test_a_config_directory_that_is_a_link_still_names_nested_profiles(tmp_path)
     assert profiles.read(link, config / "profiles").name == "api/openai"
 
 
+def test_through_the_real_path_an_aliased_entry_keeps_its_name(tmp_path):
+    # Review on #131: profiles/work/openai.yaml -> ../api/openai.yaml,
+    # linked with the real path of a config directory that is a link, is
+    # work/openai (as listed), not the file it links to.
+    real = tmp_path / "dotfiles"
+    real.mkdir()
+    root, link = nested(real)
+    (root / "work").mkdir()
+    os.symlink("../api/openai.yaml", root / "work" / "openai.yaml")
+    config = tmp_path / "config"
+    os.symlink(real, config)
+    link.unlink()
+    os.symlink(real / "profiles" / "work" / "openai.yaml", link)
+    assert profiles.read(config / "profile.yaml", config / "profiles").name == (
+        "work/openai"
+    )
+
+
 def test_name_in_never_leaves_the_directory(tmp_path):
     root = tmp_path / "profiles"
     assert profiles.name_in(root / ".." / "x.yaml", root) is None
