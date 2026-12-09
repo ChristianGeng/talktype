@@ -813,8 +813,8 @@ def check_dependencies():
 def load_whisper_model():
     """Load local Whisper model if not using API.
 
-    Not either while openai-realtime or mistral-realtime streams and the
-    API retries: nothing runs locally then (#126, #132).
+    Not either while a cloud engine (engines.CLOUD) streams and the
+    API retries: nothing runs locally then (#126, #132, #135).
     """
     global whisper_model
     if not config.api:
@@ -881,8 +881,9 @@ def check_realtime():
 
 def needs_local_model() -> bool:
     """Whether Whisper loads (with mode local): not if a cloud engine
-    (openai-realtime, mistral-realtime) streams and final_engine is api, as
-    then nothing transcribes locally (#126, #132)."""
+    (engines.CLOUD: openai-realtime, mistral-realtime, deepgram-realtime)
+    streams and final_engine is api, as then nothing transcribes locally
+    (#126, #132, #135)."""
     return not (
         config.stream and config.stream_engine in engines.CLOUD and config.final_engine == "api"
     )
