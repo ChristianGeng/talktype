@@ -37,6 +37,7 @@ all = ["talktype[local,server,parakeet,nemotron]"]
 
 [project.scripts]
 talktype = "talktype.app:main"
+talktype-profile = "talktype.profile_cli:main"
 
 [tool.setuptools]
 packages = ["talktype"]
@@ -60,6 +61,7 @@ only_mutate = [
     "talktype/hotkey.py",
     "talktype/keynames.py",
     "talktype/numerals.py",
+    "talktype/profile_cli.py",
     "talktype/profiles.py",
     "talktype/replacements.py",
     "talktype/streaming.py",
@@ -76,6 +78,7 @@ pytest_add_cli_args_test_selection = [
     "tests/test_record_key.py",
     "tests/test_keynames.py",
     "tests/test_numerals.py",
+    "tests/test_profile_cli.py",
     "tests/test_profiles.py",
     "tests/test_replacements.py",
     "tests/test_vocabulary.py",

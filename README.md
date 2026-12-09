@@ -565,6 +565,28 @@ transcription:
   streaming: false
 ```
 
+`talktype-profile`, installed with `talktype`, lists the profiles and
+switches between them:
+
+```bash
+talktype-profile               # list profiles/*.yaml, the active one marked with *
+talktype-profile use api       # switch to profiles/api.yaml (or just: talktype-profile api)
+talktype-profile none          # back to config.yaml alone (also: off, use none)
+talktype-profile --json        # the list as JSON: {"active": ..., "state": ..., "profiles": [...]}
+```
+
+Switching reads the profile first and refuses one that TalkType would
+refuse, so a broken profile never reaches the service. It then links
+`profile.yaml` to `profiles/NAME.yaml` (it never replaces a
+`profile.yaml` that is a file of its own, not a link) and restarts the
+`talktype` user service if it is running, which says so; a stopped service
+is not started, and `--no-restart` leaves it alone. A TalkType not run as a
+service needs a restart by hand. It is a command of its own, so it runs
+while TalkType does. In Emacs, `M-x talktype-switch-profile` does the same
+(see [Emacs](#emacs)).
+
+By hand, that is:
+
 ```bash
 ln -sfn profiles/api.yaml ~/.config/talktype/profile.yaml   # switch
 systemctl --user restart talktype                           # as a service
@@ -886,6 +908,14 @@ instead of using a clone: in Doom's `packages.el`
 and `(use-package! talktype)` in `config.el`, then `doom sync` and restart
 Emacs (`doom/reload` does not add a newly installed package to the
 `load-path`).
+
+`M-x talktype-switch-profile` switches [profiles](#profiles): it offers
+the profiles `talktype-profile --json` lists and `none`, the active one
+marked and the default, then runs `talktype-profile use NAME` in the
+background, so Emacs does not wait for TalkType's restart, and shows its
+answer in the echo area (`TalkType: Profile: api. TalkType restarted.`).
+`talktype-profile-command` names the command; set it to the full path
+(`~/.local/bin/talktype-profile`) if Emacs's `exec-path` does not have it.
 
 The five functions TalkType calls are also commands, so `M-x
 talktype-begin`, `talktype-append`, `talktype-set-tail`,

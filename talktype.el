@@ -38,12 +38,19 @@
 ;; was dictated.  The four calls above are also commands, to try them by
 ;; hand with M-x, and so is `talktype-set-tail'.
 ;;
+;; `talktype-switch-profile' switches TalkType to another profile: it
+;; completes over the profiles that `talktype-profile' lists (the
+;; active one marked), and runs `talktype-profile use NAME' in the
+;; background, which restarts TalkType's service if it is running.
+;;
 ;; Setup: `(server-start)' and `(require 'talktype)' with this file's
 ;; directory on `load-path'.
 
 ;;; Code:
 
+(require 'json)
 (require 'seq)
+(require 'subr-x)
 
 (defgroup talktype nil
   "Dictation from TalkType through emacsclient."
@@ -68,6 +75,13 @@
 (defcustom talktype-mode-line t
   "Whether the mode line shows a REC indicator while a dictation is open."
   :type 'boolean
+  :group 'talktype)
+
+(defcustom talktype-profile-command "talktype-profile"
+  "The command that lists and switches TalkType's profiles.
+`talktype-switch-profile' runs it as `COMMAND --json' and
+`COMMAND use NAME'."
+  :type 'string
   :group 'talktype)
 
 (defconst talktype--mode-line-indicator
@@ -408,6 +422,83 @@ inside or at the end of it."
       (message "TalkType: removed last dictation \"%s\""
                (talktype--shorten text))))
   t)
+
+;;; Profiles
+
+(defun talktype--profiles ()
+  "TalkType's profiles, as `talktype-profile --json' lists them.
+An alist: `active' (a name or nil), `state' and `profiles' (names).
+Synchronous: listing only reads a directory."
+  (with-temp-buffer
+    (let ((status
+           (condition-case err
+               (call-process talktype-profile-command nil '(t nil) nil "--json")
+             (file-error
+              (user-error "TalkType: can't run %s: %s"
+                          talktype-profile-command (error-message-string err))))))
+      (unless (eq status 0)
+        (user-error "TalkType: %s --json failed (%s)"
+                    talktype-profile-command status))
+      (goto-char (point-min))
+      (let ((json-object-type 'alist)
+            (json-array-type 'list)
+            (json-key-type 'symbol))
+        (condition-case nil
+            (json-read)
+          (error (user-error "TalkType: %s --json printed no JSON"
+                             talktype-profile-command)))))))
+
+(defun talktype--read-profile ()
+  "Read a profile name, or \"none\", with the active one marked."
+  (let* ((data (talktype--profiles))
+         (active (or (alist-get 'active data) "none"))
+         (choices (append (alist-get 'profiles data) '("none")))
+         (completion-extra-properties
+          (list :annotation-function
+                (lambda (name) (when (equal name active) "  (active)")))))
+    (completing-read (format "TalkType profile (active: %s): " active)
+                     choices nil t nil nil
+                     (and (member active choices) active))))
+
+(defun talktype--profile-sentinel (process _event)
+  "Report the result of the profile switch PROCESS once it has ended."
+  (unless (process-live-p process)
+    (let ((buffer (process-buffer process))
+          (output ""))
+      (when (buffer-live-p buffer)
+        (setq output (string-trim (with-current-buffer buffer
+                                    (buffer-string))))
+        (kill-buffer buffer))
+      (message "TalkType: %s"
+               (cond ((not (string-empty-p output)) output)
+                     ((eq (process-status process) 'exit)
+                      (format "%s exited with %d" talktype-profile-command
+                              (process-exit-status process)))
+                     (t (format "%s %s" talktype-profile-command
+                                (process-status process))))))))
+
+;;;###autoload
+(defun talktype-switch-profile (name)
+  "Switch TalkType to the profile NAME; \"none\" for none.
+Runs `talktype-profile-command' in the background: restarting
+TalkType's service takes a moment, and Emacs does not wait for it.
+The result is shown in the echo area."
+  (interactive (list (talktype--read-profile)))
+  (when (or (null name) (string-empty-p name))
+    (user-error "TalkType: no profile given"))
+  (let ((buffer (generate-new-buffer " *talktype-profile*")))
+    (condition-case err
+        (make-process :name "talktype-profile"
+                      :buffer buffer
+                      :command (list talktype-profile-command "use" name)
+                      :connection-type 'pipe
+                      :noquery t
+                      :sentinel #'talktype--profile-sentinel)
+      (error
+       (kill-buffer buffer)
+       (user-error "TalkType: can't run %s: %s"
+                   talktype-profile-command (error-message-string err)))))
+  (message "TalkType: switching to profile %s..." name))
 
 (provide 'talktype)
 ;;; talktype.el ends here

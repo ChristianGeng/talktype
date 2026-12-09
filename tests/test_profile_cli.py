@@ -1,0 +1,196 @@
+"""`talktype-profile` lists and switches profiles (#125); no display needed."""
+
+import json
+import os
+import subprocess
+
+import pytest
+
+from talktype import profile_cli
+
+
+class Systemctl:
+    """A fake subprocess.run for systemctl: records calls, answers is-active."""
+
+    def __init__(self, running=True, restart_code=0, missing=False):
+        self.running = running
+        self.restart_code = restart_code
+        self.missing = missing
+        self.calls = []
+
+    def __call__(self, cmd, **kwargs):
+        if self.missing:
+            raise FileNotFoundError("systemctl")
+        self.calls.append(cmd)
+        if "is-active" in cmd:
+            code = 0 if self.running else 3
+        else:
+            code = self.restart_code
+        return subprocess.CompletedProcess(cmd, code, "", "unit failed" if code else "")
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    directory = tmp_path / ".config" / "talktype"
+    (directory / "profiles").mkdir(parents=True)
+    (directory / "profiles" / "api.yaml").write_text("transcription:\n  mode: api\n")
+    (directory / "profiles" / "local.yaml").write_text(
+        "transcription:\n  mode: local\n"
+    )
+    return directory
+
+
+def link(home):
+    return home / "profile.yaml"
+
+
+def test_list_marks_the_active_profile(home, capsys):
+    os.symlink("profiles/api.yaml", link(home))
+    assert profile_cli.main([], run=Systemctl()) == 0
+    assert capsys.readouterr().out == "active: api\n* api\n  local\n"
+
+
+def test_list_without_a_link_says_none(home, capsys):
+    assert profile_cli.main(["list"], run=Systemctl()) == 0
+    assert capsys.readouterr().out == "active: none\n  api\n  local\n"
+
+
+def test_list_as_json(home, capsys):
+    os.symlink("profiles/local.yaml", link(home))
+    (home / "profiles" / "notes.txt").write_text("not a profile")
+    assert profile_cli.main(["--json"], run=Systemctl()) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "active": "local",
+        "state": "link",
+        "profiles": ["api", "local"],
+    }
+
+
+def test_list_names_a_dangling_link_and_a_plain_file(home):
+    os.symlink("profiles/gone.yaml", link(home))
+    assert profile_cli.listing(home)["active"] == "gone"
+    assert profile_cli.listing(home)["state"] == "missing"
+    link(home).unlink()
+    link(home).write_text("ui: {}\n")
+    assert profile_cli.listing(home) == {
+        "active": None,
+        "state": "file",
+        "profiles": ["api", "local"],
+    }
+
+
+def test_list_without_a_profiles_directory(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert profile_cli.main(["--json"], run=Systemctl()) == 0
+    assert json.loads(capsys.readouterr().out)["profiles"] == []
+
+
+@pytest.mark.parametrize("argv", [["use", "api"], ["api"]])
+def test_use_links_and_restarts_a_running_service(home, capsys, argv):
+    os.symlink("profiles/local.yaml", link(home))
+    systemctl = Systemctl(running=True)
+    assert profile_cli.main(argv, run=systemctl) == 0
+    assert os.readlink(link(home)) == "profiles/api.yaml"
+    assert systemctl.calls == [
+        ["systemctl", "--user", "is-active", "--quiet", "talktype"],
+        ["systemctl", "--user", "restart", "talktype"],
+    ]
+    assert capsys.readouterr().out == "Profile: api. TalkType restarted.\n"
+
+
+def test_a_stopped_service_is_not_started(home, capsys):
+    systemctl = Systemctl(running=False)
+    assert profile_cli.main(["api"], run=systemctl) == 0
+    assert os.readlink(link(home)) == "profiles/api.yaml"
+    assert len(systemctl.calls) == 1
+    assert "not running" in capsys.readouterr().out
+
+
+def test_no_restart_skips_systemctl(home, capsys):
+    systemctl = Systemctl()
+    assert profile_cli.main(["--no-restart", "use", "local"], run=systemctl) == 0
+    assert systemctl.calls == []
+    assert os.readlink(link(home)) == "profiles/local.yaml"
+    assert "Not restarted" in capsys.readouterr().out
+
+
+def test_without_systemctl_the_switch_still_happens(home, capsys):
+    assert profile_cli.main(["api"], run=Systemctl(missing=True)) == 0
+    assert os.readlink(link(home)) == "profiles/api.yaml"
+    assert "No systemd" in capsys.readouterr().out
+
+
+def test_a_failed_restart_is_an_error(home, capsys):
+    assert profile_cli.main(["api"], run=Systemctl(restart_code=1)) == 1
+    assert os.readlink(link(home)) == "profiles/api.yaml"
+    err = capsys.readouterr().err
+    assert "restarting TalkType failed: unit failed" in err
+
+
+def test_none_removes_the_link(home, capsys):
+    os.symlink("profiles/api.yaml", link(home))
+    assert profile_cli.main(["none"], run=Systemctl(running=False)) == 0
+    assert not os.path.lexists(link(home))
+    assert capsys.readouterr().out.startswith("Profile: none.")
+    # Again, without a link: nothing to remove, still fine.
+    assert profile_cli.main(["off", "--no-restart"], run=Systemctl()) == 0
+
+
+def test_use_none_removes_the_link_too(home):
+    # Emacs always calls `use NAME`, also for none.
+    os.symlink("profiles/api.yaml", link(home))
+    assert profile_cli.main(["use", "none", "--no-restart"], run=Systemctl()) == 0
+    assert not os.path.lexists(link(home))
+
+
+def test_a_missing_profile_is_refused_and_the_link_kept(home, capsys):
+    os.symlink("profiles/api.yaml", link(home))
+    systemctl = Systemctl()
+    assert profile_cli.main(["nope"], run=systemctl) == 1
+    assert os.readlink(link(home)) == "profiles/api.yaml"
+    assert systemctl.calls == []
+    assert "no profile 'nope'" in capsys.readouterr().err
+
+
+def test_an_invalid_profile_is_refused_before_linking(home, capsys):
+    (home / "profiles" / "broken.yaml").write_text("- a list\n")
+    systemctl = Systemctl()
+    assert profile_cli.main(["broken"], run=systemctl) == 1
+    assert not os.path.lexists(link(home))
+    assert systemctl.calls == []
+    assert "must be a mapping" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv", [["none"], ["api"]])
+def test_a_profile_yaml_file_is_never_replaced(home, capsys, argv):
+    link(home).write_text("ui: {}\n")
+    assert profile_cli.main(argv, run=Systemctl()) == 1
+    assert link(home).read_text() == "ui: {}\n"
+    assert "is a file, not a link" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["../x", ".hidden", "a/b", ""])
+def test_names_outside_the_profiles_directory_are_refused(home, capsys, name):
+    assert profile_cli.main(["use", name], run=Systemctl()) == 1
+    assert "not a profile name" in capsys.readouterr().err
+
+
+def test_use_reaches_a_profile_named_like_a_command(home, capsys):
+    (home / "profiles" / "list.yaml").write_text("{}\n")
+    assert profile_cli.main(["use", "list", "--no-restart"], run=Systemctl()) == 0
+    assert os.readlink(link(home)) == "profiles/list.yaml"
+
+
+@pytest.mark.parametrize("argv", [["use"], ["use", "a", "b"], ["api", "local"]])
+def test_malformed_commands_exit_with_usage(home, argv):
+    with pytest.raises(SystemExit) as e:
+        profile_cli.main(argv, run=Systemctl())
+    assert e.value.code == 2
+
+
+def test_the_switch_leaves_no_temporary_link(home):
+    profile_cli.main(["api", "--no-restart"], run=Systemctl())
+    profile_cli.main(["local", "--no-restart"], run=Systemctl())
+    assert sorted(p.name for p in home.iterdir()) == ["profile.yaml", "profiles"]
+    assert os.readlink(link(home)) == "profiles/local.yaml"
