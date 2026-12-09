@@ -804,4 +804,18 @@ Return the messages it showed, once the process has ended."
            "exited with 3\\'"
            (cadr (talktype-test--switch-with-script "#!/bin/sh\nexit 3\n")))))
 
+;; json-null is nil unless someone set it.
+(ert-deftest talktype-test-profiles-reads-null-as-nil-whatever-json-null-is ()
+  (let ((json-null :null))
+    (talktype-test--listing
+        "{\"active\": null, \"state\": \"none\", \"profiles\": []}"
+      (should (null (alist-get 'active (talktype--profiles)))))))
+
+(ert-deftest talktype-test-read-profile-refuses-a-profile-yaml-file ()
+  (talktype-test--listing
+      "{\"active\": null, \"state\": \"file\", \"profiles\": [\"api\"]}"
+    (let ((completing-read-function
+           (lambda (&rest _) (error "Must not ask"))))
+      (should-error (talktype--read-profile) :type 'user-error))))
+
 ;;; talktype-test.el ends here

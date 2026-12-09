@@ -180,11 +180,11 @@ loads neither pynput, sounddevice nor X11
   `TALKTYPE_PROFILE=none` so a developer's own profile never reaches the
   tests.
 - **`talktype/profile_cli.py`** — the `talktype-profile` command
-  (`talktype.profile_cli:main`): lists `profiles/*.yaml` and the active
-  one (`--json` for `talktype-switch-profile` in `talktype.el`), and
-  `use NAME` / `NAME` / `none` relinks `profile.yaml` after `profiles.read`
-  accepts the profile, restarting the `talktype` user service only if
-  `systemctl --user is-active` says it runs (`--no-restart` skips it).
+  (`talktype.profile_cli:main`, behaviour in the README's
+  [Profiles](README.md#profiles)): `selectable` names, `listing` (also
+  `--json`, which `talktype-switch-profile` reads), `use` / `remove`
+  (validated with `profiles.read`, the link replaced atomically) and
+  `restart` (`systemctl --user is-active`, `run` injected for tests).
   Imports no app, pynput or sounddevice (`tests/test_package_imports.py`),
   so it runs beside a running TalkType; the instance lock is the app's.
 - **`talktype/engines.py`** — which engines run (`choose`): a configured

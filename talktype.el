@@ -442,7 +442,8 @@ Synchronous: listing only reads a directory."
       (goto-char (point-min))
       (let ((json-object-type 'alist)
             (json-array-type 'list)
-            (json-key-type 'symbol))
+            (json-key-type 'symbol)
+            (json-null nil))
         (condition-case nil
             (json-read)
           (error (user-error "TalkType: %s --json printed no JSON"
@@ -451,6 +452,9 @@ Synchronous: listing only reads a directory."
 (defun talktype--read-profile ()
   "Read a profile name, or \"none\", with the active one marked."
   (let* ((data (talktype--profiles))
+         (_ (when (equal (alist-get 'state data) "file")
+              (user-error "TalkType: profile.yaml is a file, not a link; \
+move it away to switch profiles")))
          (active (or (alist-get 'active data) "none"))
          (choices (append (alist-get 'profiles data) '("none")))
          (completion-extra-properties

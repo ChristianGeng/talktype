@@ -26,9 +26,17 @@ from pathlib import Path
 from talktype import profiles
 
 SERVICE = "talktype"
-# No profile: `none`, `off`, `use none`. A profile with one of these
-# names can't be chosen; `use list` reaches one named list.
+# No profile: `none`, `off`, `use none`, `use off`. A profile with one of
+# these names can't be chosen, so none is listed; `use list` reaches one
+# named list.
 NONE = ("none", "off")
+# `systemctl is-active` states in which the service runs or is starting:
+# restarting it applies the new profile. inactive and failed are stopped;
+# anything else (no answer from the user manager) is an error.
+RUNNING = ("active", "activating", "reloading", "refreshing")
+STOPPED = ("inactive", "failed", "deactivating", "maintenance", "unknown")
+IS_ACTIVE_TIMEOUT_S = 10
+RESTART_TIMEOUT_S = 90  # systemd's default stop timeout, plus the start
 
 
 class SwitchError(Exception):
@@ -39,13 +47,29 @@ def config_dir() -> Path:
     return Path.home() / ".config" / "talktype"
 
 
+def selectable(name: str) -> bool:
+    """Whether `use NAME` can choose profiles/NAME.yaml.
+
+    Not a path (no separators, no leading dot), not an option (no leading
+    dash), not one of the words for no profile, and printable, so listing
+    it never writes terminal controls.
+    """
+    return bool(
+        name
+        and name.isprintable()
+        and not any(sep in name for sep in ("/", "\\", os.sep))
+        and not name.startswith((".", "-"))
+        and name not in NONE
+    )
+
+
 def available(directory: Path) -> list[str]:
-    """The profile names in `directory`/profiles, sorted."""
+    """The names `use` accepts in `directory`/profiles, sorted."""
     try:
         return sorted(
             path.stem
             for path in (directory / "profiles").glob("*.yaml")
-            if path.is_file()
+            if path.is_file() and selectable(path.stem)
         )
     except OSError:
         return []
@@ -79,7 +103,7 @@ def show(directory: Path, as_json: bool) -> str:
     if state == "file":
         head = "active: profile.yaml (a file, not a link)"
     elif state == "missing":
-        head = f"active: {name} (missing)"
+        head = f"active: {name!r} (missing)"
     else:
         head = f"active: {name or 'none'}"
     lines = [head]
@@ -97,7 +121,7 @@ def check_link(link: Path) -> None:
 
 def use(directory: Path, name: str) -> None:
     """Point profile.yaml at profiles/`name`.yaml, once it reads as a profile."""
-    if not name or "/" in name or name.startswith(".") or name in NONE:
+    if not selectable(name):
         raise SwitchError(f"not a profile name: {name!r}")
     target = directory / "profiles" / f"{name}.yaml"
     try:
@@ -131,20 +155,38 @@ def remove(directory: Path) -> None:
 def restart(run=subprocess.run) -> str:
     """Restart the service if it is running; what happened, as a sentence."""
     try:
-        running = (
-            run(
-                ["systemctl", "--user", "is-active", "--quiet", SERVICE],
-                capture_output=True,
-            ).returncode
-            == 0
+        asked = run(
+            ["systemctl", "--user", "is-active", SERVICE],
+            capture_output=True,
+            text=True,
+            timeout=IS_ACTIVE_TIMEOUT_S,
         )
     except OSError:  # no systemctl
         return "No systemd: restart TalkType to apply it."
-    if not running:
+    except subprocess.TimeoutExpired:
+        raise SwitchError(
+            "the profile is switched, but systemd did not say whether TalkType runs"
+        ) from None
+    state = (asked.stdout or "").strip()
+    if state in STOPPED:
         return "The TalkType service is not running; it applies at the next start."
-    done = run(
-        ["systemctl", "--user", "restart", SERVICE], capture_output=True, text=True
-    )
+    if state not in RUNNING:
+        detail = (asked.stderr or "").strip() or state or f"exit {asked.returncode}"
+        raise SwitchError(
+            "the profile is switched, but systemd did not say whether TalkType "
+            f"runs: {detail}"
+        )
+    try:
+        done = run(
+            ["systemctl", "--user", "restart", SERVICE],
+            capture_output=True,
+            text=True,
+            timeout=RESTART_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        raise SwitchError(
+            "the profile is switched, but restarting TalkType timed out"
+        ) from None
     if done.returncode != 0:
         detail = (done.stderr or "").strip()
         raise SwitchError(

@@ -12,20 +12,31 @@ from talktype import profile_cli
 class Systemctl:
     """A fake subprocess.run for systemctl: records calls, answers is-active."""
 
-    def __init__(self, running=True, restart_code=0, missing=False):
-        self.running = running
+    def __init__(
+        self, running=True, restart_code=0, missing=False, state=None, hang=None
+    ):
+        self.state = state or ("active" if running else "inactive")
         self.restart_code = restart_code
         self.missing = missing
+        self.hang = hang  # the subcommand that times out
         self.calls = []
+        self.timeouts = []
 
     def __call__(self, cmd, **kwargs):
         if self.missing:
             raise FileNotFoundError("systemctl")
         self.calls.append(cmd)
+        self.timeouts.append(kwargs.get("timeout"))
+        if self.hang in cmd:
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
         if "is-active" in cmd:
-            code = 0 if self.running else 3
-        else:
-            code = self.restart_code
+            if self.state == "no bus":
+                return subprocess.CompletedProcess(
+                    cmd, 1, "", "Failed to connect to bus: No medium found\n"
+                )
+            code = 0 if self.state == "active" else 3
+            return subprocess.CompletedProcess(cmd, code, self.state + "\n", "")
+        code = self.restart_code
         return subprocess.CompletedProcess(cmd, code, "", "unit failed" if code else "")
 
 
@@ -93,7 +104,7 @@ def test_use_links_and_restarts_a_running_service(home, capsys, argv):
     assert profile_cli.main(argv, run=systemctl) == 0
     assert os.readlink(link(home)) == "profiles/api.yaml"
     assert systemctl.calls == [
-        ["systemctl", "--user", "is-active", "--quiet", "talktype"],
+        ["systemctl", "--user", "is-active", "talktype"],
         ["systemctl", "--user", "restart", "talktype"],
     ]
     assert capsys.readouterr().out == "Profile: api. TalkType restarted.\n"
@@ -170,7 +181,7 @@ def test_a_profile_yaml_file_is_never_replaced(home, capsys, argv):
     assert "is a file, not a link" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("name", ["../x", ".hidden", "a/b", ""])
+@pytest.mark.parametrize("name", ["../x", ".hidden", "a/b", "", "a\\b", "esc\x1b[2J"])
 def test_names_outside_the_profiles_directory_are_refused(home, capsys, name):
     assert profile_cli.main(["use", name], run=Systemctl()) == 1
     assert "not a profile name" in capsys.readouterr().err
@@ -194,3 +205,55 @@ def test_the_switch_leaves_no_temporary_link(home):
     profile_cli.main(["local", "--no-restart"], run=Systemctl())
     assert sorted(p.name for p in home.iterdir()) == ["profile.yaml", "profiles"]
     assert os.readlink(link(home)) == "profiles/local.yaml"
+
+
+@pytest.mark.parametrize("state", ["activating", "reloading"])
+def test_a_starting_service_is_restarted_too(home, state):
+    # A switch during another switch's restart: the later profile must win.
+    systemctl = Systemctl(state=state)
+    assert profile_cli.main(["api"], run=systemctl) == 0
+    assert systemctl.calls[-1] == ["systemctl", "--user", "restart", "talktype"]
+
+
+@pytest.mark.parametrize("state", ["failed", "deactivating"])
+def test_a_stopped_or_stopping_service_is_left_alone(home, state):
+    systemctl = Systemctl(state=state)
+    assert profile_cli.main(["api"], run=systemctl) == 0
+    assert len(systemctl.calls) == 1
+
+
+def test_no_answer_from_systemd_is_an_error_not_a_stopped_service(home, capsys):
+    systemctl = Systemctl(state="no bus")
+    assert profile_cli.main(["api"], run=systemctl) == 1
+    assert os.readlink(link(home)) == "profiles/api.yaml"
+    assert len(systemctl.calls) == 1
+    err = capsys.readouterr().err
+    assert "did not say whether TalkType runs: Failed to connect to bus" in err
+
+
+@pytest.mark.parametrize("hang", ["is-active", "restart"])
+def test_systemctl_calls_are_bounded(home, capsys, hang):
+    systemctl = Systemctl(hang=hang)
+    assert profile_cli.main(["api"], run=systemctl) == 1
+    assert all(timeout for timeout in systemctl.timeouts)
+    assert "the profile is switched, but" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["off", "none", ".hidden", "-x", "a\\b", "bell\x07"])
+def test_names_use_refuses_are_not_listed(home, name):
+    (home / "profiles" / f"{name}.yaml").write_text("{}\n")
+    assert profile_cli.listing(home)["profiles"] == ["api", "local"]
+
+
+def test_use_off_and_bare_off_never_load_an_off_profile(home):
+    (home / "profiles" / "off.yaml").write_text("{}\n")
+    os.symlink("profiles/api.yaml", link(home))
+    assert profile_cli.main(["use", "off", "--no-restart"], run=Systemctl()) == 0
+    assert not os.path.lexists(link(home))
+
+
+def test_a_dash_name_is_refused_also_without_argparse(home):
+    # argparse takes `use -x` for an option; use() refuses it on its own.
+    (home / "profiles" / "-x.yaml").write_text("{}\n")
+    with pytest.raises(profile_cli.SwitchError, match="not a profile name"):
+        profile_cli.use(home, "-x")

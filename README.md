@@ -575,15 +575,22 @@ talktype-profile none          # back to config.yaml alone (also: off, use none)
 talktype-profile --json        # the list as JSON: {"active": ..., "state": ..., "profiles": [...]}
 ```
 
-Switching reads the profile first and refuses one that TalkType would
-refuse, so a broken profile never reaches the service. It then links
-`profile.yaml` to `profiles/NAME.yaml` (it never replaces a
-`profile.yaml` that is a file of its own, not a link) and restarts the
-`talktype` user service if it is running, which says so; a stopped service
-is not started, and `--no-restart` leaves it alone. A TalkType not run as a
-service needs a restart by hand. It is a command of its own, so it runs
-while TalkType does. In Emacs, `M-x talktype-switch-profile` does the same
-(see [Emacs](#emacs)).
+Switching reads the profile first, as TalkType does, and refuses one
+that isn't valid YAML, isn't a mapping or has a section that isn't one.
+The values themselves are checked only when TalkType starts: a profile
+with, say, an unknown `stream_engine` stops the restarted service with a
+config error (`journalctl --user -u talktype`); switch back and fix it.
+It then links `profile.yaml` to `profiles/NAME.yaml` (it never replaces
+a `profile.yaml` that is a file of its own, not a link) and restarts the
+`talktype` user service if it is running or starting, which it says; a
+stopped service is not started, and `--no-restart` leaves it alone. The
+restart drops a recording in progress, so switch between dictations. A
+TalkType not run as a systemd service needs a restart by hand, and one
+started with `--profile` or `TALKTYPE_PROFILE` keeps that profile. It is
+a command of its own, so it runs while TalkType does. Profile names that
+start with `.` or `-`, and `none` and `off`, can't be chosen and aren't
+listed. In Emacs, `M-x talktype-switch-profile` does the same (see
+[Emacs](#emacs)).
 
 By hand, that is:
 
