@@ -352,7 +352,7 @@ def test_openai_realtime_without_a_key_falls_back_and_says_why():
     choice = engines.choose(True, "openai-realtime", None, only(*REALTIME, "nemotron"))
     assert (choice.stream_engine, choice.error) == ("nemotron", None)
     assert choice.warning == (
-        "stream_engine openai-realtime needs transcription.api_key_env or api_key_command; "
+        "stream_engine openai-realtime needs an API key (transcription.api_key_env set and not empty, or api_key_command); "
         "streaming with nemotron instead."
     )
 
@@ -374,7 +374,7 @@ def test_without_faster_whisper_or_a_key_the_error_says_both():
         True, "openai-realtime", "api", only("realtime"), api_url="https://x/v1/audio/transcriptions"
     )
     assert choice.error.startswith(
-        "stream_engine openai-realtime needs transcription.api_key_env or api_key_command.\n"
+        "stream_engine openai-realtime needs an API key (transcription.api_key_env set and not empty, or api_key_command).\n"
         "faster-whisper is not installed"
     )
     assert f"'talktype[local,realtime] {SOURCE}" in choice.error

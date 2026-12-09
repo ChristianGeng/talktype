@@ -546,3 +546,15 @@ def _recv(conn):
         return conn.recv()
     except realtime.RealtimeError:
         return "error"
+
+
+def test_a_line_break_run_split_across_deltas_keeps_the_rest_of_the_turn():
+    transcript = realtime.Transcript()
+    text = feed(
+        transcript,
+        committed("a"),
+        delta("a", "First line\n"),
+        delta("a", "\nSecond line"),
+        completed("a", "First line\n\nSecond line ends here."),
+    )
+    assert text == " First line  Second line ends here."

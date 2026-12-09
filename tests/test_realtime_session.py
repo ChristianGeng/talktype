@@ -553,6 +553,25 @@ def test_openai_realtime_with_final_engine_whisper_loads_whisper(cloud, monkeypa
     assert t.whisper_model == "whisper" and loaded == []
 
 
+def test_an_unset_key_variable_falls_back_at_start(cloud, monkeypatch, capsys):
+    cloud.api_key_command, cloud.api_key_env = None, "TALKTYPE_TEST_UNSET_KEY"
+    monkeypatch.delenv("TALKTYPE_TEST_UNSET_KEY", raising=False)
+    for module in ("faster_whisper", "onnx_asr"):
+        stub = types.ModuleType(module)
+        stub.__spec__ = importlib.machinery.ModuleSpec(module, None)
+        monkeypatch.setitem(sys.modules, module, stub)
+    warning = t.resolve_engines()
+    assert cloud.stream_engine == "parakeet"
+    assert "openai-realtime needs an API key" in warning
+
+
+def test_a_set_key_variable_streams_with_openai_realtime(cloud, monkeypatch):
+    cloud.api_key_command, cloud.api_key_env = None, "TALKTYPE_TEST_SET_KEY"
+    monkeypatch.setenv("TALKTYPE_TEST_SET_KEY", "sk-x")
+    assert t.resolve_engines() is None
+    assert cloud.stream_engine == "openai-realtime"
+
+
 def parse(monkeypatch, transcription):
     monkeypatch.setattr(t, "load_config_file", lambda: {"transcription": transcription})
     monkeypatch.setattr(sys, "argv", ["talktype"])

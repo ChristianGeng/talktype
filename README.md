@@ -776,9 +776,11 @@ transcription:
   `wss://api.openai.com/v1/realtime?intent=transcription`
   (`realtime_url`) with the [API key](#api-key) from `api_key_env` or
   `api_key_command`, under the same rules: only over `wss` (or `ws` to this
-  machine), never printed, read again after a 401 or 403. Without a key,
-  or without the `realtime` extra, streaming falls back to a local engine
-  with a warning. The audio goes out every 50 ms as 24 kHz 16-bit PCM.
+  machine), never printed, read again after a 401 or 403. Without a key
+  (no `api_key_command`, and `api_key_env` unset or empty at start), or
+  without the `realtime` extra, streaming falls back to a local engine
+  with a warning. A command is only run on first use, so a failing one
+  shows as a failed stream instead. The audio goes out every 50 ms as 24 kHz 16-bit PCM.
 - **Turns.** The server's voice activity detection cuts your speech into
   turns at pauses (0.5 s of silence) and transcribes each turn; its words
   are typed as they arrive, in the order spoken. So text appears after

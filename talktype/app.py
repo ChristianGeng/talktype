@@ -3172,7 +3172,12 @@ def resolve_engines(failed: dict[str, str] | None = None) -> str | None:
     if not hasattr(config, "configured_engines"):
         config.configured_engines = (config.stream_engine, config.final_engine)
     stream_engine, final_engine = config.configured_engines
-    has_key = bool(getattr(config, "api_key_env", None) or getattr(config, "api_key_command", None))
+    # The variable can be checked now; the command runs on first use (a
+    # password store may still be locked at start), so it counts as a key.
+    env = getattr(config, "api_key_env", None)
+    has_key = bool(getattr(config, "api_key_command", None)) or bool(
+        env and os.environ.get(env, "").strip()
+    )
     choice = engines.choose(
         config.stream, stream_engine, final_engine, failed=failed, api_url=api_endpoint(),
         api_key=has_key,

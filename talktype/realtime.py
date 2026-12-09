@@ -46,7 +46,7 @@ FINAL_COMMIT_ID = "talktype-final-commit"
 CLOSE_TIMEOUT_S = 2  # the closing handshake, after the last turn
 # The error code of a commit with (almost) no audio in the buffer.
 EMPTY_COMMIT = "input_audio_buffer_commit_empty"
-_CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")  # one space each: deltas split runs
 
 
 def session_update(
