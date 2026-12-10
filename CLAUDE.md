@@ -461,6 +461,18 @@ The final (non-streamed) text is pasted through the clipboard, with
 Ctrl+Shift+V in terminals and Ctrl+V elsewhere (`is_terminal_window()`).
 Linux uses xdotool / xclip; Windows and macOS use pyautogui.
 
+Every clipboard restore, a paste's and a session's, goes through
+`schedule_restore()`, which keeps one pending restore (`_pending_clipboard`,
+with a generation number). `take_clipboard()`, used by `paste_now()` and
+`save_clipboard()`, takes its saved text over and cancels it (#119); a
+restore thread writes only if its generation is still pending. A paste's
+restore, which knows the text it pasted, is not taken over if the user
+copied something since; a session's restore doesn't know its last chunk
+and is taken over (and writes) in any case. A paste whose copy fails
+reschedules the restore it took over; one that restores nothing
+(`stream_output: paste` chunks) leaves it alone. `tests/conftest.py`
+resets it per test.
+
 Every xdotool and xprop call goes through `x_output()` / `x_run()`, with
 `X_TIMEOUT_S` (#117). Running out raises `XTimeout`, which the window
 helpers pass on instead of a harmless-looking answer (no PID, no

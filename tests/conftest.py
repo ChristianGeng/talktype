@@ -52,3 +52,5 @@ def no_lost_window(monkeypatch):
     app = sys.modules.get("talktype.app")
     if app is not None:
         monkeypatch.setattr(app, "target_lost", False)
+        # a clipboard restore pending from one test is no other test's (#119)
+        monkeypatch.setattr(app, "_pending_clipboard", None)

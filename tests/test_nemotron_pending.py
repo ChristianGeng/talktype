@@ -180,3 +180,18 @@ def test_a_failure_before_any_text_keeps_the_recording(run, monkeypatch):
         monkeypatch.setattr(t, name, lambda *a: None)
     result = run(LOUD)
     assert result.history.pending is not None
+
+
+def test_a_session_whose_end_fails_still_restores_the_clipboard(run, monkeypatch):
+    """It took over any restore still waiting (#119): skipping its own
+    would lose the user's clipboard."""
+    restored = []
+
+    def failing_end(self):
+        raise RuntimeError("emacsclient gone")
+
+    monkeypatch.setattr(t.NemotronSession, "end", failing_end)
+    monkeypatch.setattr(t.NemotronSession, "restore_clipboard", lambda self: restored.append(self))
+    with pytest.raises(RuntimeError):
+        run(LOUD, [" hello world"])
+    assert len(restored) == 1

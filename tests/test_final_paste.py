@@ -524,3 +524,129 @@ def test_retries_x_timed_out_add_the_text_once(desktop, final, monkeypatch):
 
     assert final.history.entries == ["hello world"]
     assert final.history.pending == b"RIFF"
+
+
+# === a restore still waiting when the next paste comes (#119) ===
+
+
+def run_restores(desktop):
+    """Run the restore threads started so far, oldest first."""
+    targets, desktop.threads[:] = list(desktop.threads), []
+    for target in targets:
+        target()
+
+
+def test_two_pastes_within_the_delay_restore_the_users_clipboard(desktop):
+    """The re-paste or retry key right after a dictation: the second paste
+    must not save the first dictation as "the clipboard from before"."""
+    t.paste_text(TEXT)
+    desktop.now += 1  # past the debounce, within the restore delay
+    t.paste_text(" again")
+
+    run_restores(desktop)  # the first one is cancelled, the second restores
+    assert desktop.clipboard == BEFORE
+    assert [e for e in desktop.log if e[0] == "copy"] == [
+        ("copy", TEXT), ("copy", " again"), ("copy", BEFORE)
+    ]
+
+
+def test_a_cancelled_restore_writes_nothing_even_if_it_runs_last(desktop):
+    t.paste_text(TEXT)
+    desktop.now += 1
+    t.paste_text(" again")
+    first, second = desktop.threads
+    desktop.threads.clear()
+    second()
+    assert desktop.clipboard == BEFORE
+    desktop.clipboard = "copied by the user afterwards"
+    first()  # the late thread of the first paste
+    assert desktop.clipboard == "copied by the user afterwards"
+
+
+def test_a_clipboard_copied_between_two_pastes_is_the_one_restored(desktop):
+    t.paste_text(TEXT)
+    desktop.clipboard = "copied by the user"
+    desktop.now += 1
+    t.paste_text(" again")
+
+    run_restores(desktop)
+    assert desktop.clipboard == "copied by the user"
+
+
+def test_a_session_saving_the_clipboard_takes_over_a_waiting_restore(desktop):
+    """A paste-route recording started within the delay: its saved clipboard
+    is the user's, and no restore lands between a chunk's copy and Ctrl+V."""
+    t.paste_text(TEXT)
+    assert t.save_clipboard("terminal-paste") == BEFORE
+    desktop.clipboard = " a streamed chunk"  # copied, Ctrl+V pending
+    run_restores(desktop)
+    assert desktop.clipboard == " a streamed chunk"
+
+
+def test_a_session_restore_is_taken_over_by_the_next_paste(desktop):
+    """A dictation pasted within CLIPBOARD_RESTORE_S of a streamed one."""
+    session = SimpleNamespace(clipboard=BEFORE)
+    desktop.clipboard = " the last chunk"
+    t.StreamingSession.restore_clipboard(session)
+    t.paste_text(TEXT)
+
+    session_restore, paste_restore = desktop.threads
+    desktop.threads.clear()
+    session_restore()  # its delay ends while the window reads TEXT
+    assert desktop.clipboard == TEXT
+    paste_restore()
+    assert desktop.clipboard == BEFORE
+
+
+def test_a_paste_that_restores_nothing_leaves_a_waiting_restore_alone(desktop):
+    """paste mode's chunks: the session restores once, at its end."""
+    t.paste_text(TEXT)
+    desktop.now += 1
+    t.paste_text(" chunk", restore_clipboard=False, debounce=False)
+
+    run_restores(desktop)
+    assert desktop.clipboard == " chunk"  # not the paste's text any more: kept
+
+
+def test_a_paste_whose_copy_fails_leaves_the_waiting_restore_in_place(desktop, monkeypatch):
+    """The second clipboard write fails before changing anything: the first
+    dictation is still there, and the user's clipboard must still come back."""
+    t.paste_text(TEXT)
+    desktop.now += 1
+
+    def broken(text):
+        raise pyperclip.PyperclipException("xclip died")
+
+    monkeypatch.setattr(t.pyperclip, "copy", broken)
+    with pytest.raises(pyperclip.PyperclipException):
+        t.paste_text(" again")
+    monkeypatch.setattr(t.pyperclip, "copy", desktop.copy)
+
+    run_restores(desktop)  # the first is cancelled, the rescheduled one restores
+    assert desktop.clipboard == BEFORE
+
+
+def test_an_unreadable_clipboard_with_a_restore_waiting_keeps_the_saved_one(
+    desktop, monkeypatch
+):
+    t.paste_text(TEXT)
+    desktop.now += 1
+
+    def unreadable():
+        raise pyperclip.PyperclipException("no xclip for a moment")
+
+    monkeypatch.setattr(t.pyperclip, "paste", unreadable)
+    assert t.take_clipboard() == BEFORE
+
+
+def test_a_session_restore_taken_over_after_a_copy_restores_the_old_clipboard(desktop):
+    """A session's restore writes in any case (as before #119), so the
+    paste that takes it over restores the clipboard from before the
+    recording, even over text copied in between. Pinned, not wanted:
+    the session doesn't know which chunk is on the clipboard."""
+    t.StreamingSession.restore_clipboard(SimpleNamespace(clipboard=BEFORE))
+    desktop.clipboard = "copied by the user"
+    t.paste_text(TEXT)
+
+    run_restores(desktop)
+    assert desktop.clipboard == BEFORE
