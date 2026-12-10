@@ -261,3 +261,22 @@ def test_a_lock_file_given_by_path_never_falls_back(tmp_path, monkeypatch, capsy
         t.acquire_instance_lock(tmp_path / "cache" / "talktype" / "talktype.lock")
 
     assert not (tmp_path / "run").exists()
+
+
+def test_a_relative_runtime_directory_is_not_used(broken_cache, monkeypatch, capsys):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "run")
+
+    assert t.runtime_lock_file() is None
+    with pytest.raises(SystemExit) as exit_info:
+        t.acquire_instance_lock()
+
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().out.startswith(f"Cannot open the lock file {t.LOCK_FILE}:")
+
+
+def test_a_fallback_that_is_the_lock_file_is_not_tried_again(broken_cache, capsys):
+    with pytest.raises(SystemExit) as exit_info:
+        t.acquire_instance_lock(t.LOCK_FILE, fallback=t.LOCK_FILE)
+
+    assert exit_info.value.code == 1
+    assert "instead" not in capsys.readouterr().out

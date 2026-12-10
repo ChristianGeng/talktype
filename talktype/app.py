@@ -3925,9 +3925,12 @@ LOCK_FILE = Path.home() / ".cache" / "talktype" / "talktype.lock"
 def runtime_lock_file() -> Path | None:
     """Where the lock goes when LOCK_FILE can't be opened (#120):
     talktype.lock in $XDG_RUNTIME_DIR, the user's own tmpfs. None
-    without one."""
+    without one, or with a relative one (the XDG spec requires an absolute
+    path; a relative one would lock per working directory)."""
     runtime = os.environ.get("XDG_RUNTIME_DIR")
-    return Path(runtime) / "talktype.lock" if runtime else None
+    if not runtime or not Path(runtime).is_absolute():
+        return None
+    return Path(runtime) / "talktype.lock"
 
 
 def open_lock_file(lock_file: Path):
@@ -3985,7 +3988,8 @@ def acquire_instance_lock(lock_file=None, fallback=None):
                 print(f"Cannot open the lock file {lock_file}: {e.strerror}")
                 sys.exit(1)
             # Every instance falls back alike, so they still exclude each
-            # other as long as the cache stays unusable.
+            # other as long as the cache stays unusable; one started while
+            # it worked holds LOCK_FILE, which a later one doesn't see.
             print(f"⚠️  Cannot open the lock file {lock_file}: {e.strerror};"
                   f" locking {fallback} instead")
             lock_file = Path(fallback)

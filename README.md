@@ -268,7 +268,9 @@ second TalkType from starting moves to `$XDG_RUNTIME_DIR/talktype.lock`,
 and the history keeps only the last text, in memory, so the re-paste key
 still works; nothing is kept for retry or counted in the usage file.
 Without `$XDG_RUNTIME_DIR`, or if that can't be used either, it exits
-with `Cannot open the lock file …`.
+with `Cannot open the lock file …`. A TalkType started before the cache
+became unusable holds the lock in the cache, where one started after it
+doesn't look: stop the first before starting another.
 
 The undo key (`hotkeys.undo`, or `--undo-hotkey`) removes the last
 dictation, for when it came out wrong and you would rather say it again.
