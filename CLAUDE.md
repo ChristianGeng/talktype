@@ -182,6 +182,11 @@ loads neither pynput, sounddevice nor X11
   (`~/.cache/talktype/history.jsonl`, pending audio in
   `~/.cache/talktype/pending.wav`), and the single-instance lock
   (`LOCK_FILE`, else `runtime_lock_file()` in `$XDG_RUNTIME_DIR`, #120).
+  `made_up()` skips the hallucination check for an answer from
+  `capabilities.hosted_provider` (#155), after the stop (`transcribe()`
+  returns a `Transcript`, whose `hosted` is false after the Whisper
+  fallback), on the retry key and in the API after a stream engine heard
+  no words.
 - **`talktype/apikey.py`** — `ApiKey`, the [API key](README.md#api-key) the API
   mode sends as a Bearer token, from `api_key_env` or the first line of
   `api_key_command`, read on the first request (not at start), kept in
@@ -252,7 +257,11 @@ loads neither pynput, sounddevice nor X11
   settings. `cost_per_min()` reads the config's `cost_per_min:`
   overrides, which price the usage records (#138); `balance` is
   `balance.deepgram` for the Deepgram entries and `balance.elevenlabs`
-  for the ElevenLabs ones. `tests/test_capabilities.py`
+  for the ElevenLabs ones. `hosted_provider` tells a hosted provider
+  not running Whisper from Whisper (#155): the Whisper server, an
+  OpenAI-compatible API, and OpenAI or OpenRouter with a `whisper-*`
+  model (`whisper_model`; `whisper-1` without `api_model`).
+  `tests/test_capabilities.py`
   checks the entries against the
   modules that build the requests, and `capabilities_for` against the app.
 - **`talktype/comparison.py`** — the README's engine comparison table

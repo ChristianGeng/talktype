@@ -488,7 +488,7 @@ def test_the_final_paste_into_an_emacs_without_its_server_keeps_the_text(
     monkeypatch.setattr(t, "history", history)
     monkeypatch.setattr(t, "state", t.State.TRANSCRIBING)
     monkeypatch.setattr(t, "replacer", t.replacements.Replacer({}))
-    monkeypatch.setattr(t, "transcribe", lambda audio, **kw: "hallo welt")
+    monkeypatch.setattr(t, "transcribe", lambda audio, **kw: t.Transcript("hallo welt"))
     monkeypatch.setattr(t, "READY_PAUSE_S", 0)
     monkeypatch.setattr(t.last_dictation, "wrote", lambda *a: wrote.append(a))
     t.transcribe_and_paste(np.zeros(t.SAMPLE_RATE, np.float32))

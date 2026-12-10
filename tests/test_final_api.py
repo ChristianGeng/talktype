@@ -579,3 +579,204 @@ def test_a_blank_endpoint_in_use_is_a_config_error(monkeypatch, argv, transcript
     monkeypatch.setattr(t, "load_config_file", lambda: {"transcription": transcription})
     with pytest.raises(SystemExit):
         t.parse_args()
+
+
+# The hallucination check is for Whisper's "Thank you." on near-silence: a
+# hosted provider's short answer is what was said, on every path (#155).
+HOSTED = {
+    "openai": (URL, {"text": "{}"}),
+    "mistral": ("https://api.mistral.ai/v1/audio/transcriptions", {"text": "{}"}),
+    "deepgram": (
+        "https://api.deepgram.com/v1/listen",
+        {"results": {"channels": [{"alternatives": [{"transcript": "{}"}]}]}},
+    ),
+    "elevenlabs": ("https://api.elevenlabs.io/v1/speech-to-text", {"text": "{}"}),
+    "openrouter": ("https://openrouter.ai/api/v1/audio/transcriptions", {"text": "{}"}),
+}
+# OpenAI and OpenRouter run Whisper without api_model: asked for whisper-1.
+HOSTED_MODEL = {"openai": "gpt-4o-mini-transcribe", "openrouter": "openai/gpt-4o-mini-transcribe"}
+# OpenAI's models: explicit Whisper, the default (whisper-1), and not Whisper.
+OPENAI_MODELS = [("whisper-1", False), (None, False), ("gpt-4o-mini-transcribe", True)]
+WHISPER = {
+    "the bundled server": ("http://localhost:8002/transcribe", {"text": "{}"}),
+    "a compatible API": ("https://api.groq.com/openai/v1/audio/transcriptions", {"text": "{}"}),
+}
+# Each of them is caught by is_hallucination: a phrase, a word, too short.
+SHORT_ANSWERS = ["Thank you.", "See you later.", "OK"]
+# Answering {"text": ...}, as the api fixture's Response does.
+BY_URL = {"hosted": URL, "whisper": WHISPER["the bundled server"][0]}
+
+
+@pytest.fixture
+def stop(env, monkeypatch):  # noqa: F811
+    """The stop path without a streaming session, against a fake endpoint
+    answering `answer` in its provider's form; returns what was shown."""
+    import json
+
+    monkeypatch.setenv("TT_TEST_KEY", SECRET)
+    monkeypatch.setattr(t, "api_key", apikey.ApiKey(env="TT_TEST_KEY"))
+    history = PendingHistory()
+    monkeypatch.setattr(t, "history", history)
+    shown = []
+    monkeypatch.setattr(t, "show_status", lambda status, detail="": shown.append((status, detail)))
+
+    def dictate(mode, endpoint, answer, model=None):
+        url, body = endpoint
+        if mode == "api":
+            env.config.api, env.config.final_engine = url, "whisper"
+        else:
+            env.config.api, env.config.final_engine, env.config.api_url = None, "api", url
+        env.config.api_model = model
+        text = json.dumps(body).replace("{}", answer)
+        reply = argparse.Namespace(status_code=200, text=text, json=lambda: json.loads(text))
+        monkeypatch.setattr(t.requests, "post", lambda *a, **kw: reply)
+        t.transcribe_and_paste(LOUD)
+        return argparse.Namespace(shown=shown, history=history)
+
+    return dictate
+
+
+@pytest.mark.parametrize("answer", SHORT_ANSWERS)
+@pytest.mark.parametrize("provider", sorted(HOSTED))
+@pytest.mark.parametrize("mode", ["api", "final_engine"])
+def test_a_short_answer_from_a_hosted_provider_is_pasted(stop, env, mode, provider, answer):  # noqa: F811
+    result = stop(mode, HOSTED[provider], answer, HOSTED_MODEL.get(provider))
+    assert env.pasted == [f" {answer}"]
+    assert no_speech(result.shown) == []
+    assert result.history.entries == [(answer, answer)]
+    assert result.history.pending is None
+
+
+@pytest.mark.parametrize("answer", SHORT_ANSWERS)
+@pytest.mark.parametrize("server", sorted(WHISPER))
+@pytest.mark.parametrize("mode", ["api", "final_engine"])
+def test_a_short_answer_from_a_whisper_server_is_dropped_and_kept(
+    stop, env, mode, server, answer  # noqa: F811
+):
+    result = stop(mode, WHISPER[server], answer)
+    assert env.pasted == []
+    assert no_speech(result.shown)
+    assert result.history.entries == []
+    assert result.history.pending is not None  # for the retry key
+
+
+def test_a_thank_you_from_whisper_after_an_api_failure_is_dropped_and_kept(
+    stop, env, monkeypatch  # noqa: F811
+):
+    class Whisper:
+        def transcribe(self, audio, **kw):
+            return [argparse.Namespace(text=" Thank you.")], None
+
+    def down(*a, **kw):
+        raise ConnectionError("no network")
+
+    monkeypatch.setattr(t, "whisper_model", Whisper())
+    monkeypatch.setattr(t, "transcribe_api", down)
+    result = stop("final_engine", HOSTED["openai"], "unused", HOSTED_MODEL["openai"])
+    assert env.pasted == []
+    assert no_speech(result.shown)
+    assert result.history.pending is not None  # the API may answer a retry
+
+
+@pytest.mark.parametrize("model, hosted", OPENAI_MODELS)
+@pytest.mark.parametrize("mode", ["api", "final_engine"])
+def test_openai_s_model_decides_at_the_stop(stop, env, mode, model, hosted):  # noqa: F811
+    result = stop(mode, HOSTED["openai"], "Thank you.", model)
+    if hosted:
+        assert env.pasted == [" Thank you."]
+        assert result.history.pending is None
+    else:  # whisper-1, asked for or by default, is Whisper
+        assert env.pasted == []
+        assert no_speech(result.shown)
+        assert result.history.pending is not None
+
+
+def test_a_failed_write_of_the_final_text_keeps_the_recording(stop, env, monkeypatch):  # noqa: F811
+    def broken(text):
+        raise RuntimeError("no window")
+
+    monkeypatch.setattr(t, "write_text", broken)
+    result = stop("api", HOSTED["openai"], "hello there", HOSTED_MODEL["openai"])
+    assert ("❌ FAILED", "no window") in result.shown
+    assert result.history.entries == []
+    assert result.history.pending is not None  # for the retry key
+
+
+@pytest.mark.parametrize("source, written", [("hosted", " Thank you."), ("whisper", "")])
+def test_a_hosted_final_after_a_stream_that_typed_nothing(
+    api, env, monkeypatch, source, written  # noqa: F811
+):
+    from test_replacements_session import add_audio, wait_for
+
+    env.config.stream_engine = "whisper"
+    env.config.api_url = BY_URL[source]
+    passes = []
+    monkeypatch.setattr(t, "transcribe_partial", lambda audio: passes.append(1) or ([], None))
+    history = PendingHistory()
+    monkeypatch.setattr(t, "history", history)
+    for name in ("show_status", "set_terminal_title", "beep_success", "beep_error"):
+        monkeypatch.setattr(t, name, lambda *a, **k: None)
+    add_audio(seconds=1.5)
+    session = t.StreamingSession()
+    wait_for(lambda: passes)  # a pass that typed nothing
+    api.answer = "Thank you."
+    t.transcribe_and_paste(LOUD, session)
+    assert len(api.requests) == 1
+    assert "".join(text for text, _ in env.written) == written
+    assert (history.pending is None) == bool(written)
+
+
+@pytest.mark.parametrize("source, written", [("hosted", " Thank you."), ("whisper", None)])
+def test_the_api_after_nemotron_heard_no_words(run, api, env, source, written):  # noqa: F811
+    env.config.api_url = BY_URL[source]
+    api.answer = "Thank you."
+    result = run(LOUD)
+    assert len(api.requests) == 1
+    if written:
+        assert env.written == [(written, "kitty")]
+        assert result.history.pending is None
+    else:
+        assert env.written == []
+        assert no_speech(result.shown)
+        assert result.history.pending is not None
+
+
+@pytest.mark.parametrize("source", ["hosted", "whisper"])
+def test_a_thank_you_on_the_retry_key(run, api, env, monkeypatch, source):  # noqa: F811
+    env.config.api_url = BY_URL[source]
+    api.answer = ""
+    result = run(LOUD)  # kept for retry
+    api.answer = "Thank you."
+    monkeypatch.setattr(t, "state", t.State.IDLE)
+    monkeypatch.setattr(t, "active_window", lambda: None)
+    t.create_retry_handler("scroll_lock")("scroll_lock").join(5)
+    assert len(api.requests) == 2
+    if source == "hosted":
+        assert env.pasted == [" Thank you."]
+        assert result.history.pending is None
+    else:
+        assert env.pasted == []
+        assert len(no_speech(result.shown)) == 2
+        assert result.history.pending is not None
+
+
+@pytest.mark.parametrize("model, hosted", OPENAI_MODELS)
+def test_openai_s_model_decides_on_the_retry_key(
+    run, api, env, monkeypatch, model, hosted  # noqa: F811
+):
+    env.config.api_model = model
+    api.answer = ""
+    result = run(LOUD)  # kept for retry
+    api.answer = "Thank you."
+    monkeypatch.setattr(t, "state", t.State.IDLE)
+    monkeypatch.setattr(t, "active_window", lambda: None)
+    t.create_retry_handler("scroll_lock")("scroll_lock").join(5)
+    assert len(api.requests) == 2
+    assert api.requests[1][1]["model"] == (model or "whisper-1")
+    if hosted:
+        assert env.pasted == [" Thank you."]
+        assert result.history.pending is None
+    else:
+        assert env.pasted == []
+        assert len(no_speech(result.shown)) == 2
+        assert result.history.pending is not None

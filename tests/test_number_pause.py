@@ -251,7 +251,7 @@ def streaming(on, monkeypatch, engine, transcript):
 
     monkeypatch.setattr(t, "transcribe_partial", partial)
     monkeypatch.setattr(
-        t, "transcribe", lambda audio, tail_from=0, language=None: transcript
+        t, "transcribe", lambda audio, tail_from=0, language=None: t.Transcript(transcript)
     )
     add_audio(seconds=1.5)
     return t.StreamingSession()

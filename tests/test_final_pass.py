@@ -280,6 +280,24 @@ def test_a_tail_continuing_the_window_is_written(env):
     assert "".join(env.written) == " Hello there. How thank you."
 
 
+def test_a_hosted_final_continuing_the_window_is_written(env, monkeypatch):
+    # #155: no hallucination check for a hosted provider; the API gets the
+    # whole recording and its answer is aligned against all typed words.
+    from talktype import apikey
+
+    session = stream_past_a_sentence(env)
+    env.config.final_engine = "api"
+    env.config.api_url = "https://api.openai.com/v1/audio/transcriptions"
+    env.config.api_model = "gpt-4o-mini-transcribe"
+    monkeypatch.setenv("TT_TEST_KEY", "sk-test-0123456789")
+    monkeypatch.setattr(t, "api_key", apikey.ApiKey(env="TT_TEST_KEY"))
+    answer = argparse.Namespace(status_code=200, text="", json=lambda: {"text": "How thank you."})
+    monkeypatch.setattr(t.requests, "post", lambda *a, **kw: answer)
+    finish(env, session)
+    assert "".join(env.written) == " Hello there. How thank you."
+    assert env.history.pending is None
+
+
 def test_parakeet_finishes_from_the_open_sentence_as_before(env, monkeypatch):
     env.config.stream_engine = env.config.final_engine = "parakeet"
     received = []

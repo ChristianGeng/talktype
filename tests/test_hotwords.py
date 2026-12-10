@@ -172,5 +172,5 @@ def test_other_final_engines_do_not_call_whisper(whisper, monkeypatch, engine):
         t.config.final_engine = engine
     monkeypatch.setattr(t.parakeet, "transcribe", lambda model, audio: "hello")
     monkeypatch.setattr(t.nemotron, "transcribe", lambda model, audio, language: "hello")
-    assert t.transcribe(speech()) == "hello"
+    assert t.transcribe(speech()).text == "hello"
     assert whisper.calls == []

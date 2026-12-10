@@ -679,3 +679,36 @@ def test_the_config_keys_and_local_hosts_are_the_apps(monkeypatch):
         url = f"http://[{host}]/" if ":" in host else f"http://{host}/"
         assert t.safe_for_key(url)
     assert not t.safe_for_key("http://192.168.1.5/")
+
+
+@pytest.mark.parametrize(
+    "url, model, hosted",
+    [
+        ("https://api.openai.com/v1/audio/transcriptions", "gpt-4o-mini-transcribe", True),
+        ("https://api.openai.com/v1/audio/transcriptions", "gpt-4o-transcribe", True),
+        ("https://api.openai.com/v1/audio/transcriptions", "whisper-1", False),
+        ("https://api.openai.com/v1/audio/transcriptions", None, False),  # asks for whisper-1
+        ("https://openrouter.ai/api/v1/audio/transcriptions", "openai/gpt-4o-mini-transcribe", True),
+        ("https://openrouter.ai/api/v1/audio/transcriptions", "openai/whisper-1", False),
+        ("https://openrouter.ai/api/v1/audio/transcriptions", None, False),
+        ("https://api.mistral.ai/v1/audio/transcriptions", None, True),
+        ("https://api.mistral.ai/v1/audio/transcriptions", "voxtral-mini-latest", True),
+        ("https://api.deepgram.com/v1/listen", None, True),
+        ("https://api.deepgram.com/v1/listen", "nova-3", True),
+        ("https://api.elevenlabs.io/v1/speech-to-text", None, True),
+        ("https://api.elevenlabs.io/v1/speech-to-text", "scribe_v2", True),
+        ("http://localhost:8002/transcribe", None, False),
+        ("https://whisper.example.org/transcribe", None, False),
+        ("https://api.groq.com/openai/v1/audio/transcriptions", "whisper-large-v3", False),
+        ("https://api.groq.com/openai/v1/audio/transcriptions", "gpt-4o-mini-transcribe", False),
+        ("http://localhost:8000/v1/audio/transcriptions", None, False),
+        (None, None, False),  # no api_url: the bundled server's default
+    ],
+)
+def test_hosted_providers_are_told_from_whisper(url, model, hosted):
+    # #155: only Whisper's short answers go through the hallucination check.
+    assert capabilities.hosted_provider(url, model) is hosted
+
+
+def test_no_api_url_is_not_a_hosted_provider():
+    assert capabilities.hosted_provider(None) is False
