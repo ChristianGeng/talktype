@@ -600,6 +600,11 @@ Balances
   OpenAI       console only: https://platform.openai.com/settings/organization/billing
 ```
 
+- **Unused providers.** The report ends with a line such as
+  `Not used in this period: mistral (api/mistral-after-stop, api/mistral-live)`
+  naming the providers your profiles use that have no usage in the listed
+  days and no balance line, with those profiles (`--json`: `unused`; no line
+  without such providers or without a `profiles/` folder).
 - **What is counted.** Each use of an engine appends one line to
   `~/.cache/talktype/usage.jsonl` (readable by you only, like the
   history): the time, the kind (`stream` while you speak, `final` after
