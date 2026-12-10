@@ -179,3 +179,104 @@ def test_without_a_path_the_lock_is_lock_file(tmp_path, monkeypatch):
         assert t.LOCK_FILE.read_text() == str(os.getpid())
     finally:
         lock.close()
+
+
+# === without a usable ~/.cache/talktype (#120) ===
+
+# The real one: the holder process's PulseAudio finds its server there.
+RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR")
+
+
+@pytest.fixture
+def broken_cache(tmp_path, monkeypatch):
+    """LOCK_FILE below a file where its directory should be, and an
+    XDG_RUNTIME_DIR of its own; the fallback lock file."""
+    (tmp_path / "cache").write_text("a file where the directory should be")
+    monkeypatch.setattr(t, "LOCK_FILE", tmp_path / "cache" / "talktype" / "talktype.lock")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    return tmp_path / "run" / "talktype.lock"
+
+
+def test_an_unusable_cache_locks_in_the_runtime_directory(broken_cache, capsys):
+    lock = t.acquire_instance_lock()
+    try:
+        assert broken_cache.read_text() == str(os.getpid())
+    finally:
+        lock.close()
+    out = capsys.readouterr().out
+    assert f"Cannot open the lock file {t.LOCK_FILE}:" in out
+    assert f"locking {broken_cache} instead" in out
+
+
+def test_the_runtime_lock_still_keeps_a_second_instance_out(broken_cache, capsys):
+    """Two starts without the cache: the second finds the first's lock."""
+    broken_cache.parent.mkdir()
+    proc = subprocess.Popen(
+        [sys.executable, "-c", HOLDER, str(broken_cache)],
+        cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        env={k: v for k, v in os.environ.items() if k != "XDG_RUNTIME_DIR"}
+        | ({"XDG_RUNTIME_DIR": RUNTIME_DIR} if RUNTIME_DIR else {}),
+    )
+    try:
+        ready, _, _ = select.select([proc.stdout], [], [], STARTUP_TIMEOUT_S)
+        assert ready and proc.stdout.readline().strip() == "locked"
+
+        with pytest.raises(SystemExit) as exit_info:
+            t.acquire_instance_lock()
+    finally:
+        proc.kill()
+        proc.communicate(timeout=EXIT_TIMEOUT_S)
+
+    assert exit_info.value.code == 1
+    assert f"TalkType is already running (PID {proc.pid})" in capsys.readouterr().out
+
+
+def test_without_a_runtime_directory_an_unusable_cache_exits(broken_cache, monkeypatch, capsys):
+    monkeypatch.delenv("XDG_RUNTIME_DIR")
+
+    with pytest.raises(SystemExit) as exit_info:
+        t.acquire_instance_lock()
+
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().out.startswith(f"Cannot open the lock file {t.LOCK_FILE}:")
+
+
+def test_an_unusable_runtime_directory_exits_naming_it(broken_cache, tmp_path, monkeypatch, capsys):
+    (tmp_path / "run").write_text("not a directory either")
+
+    with pytest.raises(SystemExit) as exit_info:
+        t.acquire_instance_lock()
+
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().out.splitlines()[-1].startswith(
+        f"Cannot open the lock file {broken_cache}:"
+    )
+
+
+def test_a_lock_file_given_by_path_never_falls_back(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    (tmp_path / "cache").write_text("a file where the directory should be")
+
+    with pytest.raises(SystemExit):
+        t.acquire_instance_lock(tmp_path / "cache" / "talktype" / "talktype.lock")
+
+    assert not (tmp_path / "run").exists()
+
+
+def test_a_relative_runtime_directory_is_not_used(broken_cache, monkeypatch, capsys):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "run")
+
+    assert t.runtime_lock_file() is None
+    with pytest.raises(SystemExit) as exit_info:
+        t.acquire_instance_lock()
+
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().out.startswith(f"Cannot open the lock file {t.LOCK_FILE}:")
+
+
+def test_a_fallback_that_is_the_lock_file_is_not_tried_again(broken_cache, capsys):
+    with pytest.raises(SystemExit) as exit_info:
+        t.acquire_instance_lock(t.LOCK_FILE, fallback=t.LOCK_FILE)
+
+    assert exit_info.value.code == 1
+    assert "instead" not in capsys.readouterr().out

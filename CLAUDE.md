@@ -167,7 +167,8 @@ loads neither pynput, sounddevice nor X11
   hallucination checks, window focus, paste and the stream routes,
   `StreamingSession` / `NemotronSession`, `TranscriptionHistory`
   (`~/.cache/talktype/history.jsonl`, pending audio in
-  `~/.cache/talktype/pending.wav`), and the single-instance lock.
+  `~/.cache/talktype/pending.wav`), and the single-instance lock
+  (`LOCK_FILE`, else `runtime_lock_file()` in `$XDG_RUNTIME_DIR`, #120).
 - **`talktype/apikey.py`** — `ApiKey`, the [API key](README.md#api-key) the API
   mode sends as a Bearer token, from `api_key_env` or the first line of
   `api_key_command`, read on the first request (not at start), kept in
