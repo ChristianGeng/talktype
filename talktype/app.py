@@ -1917,10 +1917,12 @@ def type_text(text: str):
     that grows with its length.
 
     The text goes to xdotool's stdin (--file -), not its arguments, which
-    other local users can read in /proc while it types.
+    other local users can read in /proc while it types. Encoded as an
+    argument would be (os.fsencode, the locale's encoding): xdotool decodes
+    both with the locale's.
     """
     x_run(["xdotool", "type", "--clearmodifiers", "--delay", "4", "--file", "-"],
-          timeout=X_TIMEOUT_S + X_TYPE_S * len(text), input=text.encode())
+          timeout=X_TIMEOUT_S + X_TYPE_S * len(text), input=os.fsencode(text))
 
 
 # === Streaming ===

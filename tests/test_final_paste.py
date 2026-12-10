@@ -762,3 +762,14 @@ def test_the_typed_text_is_not_in_xdotools_arguments(desktop):
     arguments = argv[: argv.index("<stdin>")]
     assert not any("private" in a for a in arguments)
     assert argv[argv.index("<stdin>") + 1] == " a private sentence"
+
+
+def test_typed_text_is_encoded_as_an_argument_would_be(desktop, monkeypatch):
+    """xdotool decodes stdin with the locale's encoding, as its arguments:
+    a Latin-1 locale must get Latin-1 bytes, not UTF-8."""
+    desktop.wm_class = XTERM
+    sent = []
+    monkeypatch.setattr(t.os, "fsencode", lambda text: sent.append(text) or text.encode())
+    t.paste_text(" Grüße")
+
+    assert sent == [" Grüße"]
