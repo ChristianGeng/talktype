@@ -75,7 +75,7 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(t, "config", config, raising=False)
     monkeypatch.setattr(t, "state", t.State.IDLE)
     monkeypatch.setattr(t, "last_dictation", t.undo.LastDictation())
-    monkeypatch.setattr(t, "get_active_window", lambda: X_WINDOW)
+    monkeypatch.setattr(t, "active_window", lambda: X_WINDOW)
     monkeypatch.setattr(t, "audio_chunks", [])
     monkeypatch.setattr(t.sd, "InputStream", FakeStream)
     for ui in ("beep_start", "set_terminal_title", "show_status"):

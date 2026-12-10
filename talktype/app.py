@@ -1693,7 +1693,9 @@ def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = Non
 
 
 # === Paste ===
-def paste_text(text: str, restore_clipboard: bool = True, debounce: bool = True):
+def paste_text(
+    text: str, restore_clipboard: bool = True, debounce: bool = True, keep_on_failure: bool = True
+):
     """Paste text into the target window.
 
     Streaming pastes several times per recording, so it turns off the
@@ -1717,7 +1719,7 @@ def paste_text(text: str, restore_clipboard: bool = True, debounce: bool = True)
         print(f"[DEBUG] call stack:\n{''.join(traceback.format_stack()[-4:-1])}")
 
     try:
-        paste_now(text, restore_clipboard)
+        paste_now(text, restore_clipboard, keep_on_failure)
     except BaseException:
         # Nothing was pasted: a retry right after must not be dropped as a
         # duplicate, or its caller would take the text as written.
@@ -1725,8 +1727,14 @@ def paste_text(text: str, restore_clipboard: bool = True, debounce: bool = True)
         raise
 
 
-def paste_now(text: str, restore_clipboard: bool):
-    """paste_text without the debounce."""
+def paste_now(text: str, restore_clipboard: bool, keep_on_failure: bool = True):
+    """paste_text without the debounce.
+
+    A paste that X doesn't answer (XTimeout) leaves the text on the
+    clipboard for Ctrl+V by hand, unless keep_on_failure is false (a
+    streamed chunk, whose text the history keeps): then the clipboard is
+    restored as after a paste.
+    """
     check_target()
     # Save old clipboard
     try:
@@ -1737,7 +1745,17 @@ def paste_now(text: str, restore_clipboard: bool):
     # Set new clipboard
     pyperclip.copy(text)
     time.sleep(0.05)
+    try:
+        send_paste_keys()
+    except XTimeout:
+        if not keep_on_failure:
+            restore_later(text, old_clipboard if restore_clipboard else None)
+        raise
+    restore_later(text, old_clipboard if restore_clipboard else None)
 
+
+def send_paste_keys():
+    """Focus target_window and send its paste shortcut (paste_now's keys)."""
     # Focus original window
     focus_window(target_window)
     time.sleep(0.05)
@@ -1767,8 +1785,11 @@ def paste_now(text: str, restore_clipboard: bool):
         import pyautogui
         pyautogui.hotkey('command', 'v', interval=0.05)  # 50ms between keys for cold start reliability
 
+
+def restore_later(text: str, old_clipboard: str | None):
+    """Put old_clipboard back after a delay, if the clipboard still holds text."""
     # Restore old clipboard (scale delay by text length to avoid race condition)
-    if restore_clipboard and old_clipboard is not None:  # an empty one too
+    if old_clipboard is not None:  # an empty one too
         def restore():
             # Base 1.0s + 10ms per 100 chars, capped at 3.0s
             delay = min(3.0, max(1.0, 1.0 + len(text) * 0.0001))
@@ -1996,7 +2017,13 @@ def kitty_window(socket: str | None = None, timeout: float = 2) -> tuple:
     is None if kitty doesn't answer.
     """
     socket = socket or kitty_socket()
-    return (get_active_window(), socket, kitty_focused_window(socket, timeout).get("id"))
+    try:
+        focused = active_window()  # XTimeout raises: no pane pinned or undone blind
+    except XTimeout:
+        raise
+    except Exception:
+        focused = None
+    return (focused, socket, kitty_focused_window(socket, timeout).get("id"))
 
 
 def emacsclient_socket(cmdline: list[str]) -> str:
@@ -2188,7 +2215,10 @@ def stream_write(
     else:
         # In paste mode the session restores the clipboard once at the end;
         # an occasional fallback paste restores it itself.
-        paste_text(text, restore_clipboard=config.stream_output != "paste", debounce=False)
+        paste_text(
+            text, restore_clipboard=config.stream_output != "paste", debounce=False,
+            keep_on_failure=False,
+        )
 
 
 class ClipboardUnavailable(Exception):
@@ -3622,11 +3652,12 @@ def create_retry_handler(retry_key):
                     try:
                         paste_text(" " + text)
                     except XTimeout as error:
-                        # The text goes to the history for the re-paste key.
+                        # The text goes to the history for the re-paste key;
+                        # the recording stays for another retry, in case the
+                        # history can't keep it on disk.
                         print(f"[paste] {error}; not pasted", flush=True)
                         if history:
                             history.add(text, raw=raw)
-                            history.clear_pending_audio()
                         report_unpasted()
                         return
                     last_dictation.wrote("paste", " " + text)

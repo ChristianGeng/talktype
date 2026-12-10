@@ -488,9 +488,21 @@ def test_a_retry_x_timed_out_keeps_the_text_for_the_re_paste_key(
 
     assert desktop.keys() == []
     assert final.history.entries == ["hello world"]
-    assert final.history.pending is None
+    assert final.history.pending == b"RIFF"  # kept, in case the history can't store it
     assert final.shown[-1] == (
         "⚠️ NOT WRITTEN",
         "No answer from X; the text is in the history",
     )
     assert t.state == t.State.IDLE
+
+
+def test_a_streamed_chunk_x_timed_out_gets_the_clipboard_back(desktop):
+    """A one-off paste of a streamed chunk (type-or-paste): the history has
+    the text, so the user's clipboard comes back as after a paste."""
+    desktop.hang = ("windowactivate",)
+    with pytest.raises(t.XTimeout):
+        t.paste_text(TEXT, debounce=False, keep_on_failure=False)
+
+    assert desktop.keys() == []
+    assert desktop.restore()[-1] == ("copy", BEFORE)
+    assert desktop.clipboard == BEFORE

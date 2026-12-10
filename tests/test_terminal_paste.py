@@ -462,9 +462,8 @@ def test_the_x11_status_is_not_overwritten_by_typing(terminal, monkeypatch):
         raise subprocess.TimeoutExpired(cmd, kw["timeout"])
 
     monkeypatch.setattr(t.subprocess, "run", hanging)
-    session = t.NemotronSession()
-    session._paster = t.threading.Thread(target=session._paste_loop)
-    session._paster.start()
+    monkeypatch.setattr(t.NemotronSession, "_run", lambda self: None)  # no model
+    session = t.NemotronSession()  # its own paster thread writes the queue
     session._queue.put(" eins")
     session._queue.put(" zwei")
     session._queue.put(None)

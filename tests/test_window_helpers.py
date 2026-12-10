@@ -576,3 +576,17 @@ def test_no_paste_when_the_window_was_lost(lost, monkeypatch):
     with pytest.raises(t.XTimeout):
         t.paste_text(" hello")
     assert copied == []
+
+
+def test_kitty_window_raises_when_xdotool_hangs(monkeypatch, linux):
+    """A pane pinned (or an undo compared) with the X window unknown would
+    write without knowing the focus, and never match after X recovers."""
+    xprop(monkeypatch, hanging)
+    monkeypatch.setattr(
+        t, "config", argparse.Namespace(kitten="kitten"), raising=False
+    )
+    monkeypatch.setattr(t, "kitty_focused_window", lambda socket, timeout: {"id": 9})
+    with pytest.raises(t.XTimeout):
+        t.kitty_window("unix:@kitty")
+    xprop(monkeypatch, missing)  # no EWMH: unknown, but no timeout
+    assert t.kitty_window("unix:@kitty") == (None, "unix:@kitty", 9)
