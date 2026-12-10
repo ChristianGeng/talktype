@@ -445,6 +445,7 @@ def test_focus_window_raises_when_the_window_manager_never_confirms(
 
 @pytest.fixture
 def auto_route(monkeypatch, linux):
+    monkeypatch.setattr(t, "show_status", lambda *a: None)
     monkeypatch.setattr(t, "target_window", WINDOW)
     monkeypatch.setattr(
         t,
@@ -463,7 +464,11 @@ def auto_route(monkeypatch, linux):
 
 def test_no_route_when_xprop_hangs(auto_route, monkeypatch, capsys):
     xprop(monkeypatch, hanging)
+    shown = []
+    monkeypatch.setattr(t, "show_status", lambda *a: shown.append(a))
     assert t.choose_route() == "none"
+    # while recording, not only at the stop: a later result shows no TYPING
+    assert shown == [("⚠️ X11", "No answer from X; the text is in the history")]
     assert "[stream] xprop WM_CLASS: no answer in 2 s; writing nothing" in capsys.readouterr().out
 
 
@@ -532,6 +537,7 @@ def test_kitty_reachable_passes_an_x_timeout_on(monkeypatch, linux):
 
 @pytest.fixture
 def lost(monkeypatch, linux):
+    monkeypatch.setattr(t, "show_status", lambda *a: None)
     monkeypatch.setattr(t, "target_window", None)
     monkeypatch.setattr(t, "target_lost", False)
     xprop(monkeypatch, hanging)

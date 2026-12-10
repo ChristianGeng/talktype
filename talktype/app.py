@@ -2109,6 +2109,7 @@ def choose_route() -> str:
         # The window is unknown: keys could be commands in Emacs, Ctrl+V a
         # literal ^V in a terminal. Nothing is written; the history has it.
         log_stream(f"{error}; writing nothing")
+        show_status("⚠️ X11", "No answer from X; the text is in the history")
         return "none"
 
 
