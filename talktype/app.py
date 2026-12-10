@@ -1111,10 +1111,13 @@ def x_output(argv: list) -> bytes:
         raise XTimeout(f"{x_call(argv)}: no answer in {X_TIMEOUT_S} s") from error
 
 
-def x_run(argv: list, timeout: float = X_TIMEOUT_S):
-    """subprocess.run for xdotool, with a timeout; XTimeout if it ran out."""
+def x_run(argv: list, timeout: float = X_TIMEOUT_S, input: bytes | None = None):
+    """subprocess.run for xdotool, with a timeout; XTimeout if it ran out.
+    input goes to its stdin."""
     try:
-        subprocess.run(argv, stderr=subprocess.DEVNULL, timeout=timeout, check=False)
+        subprocess.run(
+            argv, stderr=subprocess.DEVNULL, timeout=timeout, check=False, input=input
+        )
     except subprocess.TimeoutExpired as error:
         raise XTimeout(f"{x_call(argv)}: no answer in {timeout:g} s") from error
 
@@ -1908,9 +1911,13 @@ def types_instead(window, text: str) -> bool:
 
 def type_text(text: str):
     """Type text into the focused window with xdotool, with a timeout
-    that grows with its length."""
-    x_run(["xdotool", "type", "--clearmodifiers", "--delay", "4", "--", text],
-          timeout=X_TIMEOUT_S + X_TYPE_S * len(text))
+    that grows with its length.
+
+    The text goes to xdotool's stdin (--file -), not its arguments, which
+    other local users can read in /proc while it types.
+    """
+    x_run(["xdotool", "type", "--clearmodifiers", "--delay", "4", "--file", "-"],
+          timeout=X_TIMEOUT_S + X_TYPE_S * len(text), input=text.encode())
 
 
 # === Streaming ===

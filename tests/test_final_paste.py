@@ -66,7 +66,7 @@ class Desktop:
 
     # subprocess
     def run(self, cmd, **kw):
-        self.log.append(("run", cmd))
+        self.log.append(("run", cmd if kw.get("input") is None else cmd + ["<stdin>", kw["input"].decode()]))  # typed text goes to stdin
         self.answer(cmd, kw)
         if self.run_error:
             raise self.run_error
@@ -660,7 +660,8 @@ URXVT = b'WM_CLASS(STRING) = "urxvt", "URxvt"\n'
 
 
 def typed(text):
-    return ["xdotool", "type", "--clearmodifiers", "--delay", "4", "--", text]
+    return ["xdotool", "type", "--clearmodifiers", "--delay", "4", "--file", "-",
+            "<stdin>", text]
 
 
 @pytest.mark.parametrize("wm_class", [XTERM, URXVT])
@@ -718,3 +719,14 @@ def test_typing_without_an_answer_from_x_raises(desktop):
     desktop.hang = ("type",)
     with pytest.raises(t.XTimeout):
         t.paste_text(TEXT)
+
+
+def test_the_typed_text_is_not_in_xdotools_arguments(desktop):
+    """Other local users can read a process's arguments in /proc."""
+    desktop.wm_class = XTERM
+    t.paste_text(" a private sentence")
+
+    (argv,) = [e[1] for e in desktop.log if e[0] == "run" and e[1][1] == "type"]
+    arguments = argv[: argv.index("<stdin>")]
+    assert not any("private" in a for a in arguments)
+    assert argv[argv.index("<stdin>") + 1] == " a private sentence"
