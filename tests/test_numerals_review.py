@@ -99,6 +99,28 @@ def test_portuguese_of_portugal_long_scale_streams_like_the_whole(sentence):
     every_piece_split(numerals.Numerals("pt-PT"), sentence)
 
 
+def test_punctuation_after_a_long_scale_number_does_not_split_it():
+    n = numerals.Numerals("pt-PT")
+    sentence = "O valor é um bilião e duzentos milhões."
+    assert n.apply(sentence) == sentence
+    every_piece_split(n, sentence)
+
+
+@pytest.mark.parametrize("mark", [".", ",", "?", "!", ";"])
+def test_punctuation_ends_a_long_scale_number(mark):
+    n = numerals.Numerals("pt-PT")
+    sentence = f"Foram dois biliões{mark} Trinta pessoas vieram{mark}"
+    assert n.apply(sentence) == f"Foram dois biliões{mark} 30 pessoas vieram{mark}"
+    every_piece_split(n, sentence)
+
+
+def test_punctuation_before_a_long_scale_number_ends_the_run():
+    n = numerals.Numerals("pt-PT")
+    sentence = "Vieram trinta, dois biliões de euros."
+    assert n.apply(sentence) == "Vieram 30, dois biliões de euros."
+    every_piece_split(n, sentence)
+
+
 # Scale words that are numbers only with their neighbours: "due milioni"
 # alone is no number for text2num, so a piece ending there was written
 # before "trecentomila" came ("2000000 300000 euro").

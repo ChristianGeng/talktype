@@ -139,6 +139,8 @@ SUFFIXES = {
 LONG_SCALE = {"pt": {"bilião", "biliões", "trilião", "triliões"}}
 
 _TOKEN = re.compile(r"\S+")
+_CORE = re.compile(r"\w(?:.*\w)?")
+_BREAKS = set(".,;:!?…")
 _WARNED: set[str] = set()
 
 
@@ -206,17 +208,37 @@ class Numerals:
 
     def _unconverted(self, text: str) -> list[tuple[int, int]]:
         """The spans of `text` that are number words around a long-scale word."""
-        tokens = list(_TOKEN.finditer(text))
+        # Each word without the punctuation around it, with its offsets in
+        # `text`; a run stops after a word that ends in sentence punctuation.
+        words: list[tuple[str, int, int, bool]] = []
+        for token in _TOKEN.finditer(text):
+            core = _CORE.search(token.group())
+            if core is None:
+                words.append(("", token.start(), token.end(), True))
+                continue
+            after = token.group()[core.end() :]
+            words.append(
+                (
+                    core.group().lower(),
+                    token.start() + core.start(),
+                    token.start() + core.end(),
+                    any(c in _BREAKS for c in after),
+                )
+            )
         spans: list[tuple[int, int]] = []
-        for i, token in enumerate(tokens):
-            if re.sub(r"\W", "", token.group().lower()) not in self._long_scale:
+        for i, (core, _, _, _) in enumerate(words):
+            if core not in self._long_scale:
                 continue
             lo = hi = i
-            while lo and self._in_run(tokens[lo - 1].group()):
+            while lo and not words[lo - 1][3] and self._in_run(words[lo - 1][0]):
                 lo -= 1
-            while hi + 1 < len(tokens) and self._in_run(tokens[hi + 1].group()):
+            while (
+                hi + 1 < len(words)
+                and not words[hi][3]
+                and self._in_run(words[hi + 1][0])
+            ):
                 hi += 1
-            start, end = tokens[lo].start(), tokens[hi].end()
+            start, end = words[lo][1], words[hi][2]
             if spans and start <= spans[-1][1]:
                 start = spans.pop()[0]
             spans.append((start, end))
