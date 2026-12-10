@@ -1129,7 +1129,13 @@ def refocus(live, pinning: bool = False):
     """
     if not target_window or live.route in ("emacs", "none") + (() if pinning else ("kitty",)):
         return
-    if get_active_window() != target_window:
+    try:
+        focused = active_window()  # XTimeout raises: write() stops (#117)
+    except XTimeout:
+        raise
+    except Exception:
+        focused = None
+    if focused != target_window:
         focus_window(target_window)
 
 
@@ -3657,7 +3663,7 @@ def create_retry_handler(retry_key):
                         # the recording stays for another retry, in case the
                         # history can't keep it on disk.
                         print(f"[paste] {error}; not pasted", flush=True)
-                        if history:
+                        if history and history.get_last() != text:  # once per text
                             history.add(text, raw=raw)
                         report_unpasted()
                         return

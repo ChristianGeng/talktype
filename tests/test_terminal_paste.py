@@ -486,3 +486,24 @@ def test_xdotool_hanging_on_the_focus_check_says_x11_not_focus(terminal, monkeyp
     assert session.route == "none"
     assert terminal.count(("run", CTRL_SHIFT_V)) == 0
     assert statuses == ["⚠️ X11"]
+
+
+def test_a_late_focus_query_x_timed_out_stops_the_writing(terminal, monkeypatch):
+    """refocus() must not read a timed-out query as "some other window" and
+    write after a windowactivate that fails fast (no EWMH)."""
+    t.config.stream_output = "type"
+    statuses = []
+    monkeypatch.setattr(t, "show_status", lambda *a: statuses.append(a[0]))
+    session = t.StreamingSession()
+    session.write(" eins")
+
+    def hanging():
+        raise t.XTimeout("xdotool getactivewindow: no answer in 2 s")
+
+    monkeypatch.setattr(t, "active_window", hanging)
+    session.late = True
+    session.write(" zwei")
+    session.stop()
+    assert session.route == "none"
+    assert [e[1][1] for e in terminal if e[0] == "run"] == ["type"]  # only " eins"
+    assert statuses == ["⚠️ X11"]

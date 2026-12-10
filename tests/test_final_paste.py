@@ -356,6 +356,9 @@ class History:
     def add(self, text, raw=None):
         self.entries.append(text)
 
+    def get_last(self):
+        return self.entries[-1] if self.entries else None
+
 
 @pytest.mark.parametrize("tool", ["xclip", "xdotool"])
 def test_a_failed_final_paste_shows_failed_and_keeps_the_audio_for_retry(
@@ -506,3 +509,18 @@ def test_a_streamed_chunk_x_timed_out_gets_the_clipboard_back(desktop):
     assert desktop.keys() == []
     assert desktop.restore()[-1] == ("copy", BEFORE)
     assert desktop.clipboard == BEFORE
+
+
+def test_retries_x_timed_out_add_the_text_once(desktop, final, monkeypatch):
+    final.history.get_pending_audio = lambda: final.history.pending
+    monkeypatch.setattr(t, "state", t.State.IDLE)
+    monkeypatch.setattr(t, "active_window", lambda: WINDOW)
+    monkeypatch.setattr(t, "uses_api_after_stop", lambda: True)
+    monkeypatch.setattr(t, "transcribe_api", lambda wav, kind: "hello world")
+    monkeypatch.setattr(t, "threading", threading)
+    desktop.hang = ("windowactivate",)
+    for _ in range(3):  # X still stuck: the user presses retry again
+        t.create_retry_handler("scroll_lock")("scroll_lock").join(5)
+
+    assert final.history.entries == ["hello world"]
+    assert final.history.pending == b"RIFF"
