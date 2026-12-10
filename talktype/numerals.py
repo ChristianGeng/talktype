@@ -1,8 +1,8 @@
 """Write spoken numbers as digits: "ninety nine" as 99, for every engine.
 
 Nemotron writes numbers the way they are spoken, and the other engines do
-now and then. text2num's alpha2digit converts them, in English and German
-(LANGUAGES); small isolated numbers stay words ("one of the models"),
+now and then. text2num's alpha2digit converts them, in English, German,
+French, Spanish, Portuguese, Italian and Dutch (LANGUAGES); small isolated numbers stay words ("one of the models"),
 which is right in running text.
 
 Streamed text arrives in pieces that can split a number ("ninety" +
@@ -25,12 +25,17 @@ from text_to_num import alpha2digit, text2num
 CONNECTORS = {
     "en": {"and", "point"},
     "de": {"und", "komma"},
+    "fr": {"et", "virgule"},
+    "es": {"y", "coma"},
+    "pt": {"e", "vírgula", "virgula"},
+    "it": {"e", "virgola"},
+    "nl": {"en", "komma"},
 }
 
 # The languages numbers are written as digits in: those whose connectors
 # and number words (ATOMS below) are listed, so streaming never splits a
-# number. alpha2digit knows more (fr, es, pt, it, nl); each needs both
-# lists and split tests before it is added here.
+# number ("treinta y dos"). A language needs both lists and split tests
+# (tests/test_numerals.py) before it is added here.
 LANGUAGES = tuple(CONNECTORS)
 
 # The words numbers are made of, to tell whether the start of a word cut
@@ -52,12 +57,77 @@ ATOMS = {
         "fünfzig sechzig siebzig achtzig neunzig hundert tausend million "
         "millionen milliarde milliarden und ste te sten ten"
     ).split(),
+    "fr": (
+        "zéro zero un une deux trois quatre cinq six sept huit neuf dix onze "
+        "douze treize quatorze quinze seize vingt vingts trente quarante "
+        "cinquante soixante septante huitante octante nonante cent cents "
+        "mille million millions milliard milliards et premier première "
+        "second seconde unième deuxième troisième quatrième cinquième "
+        "sixième septième huitième neuvième dixième onzième douzième "
+        "treizième vingtième trentième centième millième ième ièmes"
+    ).split(),
+    "es": (
+        "cero uno un una dos tres cuatro cinco seis siete ocho nueve diez "
+        "once doce trece catorce quince dieciséis diecisiete dieciocho "
+        "diecinueve veinte veinti veintiuno veintiún veintiuna veintidós "
+        "veintitrés treinta cuarenta cincuenta sesenta setenta ochenta "
+        "noventa cien ciento cientos doscientos doscientas trescientos "
+        "trescientas cuatrocientos cuatrocientas quinientos quinientas "
+        "seiscientos seiscientas setecientos setecientas ochocientos "
+        "ochocientas novecientos novecientas mil millón millones billón "
+        "billones primero primer primera segundo segunda tercero tercer "
+        "tercera cuarto cuarta quinto quinta sexto sexta séptimo séptima "
+        "octavo octava noveno novena décimo décima vigésimo vigésima "
+        "trigésimo trigésima centésimo centésima milésimo milésima"
+    ).split(),
+    "pt": (
+        "zero um uma dois duas três tres quatro cinco seis sete oito nove "
+        "dez onze doze treze catorze quatorze quinze dezesseis dezasseis "
+        "dezessete dezassete dezoito dezenove vinte trinta quarenta "
+        "cinquenta sessenta setenta oitenta noventa cem cento duzentos "
+        "duzentas trezentos trezentas quatrocentos quatrocentas quinhentos "
+        "quinhentas seiscentos seiscentas setecentos setecentas oitocentos "
+        "oitocentas novecentos novecentas mil milhão milhões bilhão "
+        "bilhões primeiro primeira segundo segunda terceiro terceira "
+        "quarto quarta quinto quinta sexto sexta sétimo sétima oitavo "
+        "oitava nono nona décimo décima vigésimo vigésima trigésimo "
+        "trigésima centésimo centésima milésimo milésima"
+    ).split(),
+    "it": (
+        "zero uno un una due tre tré quattro cinque sei sette otto nove "
+        "dieci undici dodici tredici quattordici quindici sedici "
+        "diciassette diciotto diciannove venti trenta quaranta cinquanta "
+        "sessanta settanta ottanta novanta cento mille mila milione "
+        "milioni miliardo miliardi primo prima secondo seconda terzo "
+        "terza quarto quarta quinto quinta sesto sesta settimo settima "
+        "ottavo ottava nono nona decimo decima undicesimo dodicesimo "
+        "ventesimo trentesimo centesimo millesimo vent trent quarant "
+        "cinquant sessant settant ottant novant cent esimo esima esimi esime"
+    ).split(),
+    "nl": (
+        "nul een één twee drie vier vijf zes zeven acht negen tien elf "
+        "twaalf dertien veertien vijftien zestien zeventien achttien "
+        "negentien twintig dertig veertig vijftig zestig zeventig tachtig "
+        "negentig honderd duizend miljoen miljard en ën eerste tweede "
+        "derde vierde vijfde zesde zevende achtste negende tiende elfde "
+        "twaalfde dertiende twintigste dertigste veertigste vijftigste "
+        "zestigste zeventigste tachtigste negentigste honderdste "
+        "duizendste ste de"
+    ).split(),
 }
 
 # Entries of ATOMS that are only parts of words ("zwanzig|ste"), never a
-# whole word on their own.
+# whole word on their own. Italian drops the final vowel before a number
+# word that starts with one: "trentotto" is trent|otto, "centottanta"
+# cent|ottanta.
 SUFFIXES = {
     "de": {"ste", "te", "sten", "ten"},
+    "fr": {"ième", "ièmes"},
+    "it": {
+        "vent", "trent", "quarant", "cinquant", "sessant", "settant",
+        "ottant", "novant", "cent", "esimo", "esima", "esimi", "esime",
+    },
+    "nl": {"ën", "ste", "de"},
 }
 
 _TOKEN = re.compile(r"\S+")
@@ -95,6 +165,15 @@ class Numerals:
             return False
         return True
 
+    def _is_held(self, word: str) -> bool:
+        """Whether a later piece may join `word` to a number: a number
+        word, or a spoken ordinal on its own ("vigésimo" before "primero":
+        "21º", not "20º primero")."""
+        if self.is_number(word):
+            return True
+        word = word.lower()
+        return word.isalpha() and alpha2digit(word, self.language) != word
+
     def is_whole(self, word: str) -> bool:
         """Whether `word` is a whole number word or connector, not a part
         cut off between pieces: "ninety", "first", "dritte", "and"; not
@@ -118,14 +197,20 @@ class Numerals:
         *whole, rest = word.lower().split("-")
         if not all(self.is_number(piece) for piece in whole):
             return False
-        while rest:
-            if any(atom.startswith(rest) for atom in self._atoms):
-                return True
-            atom = next((a for a in self._atoms if rest.startswith(a)), None)
-            if atom is None:
-                return False
-            rest = rest[len(atom) :]
-        return True
+        return self._atoms_start(rest)
+
+    def _atoms_start(self, rest: str) -> bool:
+        """Whether `rest` is atoms, the last one possibly unfinished.
+
+        Every way of taking `rest` apart is tried: "centott" is cent|ott(o),
+        not cento|tt, though "cento" is the longer atom.
+        """
+        if not rest or any(atom.startswith(rest) for atom in self._atoms):
+            return True
+        return any(
+            rest.startswith(atom) and self._atoms_start(rest[len(atom) :])
+            for atom in self._atoms
+        )
 
     def hold_from(self, text: str, word_end: bool = False) -> int:
         """Where the end of `text` that a later piece may still change starts.
@@ -149,7 +234,7 @@ class Numerals:
                 return len(text)
             held -= 1
         while held and (
-            self.is_number(tokens[held - 1].group())
+            self._is_held(tokens[held - 1].group())
             or tokens[held - 1].group().lower() in self._connectors
         ):
             held -= 1

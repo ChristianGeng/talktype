@@ -206,7 +206,7 @@ def test_the_start_up_lines_name_the_language(home, monkeypatch, capsys):
     t.print_banner()
     assert (
         "Language: auto-detect (set by talktype-profile language; "
-        "numbers as digits off: they need en or de set)\n"
+        "numbers as digits off: they need en, de, fr, es, pt, it or nl set)\n"
     ) in capsys.readouterr().out
 
 

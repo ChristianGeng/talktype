@@ -182,11 +182,12 @@ def test_deepgram_gets_multi_for_auto():
 def test_numbers_need_a_fixed_language():
     whisper = setup({"streaming": True})
     assert language.notes(whisper, "de") == []
+    assert language.notes(whisper, "fr") == []
     assert language.notes(whisper, None) == [
-        "numbers as digits off: they need en or de set"
+        "numbers as digits off: they need en, de, fr, es, pt, it or nl set"
     ]
-    assert language.notes(whisper, "fr") == [
-        "numbers as digits off: they need en or de"
+    assert language.notes(whisper, "ja") == [
+        "numbers as digits off: they need en, de, fr, es, pt, it or nl"
     ]
     assert language.notes(whisper, None, numbers=False) == []
 
@@ -201,7 +202,7 @@ def test_the_start_up_line():
     assert language.line(None, None, False, numbers=False) == "Language: auto-detect"
     assert language.line(whisper, None, True) == (
         "Language: auto-detect (set by talktype-profile language; "
-        "numbers as digits off: they need en or de set)"
+        "numbers as digits off: they need en, de, fr, es, pt, it or nl set)"
     )
 
 
@@ -444,7 +445,8 @@ def test_a_stale_language_is_named_after_a_profile_switch(home, capsys):
     assert capsys.readouterr().out.splitlines() == [
         "Profile: nemotron. Not restarted: restart TalkType to apply it.",
         "Language: yue (set by talktype-profile language; Nemotron has no yue: "
-        "it detects the language; numbers as digits off: they need en or de)",
+        "it detects the language; numbers as digits off: they need "
+        "en, de, fr, es, pt, it or nl)",
     ]
 
 
