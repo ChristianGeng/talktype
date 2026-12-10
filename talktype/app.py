@@ -1021,8 +1021,57 @@ def beep(freq: float, duration: float, volume: float = 0.12, latency: str = "low
     try:
         sd.play(beep_wave(freq, duration, volume), SAMPLE_RATE, latency=latency)
         return True
-    except Exception:
+    except Exception as error:
+        log_beep_error(error, freq, duration, latency)
         return False  # audio errors never stop a recording
+
+
+# Failures already logged (type and message), so a device that keeps failing
+# fills the journal with one line, not one per beep (#161).
+_beep_errors_logged: set = set()
+
+
+def beep_device_info() -> str:
+    """The output device PortAudio would use, for the beep error line.
+
+    Never raises: asking can fail for the very reason the beep did.
+    """
+    try:
+        default = sd.default.device
+        configured = list(default) if isinstance(default, (tuple, list)) else default
+    except Exception as error:
+        configured = f"unknown ({type(error).__name__})"
+    try:
+        info = sd.query_devices(kind="output")
+        device = (f"{info['name']!r} index={info.get('index')} "
+                  f"hostapi={info.get('hostapi')} "
+                  f"default_samplerate={info.get('default_samplerate')} "
+                  f"max_output_channels={info.get('max_output_channels')}")
+    except Exception as error:
+        device = f"no output device ({type(error).__name__}: {error})"
+    return f"configured={configured} output={device}"
+
+
+def log_beep_error(error: Exception, freq: float, duration: float, latency: str):
+    """Log why a beep failed: the exception, device and stream settings.
+
+    One line per distinct failure (type and message), not per beep. Never
+    raises. A PortAudioError's code is in `args` after the message.
+    """
+    try:
+        key = (type(error).__name__, str(error))
+        if key in _beep_errors_logged:
+            return
+        _beep_errors_logged.add(key)
+        log_stream(
+            f"beep error: {type(error).__name__}: {error} "
+            f"(args={error.args!r}) "
+            f"stream: samplerate={SAMPLE_RATE} channels=1 dtype=float32 "
+            f"latency={latency} freq={freq} duration={duration}; "
+            f"{beep_device_info()}; logged once per distinct error"
+        )
+    except Exception:
+        pass  # diagnosing must not break starting or stopping
 
 
 SOUNDS = ("start", "stop", "success", "error", "warn", "auto_stop")
