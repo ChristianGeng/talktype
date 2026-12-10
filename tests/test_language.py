@@ -539,3 +539,11 @@ def test_command_words_are_no_language(home, capsys, word):
     assert profile_cli.main(["language", word], run=Systemctl()) == 1
     assert "not a language" in capsys.readouterr().err
     assert language.read(home) is None
+def test_an_unquoted_no_in_the_config_stays_auto_detect(home, capsys):
+    # Devin Review on #144: YAML reads `no` as false, which TalkType treats
+    # as unset; the lookup Emacs runs must not fail on it.
+    (home / "config.yaml").write_text("transcription:\n  language: no\n")
+    assert profile_cli.main(["language", "--json"], run=Systemctl()) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["language"] is None and "error" not in data
+    assert profile_cli.main(["language", "de", "--no-restart"], run=Systemctl()) == 0

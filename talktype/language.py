@@ -147,8 +147,9 @@ def setup_for(config: Mapping) -> capabilities.Setup:
             f"transcription must be a mapping, got {type(trans).__name__}"
         )
     given = (trans or {}).get("language")
-    if given is not None and not isinstance(given, str):
-        # TalkType would fail on it (Numerals, Nemotron); not auto-detect.
+    if given and not isinstance(given, str):
+        # TalkType fails on it (Numerals, Nemotron); a false value (YAML `no`)
+        # it treats as unset, so that stays auto-detect.
         raise LanguageError(f"transcription.language must be text, got {given!r}")
     try:
         return capabilities.capabilities_for(config, installed=installed)
