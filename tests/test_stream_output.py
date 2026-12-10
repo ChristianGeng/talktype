@@ -27,7 +27,7 @@ def recorded(monkeypatch):
     runs, pastes, clipboard_reads = [], [], []
 
     def run(cmd, **kw):
-        runs.append(cmd)
+        runs.append(cmd if kw.get("input") is None else cmd + ["<stdin>", kw["input"].decode()])  # typed text goes to stdin
         return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
     monkeypatch.setattr(t.subprocess, "run", run)
@@ -214,7 +214,8 @@ def test_type_route_types_keystrokes(monkeypatch, recorded):
     use(monkeypatch, "type")
     t.stream_write(" hello world", "type")
     assert runs == [
-        ["xdotool", "type", "--clearmodifiers", "--delay", "4", "--", " hello world"]
+        ["xdotool", "type", "--clearmodifiers", "--delay", "4", "--file", "-",
+         "<stdin>", " hello world"]
     ]
     assert pastes == []
 
@@ -226,7 +227,8 @@ def test_auto_route_types_ascii_but_pastes_umlauts(monkeypatch, recorded):
     t.stream_write(" hello", "type-or-paste")
     t.stream_write(" Grüße", "type-or-paste")
     assert runs == [
-        ["xdotool", "type", "--clearmodifiers", "--delay", "4", "--", " hello"]
+        ["xdotool", "type", "--clearmodifiers", "--delay", "4", "--file", "-",
+         "<stdin>", " hello"]
     ]
     assert pastes == [" Grüße"]
 

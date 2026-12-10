@@ -1148,10 +1148,13 @@ def x_output(argv: list) -> bytes:
         raise XTimeout(f"{x_call(argv)}: no answer in {X_TIMEOUT_S} s") from error
 
 
-def x_run(argv: list, timeout: float = X_TIMEOUT_S):
-    """subprocess.run for xdotool, with a timeout; XTimeout if it ran out."""
+def x_run(argv: list, timeout: float = X_TIMEOUT_S, input: bytes | None = None):
+    """subprocess.run for xdotool, with a timeout; XTimeout if it ran out.
+    input goes to its stdin."""
     try:
-        subprocess.run(argv, stderr=subprocess.DEVNULL, timeout=timeout, check=False)
+        subprocess.run(
+            argv, stderr=subprocess.DEVNULL, timeout=timeout, check=False, input=input
+        )
     except subprocess.TimeoutExpired as error:
         raise XTimeout(f"{x_call(argv)}: no answer in {timeout:g} s") from error
 
@@ -1839,9 +1842,16 @@ def paste_now(text: str, restore_clipboard: bool, keep_on_failure: bool = True):
     A paste that X doesn't answer (XTimeout) leaves the text on the
     clipboard for Ctrl+V by hand, unless keep_on_failure is false (a
     streamed chunk, whose text the history keeps): then the clipboard is
-    restored as after a paste.
+    restored as after a paste. Into xterm and urxvt the text is typed
+    (types_instead()) and the clipboard never touched; typing that X
+    doesn't answer may have typed part of it.
     """
     check_target()
+    if types_instead(target_window, text):
+        focus_window(target_window)
+        time.sleep(0.05)
+        type_text(text)
+        return
     # Save old clipboard: a restore still waiting holds it (#119)
     old_clipboard, pending = take_pending() if restore_clipboard else (None, None)
 
@@ -1973,6 +1983,46 @@ def schedule_restore(saved: str | None, delay: float, pasted: str | None = None)
                 pass
 
     threading.Thread(target=restore, daemon=True, name=CLIPBOARD_RESTORE_THREAD).start()
+
+
+# Terminals that paste on neither Ctrl+V nor Ctrl+Shift+V by default (#121):
+# xterm and urxvt paste with Shift+Insert, from PRIMARY in xterm and from
+# CLIPBOARD or PRIMARY in urxvt depending on its version and settings. So
+# paste_now() types into them instead, as the streaming route does.
+# Compared exactly with the WM_CLASS instance or class (lower case).
+TYPE_TERMINALS = frozenset({"xterm", "uxterm", "urxvt", "rxvt", "rxvt-unicode"})
+
+
+def types_instead(window, text: str) -> bool:
+    """True if paste_now() types text into window rather than pasting it.
+
+    Only into TYPE_TERMINALS, only text the locale can encode, and only
+    text without control characters:
+    typed, a line break is the Return key, which would run the line in a
+    shell, a tab completes, Escape or Ctrl+C act on the program (a paste
+    arrives bracketed and does none of that). Such text is pasted as
+    before and stays in the history for the re-paste key.
+    """
+    if SYSTEM != "Linux" or not window or any(c < " " or c == "\x7f" for c in text):
+        return False
+    try:
+        os.fsencode(text)  # type_text()'s encoding: "€" has none in Latin-1
+    except UnicodeEncodeError:
+        return False  # pasted, as before
+    return bool(TYPE_TERMINALS.intersection(window_classes(window)))
+
+
+def type_text(text: str):
+    """Type text into the focused window with xdotool, with a timeout
+    that grows with its length.
+
+    The text goes to xdotool's stdin (--file -), not its arguments, which
+    other local users can read in /proc while it types. Encoded as an
+    argument would be (os.fsencode, the locale's encoding): xdotool decodes
+    both with the locale's.
+    """
+    x_run(["xdotool", "type", "--clearmodifiers", "--delay", "4", "--file", "-"],
+          timeout=X_TIMEOUT_S + X_TYPE_S * len(text), input=os.fsencode(text))
 
 
 # === Streaming ===
@@ -2383,8 +2433,7 @@ def stream_write(
     if route == "type-or-paste":
         route = "type" if text.isascii() else "paste"
     if route == "type" and SYSTEM == "Linux":
-        x_run(["xdotool", "type", "--clearmodifiers", "--delay", "4", "--", text],
-              timeout=X_TIMEOUT_S + X_TYPE_S * len(text))
+        type_text(text)
     else:
         # In paste mode the session restores the clipboard once at the end;
         # an occasional fallback paste restores it itself.
