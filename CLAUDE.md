@@ -223,7 +223,10 @@ loads neither pynput, sounddevice nor X11
   may also be `api` (`FINAL_ENGINES`; what it does is in the README's
   [Local streaming, the API after you stop](README.md#local-streaming-the-api-after-you-stop));
   `uses_api_after_stop()` and `api_endpoint()` in `talktype/app.py` decide
-  where those requests go.
+  where those requests go. A loader raises `ModelError` (a `SystemExit`)
+  for a model that can't be downloaded or loaded; `load_engines()` passes
+  its reason as a `ModelFailure`, which gets no install command (#118);
+  only a load failure names the cache directory to remove.
 - **`talktype/capabilities.py`** — each engine's and API provider's
   capabilities in one place (#137): `ENTRIES` (output word / phrase /
   correcting / after-stop, local or cloud, languages and detection,

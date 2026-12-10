@@ -921,6 +921,8 @@ def load_engines():
 
     One whose extra imports but fails to load (half installed, a dependency
     missing) falls back like a missing extra: warn and go on with another.
+    A model that can't be downloaded or loaded (engines.ModelError) falls
+    back too, with the loader's advice instead of the install command.
     """
     failed, loaded = {}, set()
     while todo := [engine for engine in engines_to_load() if engine not in loaded]:
@@ -928,7 +930,10 @@ def load_engines():
         try:
             {"parakeet": load_stream_model, "nemotron": load_nemotron}[engine]()
         except (ImportError, SystemExit) as error:
-            failed[engine] = str(error).splitlines()[0] if str(error) else type(error).__name__
+            reason = str(error).splitlines()[0] if str(error) else type(error).__name__
+            if isinstance(error, engines.ModelError):
+                reason = engines.ModelFailure(reason)  # no install command (#118)
+            failed[engine] = reason
             warn_engines(resolve_engines(failed))
         else:
             loaded.add(engine)

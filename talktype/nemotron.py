@@ -13,6 +13,7 @@ Face on first use. 40 locales, German and English among them.
 """
 
 import json
+import pathlib
 import re
 
 import numpy as np
@@ -106,14 +107,44 @@ class Engine:
             # Stream.feed() loops until less than a chunk is left.
             if type(self.chunk_samples) is not int or self.chunk_samples <= 0:
                 raise ValueError(f"chunk_samples is {self.chunk_samples!r}")
-        except Exception as error:
-            # onnxruntime-genai raises RuntimeError for a missing or broken
-            # model file; a half-installed one may lack an attribute. As
-            # SystemExit, like a missing extra, talktype falls back to
-            # another engine with a warning instead of a traceback.
+        except AttributeError as error:
+            # A half-installed onnxruntime-genai lacks part of its API:
+            # reinstalling the extra helps, as for a missing one. As
+            # SystemExit, talktype falls back to another engine with a
+            # warning and the install command instead of a traceback.
             raise SystemExit(
                 f"Could not load the Nemotron model in {model_dir}: {error}"
             ) from error
+        except Exception as error:
+            # onnxruntime-genai raises RuntimeError for a missing or broken
+            # model file; the ValueError above and a genai_config.json that
+            # can't be read or parsed are the model's too. Reinstalling the
+            # extra leaves the Hugging Face cache alone (#118): the message
+            # says what to remove instead.
+            raise engines.ModelError(
+                f"Could not load the Nemotron model in {model_dir}: {first_line(error)}."
+                f" Remove {cache_dir(model_dir)} to download it again."
+            ) from error
+
+
+def first_line(error: Exception) -> str:
+    """The first line of an error's message, or its type's name, without a
+    final period (the message adds its own)."""
+    if not str(error).strip():
+        return type(error).__name__
+    return str(error).splitlines()[0].rstrip(".")
+
+
+def cache_dir(model_dir: str) -> str:
+    """The Hugging Face cache directory holding a model's snapshot.
+
+    Removing only the snapshot would leave its files behind, which the
+    next download links again; the repository's directory takes them too.
+    """
+    path = pathlib.Path(model_dir)
+    if path.parent.name == "snapshots":
+        return str(path.parent.parent)
+    return model_dir
 
 
 def load(model: str = DEFAULT_MODEL, cpu_threads: int = 4) -> Engine:
@@ -130,8 +161,11 @@ def load(model: str = DEFAULT_MODEL, cpu_threads: int = 4) -> Engine:
             model, allow_patterns=["*.json", "*.onnx", "*.onnx.data", "vocab.txt"]
         )
     except Exception as error:  # offline, unknown repo, disk full, ...
-        # SystemExit: talktype falls back to another engine, as Engine does.
-        raise SystemExit(f"Could not download the Nemotron model {model}: {error}") from error
+        # talktype falls back to another engine, as Engine does; no
+        # reinstall would help.
+        raise engines.ModelError(
+            f"Could not download the Nemotron model {model}: {error}"
+        ) from error
     return Engine(model_dir, cpu_threads)
 
 

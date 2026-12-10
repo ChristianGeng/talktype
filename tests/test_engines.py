@@ -449,3 +449,65 @@ def test_mistral_realtime_is_a_cloud_stream_engine_only():
     assert "mistral-realtime" in engines.ENGINES and "mistral-realtime" in engines.CLOUD
     assert "mistral-realtime" not in engines.FINAL_ENGINES
     assert engines.extras(["mistral-realtime"], only(), local=False) == ["realtime"]
+
+
+# --- a broken model is no install problem (#118) ---------------------------
+
+BROKEN = engines.ModelFailure(
+    "Could not load the Nemotron model in /hf/snapshots/abc: Protobuf parsing failed."
+    " Remove /hf to download it again."
+)
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_a_broken_model_gets_no_install_command(stream):
+    """Reinstalling the extra doesn't touch the Hugging Face cache."""
+    args = (stream, "nemotron", None if stream else "nemotron")
+    choice = engines.choose(*args, only("local", "nemotron"), failed={"nemotron": BROKEN})
+    assert choice.stream_engine == "whisper" or not stream
+    assert choice.final_engine == "whisper"
+    assert f"failed to load ({BROKEN})" in choice.warning
+    assert "Install with" not in choice.warning
+    assert "Remove /hf to download it again." in choice.warning
+
+
+def test_an_engine_failing_to_import_still_gets_the_install_command():
+    choice = engines.choose(
+        True, "nemotron", None, only("local", "nemotron"),
+        failed={"nemotron": "libonnxruntime-genai.so: cannot open shared object file"},
+    )
+    assert "Install with: " in choice.warning
+
+
+def test_a_broken_model_beside_a_missing_extra_keeps_the_install_command():
+    choice = engines.choose(
+        True, "parakeet", None, only("local", "nemotron"), failed={"nemotron": BROKEN}
+    )
+    assert choice.stream_engine == "whisper"
+    assert choice.warning.splitlines()[0] == (
+        f"stream_engine parakeet needs the 'parakeet' extra, which is not installed, "
+        f"nemotron failed to load ({BROKEN}); streaming with whisper instead."
+    )
+    assert choice.warning.endswith(COMMAND.format("local,parakeet,nemotron"))
+
+
+def test_a_broken_model_skipped_on_the_way_adds_no_install_command():
+    # parakeet failed to import (install), nemotron's model is broken.
+    choice = engines.choose(
+        True, "nemotron", None, only("local", "parakeet", "nemotron"),
+        failed={"nemotron": BROKEN, "parakeet": "No module named 'onnxruntime'"},
+    )
+    assert choice.stream_engine == "whisper"
+    assert "Install with: " in choice.warning  # for parakeet
+    only_model = engines.choose(
+        True, "nemotron", None, only("local", "parakeet", "nemotron"),
+        failed={"nemotron": BROKEN},
+    )
+    assert only_model.stream_engine == "parakeet"
+    assert "Install with" not in only_model.warning
+
+
+def test_a_model_failure_is_still_a_string():
+    """capabilities and the warning format it like any other reason."""
+    assert BROKEN == str(BROKEN) and f"({BROKEN})".startswith("(Could not load")
+    assert issubclass(engines.ModelError, SystemExit)

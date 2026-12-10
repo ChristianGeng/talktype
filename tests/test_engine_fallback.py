@@ -225,3 +225,60 @@ def test_a_failed_nemotron_download_starts_on_whisper(start, monkeypatch, capsys
     )
     assert (t.config.stream_engine, t.config.final_engine) == ("whisper", "whisper")
     assert beeps == ["error"]
+
+
+def test_a_broken_nemotron_model_starts_on_whisper_without_the_install_command(
+    start, monkeypatch, capsys
+):
+    """#118: the advice is the model's, not `uv tool install`."""
+    beeps = start(installed=("local", "nemotron"), stream_engine="nemotron", cpu_threads=1,
+                  model="tiny")
+    t.print_banner(t.resolve_engines())
+    fake_whisper(monkeypatch)
+    monkeypatch.setattr(t, "load_nemotron", fail(engines.ModelError(
+        "Could not load the Nemotron model in /hf/snapshots/abc: Protobuf parsing failed."
+        " Remove /hf to download it again."
+    )))
+    t.load_whisper_model()
+    out = capsys.readouterr().out
+    assert (
+        "stream_engine nemotron failed to load (Could not load the Nemotron model in "
+        "/hf/snapshots/abc: Protobuf parsing failed. Remove /hf to download it again.); "
+        "streaming with whisper instead." in out
+    )
+    assert "Install with" not in out
+    assert (t.config.stream_engine, t.config.final_engine) == ("whisper", "whisper")
+    assert beeps == ["error"]
+
+
+def test_a_failed_nemotron_download_gets_no_install_command(start, monkeypatch, capsys):
+    start(installed=("local", "nemotron"), stream_engine="nemotron", cpu_threads=1,
+          model="tiny", nemotron_model="someone/model", nemotron_threads=4)
+    t.print_banner(t.resolve_engines())
+    fake_whisper(monkeypatch)
+    hub = types.ModuleType("huggingface_hub")
+
+    def snapshot_download(repo, allow_patterns):
+        raise OSError("Cannot reach huggingface.co")
+
+    hub.snapshot_download = snapshot_download
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    t.load_whisper_model()
+    out = capsys.readouterr().out
+    assert "Could not download the Nemotron model someone/model" in out
+    assert "Install with" not in out
+
+
+def test_a_broken_final_engine_model_gets_no_install_command(start, monkeypatch, capsys):
+    beeps = start(installed=("local", "nemotron"), stream=False, final_engine="nemotron",
+                  cpu_threads=1, model="tiny")
+    t.print_banner(t.resolve_engines())
+    fake_whisper(monkeypatch)
+    monkeypatch.setattr(t, "load_nemotron", fail(engines.ModelError(
+        "Could not load the Nemotron model in /hf/snapshots/abc: bad. Remove /hf to download it again."
+    )))
+    t.load_whisper_model()
+    out = capsys.readouterr().out
+    assert "final_engine nemotron failed to load (Could not load the Nemotron model" in out
+    assert "Install with" not in out
+    assert t.config.final_engine == "whisper" and beeps == ["error"]

@@ -70,6 +70,20 @@ def extras(
     return [extra for extra in EXTRA_MODULE if extra in needed or installed(extra)]
 
 
+class ModelError(SystemExit):
+    """An engine's extra imports, but its model can't be downloaded or loaded.
+
+    Raised by the engines' loaders. Reinstalling the extra doesn't touch
+    the model (#118), so the message says what does help, and `choose`
+    gives no install command for it. As SystemExit, the start falls back
+    to another engine like for a missing extra.
+    """
+
+
+class ModelFailure(str):
+    """A reason in choose's `failed` that is the model's (ModelError), not the install's."""
+
+
 def install_command(extras: Iterable[str]) -> str:
     return f"uv tool install --force 'talktype[{','.join(extras)}] @ {SOURCE}'"
 
@@ -104,8 +118,10 @@ def choose(
     final_engine None is the default: the engine that streams, else whisper.
     The streaming engine matters only with stream on. `failed` maps engines
     whose extra imports but that failed to load to the reason; they fall
-    back like a missing extra. final_engine `api` needs `api_url` and no
-    extra; without one it falls back to whisper. The CLOUD stream engines
+    back like a missing extra. The warning names the install command for
+    missing extras and failed engines, but not for a reason that is a
+    ModelFailure (a broken or missing model). final_engine `api` needs
+    `api_url` and no extra; without one it falls back to whisper. The CLOUD stream engines
     need `api_key` (api_key_env or api_key_command set).
     """
     failed = failed or {}
@@ -130,7 +146,15 @@ def choose(
             return f"needs the '{ENGINE_EXTRA[engine]}' extra, which is not installed, and {key}"
         return f"needs the '{ENGINE_EXTRA[engine]}' extra, which is not installed"
 
-    notes = []
+    def needs_install(engine):
+        """Whether installing the extras would make the engine usable."""
+        if engine == "api":
+            return False
+        if engine in failed:
+            return not isinstance(failed[engine], ModelFailure)
+        return ENGINE_EXTRA[engine] not in present
+
+    notes, named = [], []  # named: the engines the notes are about
     if final_engine == "api" and not usable("api"):
         notes.append(f"final_engine api {why('api')}; final_engine whisper instead.")
         final_engine = "whisper"
@@ -157,6 +181,7 @@ def choose(
 
     if final_engine is not None and not usable(final_engine):
         notes.append(f"final_engine {final_engine} {why(final_engine)}; final_engine whisper instead.")
+        named.append(final_engine)
         final_engine = "whisper"
     if stream and not usable(stream_engine):
         # NemotronSession has no final pass of another engine, so it only
@@ -168,10 +193,11 @@ def choose(
         skipped = [e for e in fallback[: fallback.index(used)] if e in failed and e != stream_engine]
         also = "".join(f", {e} failed to load ({failed[e]})" for e in skipped)
         notes.append(f"stream_engine {stream_engine} {why(stream_engine)}{also}; streaming with {used} instead.")
+        named += [stream_engine, *skipped]
         stream_engine = used
     if final_engine is None:
         final_engine = stream_engine if stream else "whisper"
-    install = [f"Install with: {command}"] if any("extra" in n or "load" in n for n in notes) else []
+    install = [f"Install with: {command}"] if any(map(needs_install, named)) else []
     warning = "\n".join([*notes, *install]) if notes else None
     return Choice(stream_engine, final_engine, warning, None)
 
