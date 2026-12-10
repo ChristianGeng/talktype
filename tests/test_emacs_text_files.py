@@ -247,6 +247,9 @@ def tmp_only(monkeypatch, tmp_path, runs):
     monkeypatch.delenv("XDG_RUNTIME_DIR")
     shared = tmp_path / "shared"
     shared.mkdir()
+    # As the runner's umask 022 makes it; a umask 002 would leave it group
+    # writable, a parent emacstext rightly refuses.
+    shared.chmod(0o755)
     monkeypatch.setattr(t.tempfile, "gettempdir", lambda: str(shared))
     monkeypatch.setattr(emacstext, "_fallback_dir", None)
     return shared
