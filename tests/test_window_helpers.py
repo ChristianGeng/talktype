@@ -458,7 +458,7 @@ def auto_route(monkeypatch, linux):
         ),
         raising=False,
     )
-    monkeypatch.setattr(t, "emacs_server_pid", lambda: 1980726)
+    monkeypatch.setattr(t, "emacs_server_pid", lambda socket=None: 1980726)
     monkeypatch.setattr(t, "kitty_reachable", lambda: True)
 
 
@@ -497,13 +497,13 @@ def test_routes_with_xprop_answering(auto_route, monkeypatch, output, route):
 
 
 def test_no_x_call_bypasses_the_timeout():
-    """Every xdotool and xprop argv goes to x_output() or x_run(), so a new
+    """Every xdotool and xprop argv goes to x_output(), x_run() or x_keys(), so a new
     call can't block for good unnoticed (the helpers' tests cover only the
     helpers)."""
     source = pathlib.Path(t.__file__).read_text(encoding="utf-8")
     calls = re.findall(r"^.*\[\s*\"(?:xdotool|xprop)\".*$", source, re.M)
     assert calls  # the pattern still finds them
-    bare = [line.strip() for line in calls if not re.search(r"\bx_(output|run)\(", line)]
+    bare = [line.strip() for line in calls if not re.search(r"\bx_(output|run|keys)\(", line)]
     assert bare == []
 
 
@@ -565,13 +565,13 @@ def test_no_route_by_keys_when_the_window_was_lost(lost, monkeypatch, mode):
                            emacs_socket=None),
         raising=False,
     )
-    monkeypatch.setattr(t, "emacs_targeted", lambda: False)
+    monkeypatch.setattr(t, "emacs_route", lambda: None)
     assert t.choose_route() == "none"
 
 
 def test_the_emacs_route_needs_no_window(lost, monkeypatch):
     monkeypatch.setattr(t, "config", argparse.Namespace(stream_output="emacs"), raising=False)
-    monkeypatch.setattr(t, "emacs_server_pid", lambda: 42)
+    monkeypatch.setattr(t, "emacs_server_pid", lambda socket=None: 42)
     assert t.choose_route() == "emacs"
 
 

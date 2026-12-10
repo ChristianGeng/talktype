@@ -57,13 +57,15 @@ def dictate(monkeypatch, route, takes, chunks=(" eins", " zwei")):
 def test_without_an_emacs_server_the_error_beep_plays_once(monkeypatch, shown):
     # Devin Review: choose_route() gives "none" and talktype-begin never runs
     monkeypatch.setattr(t, "config", argparse.Namespace(stream_output="emacs", sounds=None))
-    monkeypatch.setattr(t, "emacs_server_pid", lambda: None)
+    monkeypatch.setattr(t, "emacs_server_pid", lambda socket=None: None)
     live = session()
     for chunk in (" eins", " zwei"):
         t.StreamingSession.write(live, chunk)
     assert live.route == "none"
     t.report_done(live, "eins zwei")
-    assert shown == ["error beep", "⚠️ NOT WRITTEN"]
+    # The route choice says why and how to fix it (#151); the end keeps that.
+    assert shown == ["⚠️ NO EMACS SERVER", "error beep", "⚠️ NOT WRITTEN"]
+    assert t.route_refused == "tried server; set emacs_socket"
 
 
 def test_a_refused_begin_beeps_the_error_once_not_twice(monkeypatch, shown):

@@ -54,3 +54,57 @@ def no_lost_window(monkeypatch):
         monkeypatch.setattr(app, "target_lost", False)
         # a clipboard restore pending from one test is no other test's (#119)
         monkeypatch.setattr(app, "_pending_clipboard", None)
+
+
+@pytest.fixture(autouse=True)
+def no_emacs_or_keyboard_of_the_developer(monkeypatch, tmp_path):
+    """The Emacs server search (#151) never reaches the developer's own
+    Emacs: no EMACS_SOCKET_NAME, and the socket directory is the test's.
+    No xinput call checks the keyboard unless a test asks for it, so the
+    fakes of subprocess see the calls they did before. Tests of either
+    set them again."""
+    monkeypatch.delenv("EMACS_SOCKET_NAME", raising=False)
+    app = sys.modules.get("talktype.app")
+    if app is not None:
+        monkeypatch.setattr(app, "emacs_socket_dirs", lambda: [str(tmp_path / "emacs-sockets")])
+        monkeypatch.setattr(app, "emacs_socket_used", None)
+        monkeypatch.setattr(app, "route_refused", None)
+        monkeypatch.setattr(app, "XINPUT", None)
+
+
+# sounddevice's own output functions, kept before any test replaces them,
+# so tests/test_no_real_sound.py can tell a fake from the real one.
+REAL_SOUND = {}
+
+
+class RealSoundReached(AssertionError):
+    """A test opened a real output stream: it would play on the desk."""
+
+
+def _no_output_stream(*args, **kwargs):
+    raise RealSoundReached("a test opened sounddevice.OutputStream")
+
+
+@pytest.fixture(autouse=True)
+def no_sound_on_the_desk(monkeypatch):
+    """No test plays a beep through the sound server of the machine
+    running it: xvfb-run isolates the display, not the audio, and the
+    beeps reached the developer's headset. sounddevice's play becomes a
+    recorder (this fixture's value, one (data, args, kwargs) per beep),
+    wait a no-op and OutputStream an error. Tests of the beeps patch
+    t.sd.play or beep themselves, on top of this."""
+    played = []
+    sd = sys.modules.get("sounddevice")
+    if sd is not None:
+        for name in ("play", "wait", "OutputStream"):
+            REAL_SOUND.setdefault(name, getattr(sd, name))
+        monkeypatch.setattr(sd, "play", lambda data, *a, **kw: played.append((data, a, kw)))
+        monkeypatch.setattr(sd, "wait", lambda *a, **kw: None)
+        monkeypatch.setattr(sd, "OutputStream", _no_output_stream)
+    return played
+
+
+@pytest.fixture
+def real_sound():
+    """sounddevice's real output functions, as no_sound_on_the_desk found them."""
+    return REAL_SOUND

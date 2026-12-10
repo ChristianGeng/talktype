@@ -550,7 +550,7 @@ transcription:
   kitty_socket: unix:@kitty   # may contain {kitty_pid}
   kitten: kitten           # path of kitty's kitten command; default: found on PATH
   emacsclient: emacsclient # path of emacsclient; default: found on PATH
-  # emacs_socket: server   # Emacs server socket name or path (emacsclient -s); default: emacsclient's
+  # emacs_socket: server   # Emacs server socket name or path (emacsclient -s); default: searched
 
 ui:
   minimal: false           # show only the status
@@ -1723,16 +1723,34 @@ command above.
 
 `stream_output: auto` then picks `emacs` for
 
-- GUI Emacs frames (`WM_CLASS` "emacs", "Emacs") of the Emacs server that
-  `emacsclient` reaches, and
-- kitty windows whose foreground process is `emacsclient -nw` on the same
-  socket (`-s`/`--socket-name`, compared by name) or that server's own
-  `emacs -nw` (from `kitten @ ls`, so kitty's remote control must be set up
-  as above).
+- GUI Emacs frames (`WM_CLASS` "emacs", "Emacs") of an Emacs server
+  TalkType finds, and
+- kitty windows whose foreground process is `emacsclient -nw` connected to
+  such a server (its `-s`/`--socket-name`, else its own
+  `EMACS_SOCKET_NAME`, compared by name) or that server's own `emacs -nw`
+  (from `kitten @ ls`, so kitty's remote control must be set up as above).
 
-An `emacs -nw` without a server, or with a different one, gets the kitty
-route. Set `emacs_socket` if your server does not use emacsclient's default
-socket (`server-name` other than `server`).
+Without `emacs_socket`, TalkType finds the server itself: it tries
+`EMACS_SOCKET_NAME` from its environment, then every socket in
+`$XDG_RUNTIME_DIR/emacs/` and `$TMPDIR/emacs<uid>/` (`/tmp` without
+`TMPDIR`), `server` first, and takes the one whose Emacs process is the
+frame's (`_NET_WM_PID`). An Emacs started as `emacs --daemon=doom` (or
+`--fg-daemon=doom`) is found that way, also from a systemd service that
+has no `EMACS_SOCKET_NAME`. All `emacsclient` calls of the dictation (and
+the undo key's) go to the socket found. With `emacs_socket` set, only that
+socket is tried, as before.
+
+An Emacs never gets keys or Ctrl+V: they are commands there. A frame, or a
+kitty window running Emacs, whose server TalkType doesn't find gets
+nothing: the status says `⚠️ NO EMACS SERVER` with the sockets tried
+(`tried server; set emacs_socket`), the journal has the same line with the
+fix, and the text is in the history for the re-paste key. The same holds
+for `stream_output: kitty` when the focused window is an Emacs frame (it
+would have pasted), and for the text written after you stop without
+streaming, the re-paste key and the retry key: into an Emacs they go
+through `emacsclient` and `talktype.el`, never by Ctrl+V.
+`stream_output: type` and `paste` are your own choice and type or paste
+anywhere, Emacs included.
 
 ## OpenAI-Compatible APIs
 
@@ -2068,6 +2086,42 @@ final paste skipped after it had set the clipboard leaves the text there,
 for Ctrl+V by hand, and the clipboard from before is not put back; one
 skipped because the window was unknown from the record key on leaves the
 clipboard alone.
+
+### Linux: Emacs gets nothing, "⚠️ NO EMACS SERVER"
+The focused window is an Emacs, and TalkType found no server of that
+Emacs, so it wrote nothing rather than typing keys, which Emacs would run
+as commands. The journal (`journalctl --user -u talktype`) has a line
+like `[stream] the window is an Emacs, and no Emacs server of it answers
+(tried server)`. The usual cause is an Emacs started with a named daemon
+or socket (`emacs --daemon=doom`, `--fg-daemon=doom`, or `server-name`
+set in the init file) whose socket TalkType doesn't see, for example one
+in another directory than `$XDG_RUNTIME_DIR/emacs/`. Name it in the
+config:
+
+```yaml
+transcription:
+  emacs_socket: doom    # or the socket's full path
+```
+
+`emacsclient -s doom --eval '(emacs-pid)'` shows that the socket answers.
+Then `M-x server-start` must have run (a daemon has), and `talktype.el`
+must be loaded. The text of the dictation is in the history: the re-paste
+key writes it once the server is found.
+
+Every `[stream] route …` line and every `[paste] …` line names the
+window's `WM_CLASS`, so the journal shows which window a dictation went
+to.
+
+### Linux: every key acts as if Alt (or Ctrl, Shift) were held
+A modifier is stuck down on the "Virtual core XTEST keyboard", the device
+`xdotool` types with; the desktop looks frozen, and Emacs takes every key
+as Meta. After each `xdotool type` or `key` TalkType checks that device
+with `xinput --query-state` and releases any modifier still down there
+(journal: `[keys] released stuck modifier Alt_L (keycode 64)`). Keys you
+hold yourself are on the physical keyboard's device and stay down. This
+needs `xinput` (Ubuntu: package `xinput`); without it nothing is checked.
+By hand: `xinput --query-state "Virtual core XTEST keyboard" | grep down`,
+then `xdotool keyup Alt_L`.
 
 ### Linux: Held hotkey starts and stops recording repeatedly
 Fixed in this fork: auto-repeat of a held key is ignored. If you see it,
