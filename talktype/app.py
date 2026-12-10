@@ -1132,7 +1132,7 @@ def refocus(live, pinning: bool = False):
     try:
         focused = active_window()  # XTimeout raises: write() stops (#117)
     except XTimeout:
-        raise
+        raise  # before the broad except: a timeout is not "focus unknown"
     except Exception:
         focused = None
     if focused != target_window:
