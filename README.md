@@ -1876,7 +1876,11 @@ Outside kitty it uses the clipboard and the standard paste shortcut
 (Ctrl+V / Cmd+V), or keystrokes while streaming, so it works anywhere that
 accepts text. After a paste of the whole text, what the clipboard held
 before (even nothing) comes back one to three seconds later, unless you
-copied or cut other text in the meantime; that stays.
+copied or cut other text in the meantime; that stays. A paste or a
+streaming recording within those seconds (the re-paste or retry key
+right after a dictation, say) keeps the clipboard from before for its
+own restore, so the one that comes back is still yours, not the earlier
+dictation.
 
 ## Troubleshooting
 

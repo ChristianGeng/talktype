@@ -1747,11 +1747,8 @@ def paste_now(text: str, restore_clipboard: bool, keep_on_failure: bool = True):
     restored as after a paste.
     """
     check_target()
-    # Save old clipboard
-    try:
-        old_clipboard = pyperclip.paste()
-    except:
-        old_clipboard = None
+    # Save old clipboard: a restore still waiting holds it (#119)
+    old_clipboard = take_clipboard() if restore_clipboard else None
 
     # Set new clipboard
     pyperclip.copy(text)
@@ -1760,9 +1757,9 @@ def paste_now(text: str, restore_clipboard: bool, keep_on_failure: bool = True):
         send_paste_keys()
     except XTimeout:
         if not keep_on_failure:
-            restore_later(text, old_clipboard if restore_clipboard else None)
+            restore_later(text, old_clipboard)
         raise
-    restore_later(text, old_clipboard if restore_clipboard else None)
+    restore_later(text, old_clipboard)
 
 
 def send_paste_keys():
@@ -1799,19 +1796,74 @@ def send_paste_keys():
 
 def restore_later(text: str, old_clipboard: str | None):
     """Put old_clipboard back after a delay, if the clipboard still holds text."""
-    # Restore old clipboard (scale delay by text length to avoid race condition)
-    if old_clipboard is not None:  # an empty one too
-        def restore():
-            # Base 1.0s + 10ms per 100 chars, capped at 3.0s
-            delay = min(3.0, max(1.0, 1.0 + len(text) * 0.0001))
-            time.sleep(delay)
+    # Base 1.0s + 10ms per 100 chars, capped at 3.0s: the window reads the
+    # clipboard first, longer for a long text.
+    delay = min(3.0, max(1.0, 1.0 + len(text) * 0.0001))
+    schedule_restore(old_clipboard, delay, pasted=text)
+
+
+# The user's clipboard, waiting in a restore thread to be put back (#119):
+# (generation, the clipboard from before, the text pasted over it, or None
+# for a session's restore, which writes in any case). A paste or a
+# session's save_clipboard() within the delay takes the saved text over
+# instead of reading the clipboard, which still holds the last dictation,
+# and the waiting thread then writes nothing: its generation is no longer
+# the pending one. Without this, two pastes in a row restored the first
+# dictation over the user's clipboard, and a restore landing between a
+# streamed chunk's copy and its Ctrl+V pasted the wrong text.
+_clipboard_lock = threading.Lock()
+_pending_clipboard: tuple[int, str, str | None] | None = None
+_clipboard_generation = 0
+
+
+def take_clipboard() -> str | None:
+    """The user's clipboard, to restore after writing over it.
+
+    A restore still waiting is cancelled and its saved text returned, as
+    long as the clipboard holds what it waits to replace; a clipboard the
+    user changed since is theirs, and returned as it is. None if the
+    clipboard can't be read.
+    """
+    global _pending_clipboard
+    with _clipboard_lock:
+        pending, _pending_clipboard = _pending_clipboard, None
+        try:
+            current = pyperclip.paste()
+        except Exception:
+            current = None
+        if pending is not None and (pending[2] is None or current == pending[2]):
+            return pending[1]
+        return current
+
+
+def schedule_restore(saved: str | None, delay: float, pasted: str | None = None):
+    """Put saved back on the clipboard after delay, in a thread.
+
+    With pasted, only if the clipboard still holds it: one copied or cut
+    since is the user's. Nothing if take_clipboard() took it over first.
+    """
+    global _pending_clipboard, _clipboard_generation
+    if saved is None:  # an empty one is restored too
+        return
+    with _clipboard_lock:
+        _clipboard_generation += 1
+        generation = _clipboard_generation
+        _pending_clipboard = (generation, saved, pasted)
+
+    def restore():
+        global _pending_clipboard
+        time.sleep(delay)
+        with _clipboard_lock:
+            if _pending_clipboard is None or _pending_clipboard[0] != generation:
+                return  # a later paste or session took it over
+            _pending_clipboard = None
             try:
-                # Copied or cut since: that is the user's now, keep it.
-                if pyperclip.paste() == text:
-                    pyperclip.copy(old_clipboard)
-            except:
+                if pasted is None or pyperclip.paste() == pasted:
+                    pyperclip.copy(saved)
+            except Exception:
                 pass
-        threading.Thread(target=restore, daemon=True, name=CLIPBOARD_RESTORE_THREAD).start()
+
+    threading.Thread(target=restore, daemon=True, name=CLIPBOARD_RESTORE_THREAD).start()
 
 
 # === Streaming ===
@@ -2264,13 +2316,15 @@ CLIPBOARD_ROUTES = ("paste", "terminal-paste")
 
 
 def save_clipboard(route: str):
-    """The clipboard to restore after a recording; only the paste routes touch it."""
+    """The clipboard to restore after a recording; only the paste routes touch it.
+
+    A restore still waiting from the last paste is taken over (#119): its
+    text is the user's clipboard, and it must not land between a chunk's
+    copy and its Ctrl+V.
+    """
     if route not in CLIPBOARD_ROUTES:
         return None
-    try:
-        return pyperclip.paste()
-    except Exception:
-        return None
+    return take_clipboard()
 
 
 stream_language: str | None = None  # detected by the Whisper passes of the current stream
@@ -2555,16 +2609,12 @@ class StreamingSession:
         show_status("⚠️ EMACS", "Could not close the dictation region")
 
     def restore_clipboard(self):
-        """Put back the clipboard from before the recording."""
-        if self.clipboard is None:
-            return
-        def restore():
-            time.sleep(CLIPBOARD_RESTORE_S)  # let the last paste read the clipboard first
-            try:
-                pyperclip.copy(self.clipboard)
-            except Exception:
-                pass
-        threading.Thread(target=restore, daemon=True, name=CLIPBOARD_RESTORE_THREAD).start()
+        """Put back the clipboard from before the recording.
+
+        After CLIPBOARD_RESTORE_S, so the last paste reads the clipboard
+        first; a paste or recording within that time takes it over.
+        """
+        schedule_restore(self.clipboard, CLIPBOARD_RESTORE_S)
 
 
 class NemotronSession:

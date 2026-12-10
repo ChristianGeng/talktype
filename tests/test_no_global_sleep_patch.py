@@ -149,9 +149,9 @@ def test_conftest_waits_for_the_thread_the_app_names():
 
     app = (TESTS.parent / "talktype" / "app.py").read_text()
     assert f'CLIPBOARD_RESTORE_THREAD = "{CLIPBOARD_RESTORE_THREAD}"' in app
-    # paste_now's restore and the streaming session's
-    assert app.count("target=restore, daemon=True, name=CLIPBOARD_RESTORE_THREAD") == 2
-    assert app.count("target=restore") == 2
+    # schedule_restore() starts every restore: paste_now's and the sessions' (#119)
+    assert app.count("target=restore, daemon=True, name=CLIPBOARD_RESTORE_THREAD") == 1
+    assert app.count("target=restore") == 1
 
 
 INNER = '''
