@@ -579,3 +579,83 @@ def test_a_blank_endpoint_in_use_is_a_config_error(monkeypatch, argv, transcript
     monkeypatch.setattr(t, "load_config_file", lambda: {"transcription": transcription})
     with pytest.raises(SystemExit):
         t.parse_args()
+
+
+# The hallucination check after the stop is for Whisper's "Thank you." on
+# near-silence; a hosted provider's short answer is what was said (#155).
+HOSTED = {
+    "openai": (URL, {"text": "{}"}),
+    "mistral": ("https://api.mistral.ai/v1/audio/transcriptions", {"text": "{}"}),
+    "deepgram": (
+        "https://api.deepgram.com/v1/listen",
+        {"results": {"channels": [{"alternatives": [{"transcript": "{}"}]}]}},
+    ),
+    "elevenlabs": ("https://api.elevenlabs.io/v1/speech-to-text", {"text": "{}"}),
+}
+WHISPER = {
+    "the bundled server": ("http://localhost:8002/transcribe", {"text": "{}"}),
+    "a compatible API": ("https://api.groq.com/openai/v1/audio/transcriptions", {"text": "{}"}),
+}
+
+
+@pytest.fixture
+def stop(env, monkeypatch):  # noqa: F811
+    """The stop path without a streaming session, against a fake endpoint
+    answering `answer` in its provider's form; returns what was shown."""
+    import json
+
+    monkeypatch.setenv("TT_TEST_KEY", SECRET)
+    monkeypatch.setattr(t, "api_key", apikey.ApiKey(env="TT_TEST_KEY"))
+    history = PendingHistory()
+    monkeypatch.setattr(t, "history", history)
+    shown = []
+    monkeypatch.setattr(t, "show_status", lambda status, detail="": shown.append((status, detail)))
+
+    def dictate(mode, endpoint, answer):
+        url, body = endpoint
+        if mode == "api":
+            env.config.api, env.config.final_engine = url, "whisper"
+        else:
+            env.config.api, env.config.final_engine, env.config.api_url = None, "api", url
+        env.config.api_model = None
+        text = json.dumps(body).replace("{}", answer)
+        reply = argparse.Namespace(status_code=200, text=text, json=lambda: json.loads(text))
+        monkeypatch.setattr(t.requests, "post", lambda *a, **kw: reply)
+        t.transcribe_and_paste(LOUD)
+        return argparse.Namespace(shown=shown, history=history)
+
+    return dictate
+
+
+@pytest.mark.parametrize("answer", ["Thank you.", "Thanks."])
+@pytest.mark.parametrize("provider", sorted(HOSTED))
+@pytest.mark.parametrize("mode", ["api", "final_engine"])
+def test_a_short_answer_from_a_hosted_provider_is_pasted(stop, env, mode, provider, answer):  # noqa: F811
+    result = stop(mode, HOSTED[provider], answer)
+    assert env.pasted == [f" {answer}"]
+    assert no_speech(result.shown) == []
+    assert result.history.entries == [(answer, answer)]
+    assert result.history.pending is None
+
+
+@pytest.mark.parametrize("server", sorted(WHISPER))
+@pytest.mark.parametrize("mode", ["api", "final_engine"])
+def test_a_thank_you_from_a_whisper_server_is_still_dropped(stop, env, mode, server):  # noqa: F811
+    result = stop(mode, WHISPER[server], "Thank you.")
+    assert env.pasted == []
+    assert no_speech(result.shown)
+
+
+def test_a_thank_you_from_whisper_after_an_api_failure_is_still_dropped(stop, env, monkeypatch):  # noqa: F811
+    class Whisper:
+        def transcribe(self, audio, **kw):
+            return [argparse.Namespace(text=" Thank you.")], None
+
+    def down(*a, **kw):
+        raise ConnectionError("no network")
+
+    monkeypatch.setattr(t, "whisper_model", Whisper())
+    monkeypatch.setattr(t, "transcribe_api", down)
+    result = stop("final_engine", HOSTED["openai"], "unused")
+    assert env.pasted == []
+    assert no_speech(result.shown)

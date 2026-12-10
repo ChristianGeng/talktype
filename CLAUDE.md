@@ -245,7 +245,11 @@ loads neither pynput, sounddevice nor X11
   capabilities in one place (#137): `ENTRIES` (output word / phrase /
   correcting / after-stop, local or cloud, languages and detection,
   `cost_per_min` as of `PRICE_DATE`, `balance`, `vocabulary_hint`),
-  `for_api` (the provider from `api_url`, in `transcribe_api`'s order)
+  `for_api` (the provider from `api_url`, in `transcribe_api`'s order),
+  `hosted_provider` (not the Whisper server or an OpenAI-compatible API:
+  `transcribe_and_paste` skips the hallucination check for its answer
+  after the stop, #155; `final_from_provider` in the app says whether
+  `transcribe()`'s text came from one, false after the Whisper fallback)
   and `capabilities_for` (the stream, final and retry entries a merged
   config uses, through
   `engines.choose`); `entry()` is one engine's entry for the app's

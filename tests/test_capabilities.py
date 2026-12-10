@@ -679,3 +679,22 @@ def test_the_config_keys_and_local_hosts_are_the_apps(monkeypatch):
         url = f"http://[{host}]/" if ":" in host else f"http://{host}/"
         assert t.safe_for_key(url)
     assert not t.safe_for_key("http://192.168.1.5/")
+
+
+@pytest.mark.parametrize(
+    "url, hosted",
+    [
+        ("https://api.openai.com/v1/audio/transcriptions", True),
+        ("https://api.mistral.ai/v1/audio/transcriptions", True),
+        ("https://api.deepgram.com/v1/listen", True),
+        ("https://api.elevenlabs.io/v1/speech-to-text", True),
+        ("https://openrouter.ai/api/v1/audio/transcriptions", True),
+        ("http://localhost:8002/transcribe", False),
+        ("https://whisper.example.org/transcribe", False),
+        ("https://api.groq.com/openai/v1/audio/transcriptions", False),
+        ("http://localhost:8000/v1/audio/transcriptions", False),
+    ],
+)
+def test_hosted_providers_are_told_from_whisper_servers(url, hosted):
+    # #155: only Whisper's short answers go through the hallucination check.
+    assert capabilities.hosted_provider(url) is hosted

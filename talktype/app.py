@@ -1830,6 +1830,12 @@ def whisper_language() -> str | None:
     return languages.whisper_code(config.language)
 
 
+# Whether transcribe()'s last text came from a hosted provider, not from
+# Whisper (local, the API server, or after an API failure): the
+# hallucination check is for Whisper's "Thank you." on near-silence (#155).
+final_from_provider = False
+
+
 def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = None) -> str:
     """Transcribe audio to text.
 
@@ -1839,6 +1845,7 @@ def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = Non
     recording. Without a configured language, Whisper takes `language`
     (detected while streaming) instead of guessing it from a short tail.
     """
+    global final_from_provider
     if len(audio) < SAMPLE_RATE * 0.5:  # < 500ms
         return ""
 
@@ -1860,10 +1867,12 @@ def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = Non
     if tail_from and not has_speech(tail):
         return ""
 
+    final_from_provider = False
     engine = "api" if uses_api_after_stop() else config.final_engine
     if engine == "api":
         try:
             text = transcribe_api(wav_buffer)
+            final_from_provider = capabilities.hosted_provider(api_endpoint())
         except Exception as e:
             # final_engine api beside a local engine: the local Whisper
             # finishes instead, so an outage doesn't lose the end (#91).
@@ -3848,7 +3857,7 @@ def transcribe_and_paste(
     With a streaming session, part of the text is already on screen; only the
     words after it are pasted.
     """
-    global state
+    global state, final_from_provider
     try:
         if isinstance(live, (NemotronSession, RealtimeSession)):
             # Kept for the retry key until Nemotron has transcribed it, as
@@ -3951,13 +3960,20 @@ def transcribe_and_paste(
             live.window if live else [],
         )
         started = time.monotonic()
+        final_from_provider = False  # unless transcribe() says so
         text = transcribe(audio, tail_from=start, language=stream_language if start else None)
         if live:
             took = time.monotonic() - started
             log_stream(f"final pass: {took:.1f} s for {(len(audio) - start) / SAMPLE_RATE:.1f} s of audio")
         # A quiet tail gets "Thank you."; a tail continuing the typed words
-        # ("How thank you.") is real speech.
-        if text and is_hallucination(text) and not streaming.shares_words(typed, text.split()):
+        # ("How thank you.") is real speech. A hosted provider's answer is
+        # what was said, as for the retry: the recording had speech.
+        if (
+            text
+            and not final_from_provider
+            and is_hallucination(text)
+            and not streaming.shares_words(typed, text.split())
+        ):
             text = ""
         if on_screen or text:
             rest = streaming.final_remainder(typed, text.split())

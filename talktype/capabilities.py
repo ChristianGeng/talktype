@@ -367,6 +367,15 @@ def for_api(url: str | None) -> Capability:
     return entry
 
 
+def hosted_provider(url: str | None) -> bool:
+    """Whether the API at `url` is a hosted provider (OpenAI, Mistral,
+    Deepgram, ElevenLabs, OpenRouter), whose short answers are taken as
+    said (#155). A Whisper API server or another OpenAI-compatible API
+    (Groq, a local server) may run Whisper, which makes up a "Thank you."
+    on near-silence."""
+    return api_provider(url) not in ("server-api", "compatible-api")
+
+
 def _on_this_machine(entry: Capability) -> Capability:
     return dataclasses.replace(
         entry, location="local", cost_per_min=0.0, auto_cost_per_min=None, model_prices={}
