@@ -772,4 +772,19 @@ def test_typed_text_is_encoded_as_an_argument_would_be(desktop, monkeypatch):
     monkeypatch.setattr(t.os, "fsencode", lambda text: sent.append(text) or text.encode())
     t.paste_text(" Grüße")
 
-    assert sent == [" Grüße"]
+    assert sent == [" Grüße"] * 2  # checked in types_instead(), then typed
+
+
+def test_a_text_the_locale_cannot_encode_is_pasted(desktop, monkeypatch):
+    """"€" in a Latin-1 locale: os.fsencode raises before xdotool runs, and
+    the dictation would reach neither the window nor the history."""
+    desktop.wm_class = XTERM
+
+    def latin1(text):
+        return text.encode("latin-1")
+
+    monkeypatch.setattr(t.os, "fsencode", latin1)
+    t.paste_text(" 10 €")
+
+    assert not [e for e in desktop.log if e[0] == "run" and e[1][1] == "type"]
+    assert ("copy", " 10 €") in desktop.log

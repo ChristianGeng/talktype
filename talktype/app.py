@@ -1901,7 +1901,8 @@ TYPE_TERMINALS = frozenset({"xterm", "uxterm", "urxvt", "rxvt", "rxvt-unicode"})
 def types_instead(window, text: str) -> bool:
     """True if paste_now() types text into window rather than pasting it.
 
-    Only into TYPE_TERMINALS, and only text without control characters:
+    Only into TYPE_TERMINALS, only text the locale can encode, and only
+    text without control characters:
     typed, a line break is the Return key, which would run the line in a
     shell, a tab completes, Escape or Ctrl+C act on the program (a paste
     arrives bracketed and does none of that). Such text is pasted as
@@ -1909,6 +1910,10 @@ def types_instead(window, text: str) -> bool:
     """
     if SYSTEM != "Linux" or not window or any(c < " " or c == "\x7f" for c in text):
         return False
+    try:
+        os.fsencode(text)  # type_text()'s encoding: "€" has none in Latin-1
+    except UnicodeEncodeError:
+        return False  # pasted, as before
     return bool(TYPE_TERMINALS.intersection(window_classes(window)))
 
 
