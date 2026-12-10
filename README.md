@@ -343,6 +343,10 @@ sounds:
   success: true   # the others keep their defaults
 ```
 
+When a beep can't play, the log has one `beep error:` line per distinct
+error, with the exception and its PortAudio code, the stream settings and
+the output device, so the cause can be found in the journal.
+
 ### Replacements
 
 Engines mishear some words the same way every time, mostly technical terms:
