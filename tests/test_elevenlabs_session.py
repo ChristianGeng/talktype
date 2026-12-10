@@ -93,7 +93,8 @@ def test_committed_transcripts_are_written_while_you_speak(api):
     t.transcribe_and_paste(LOUD, session)
     assert typed(api) == " Hello world. Bye."
     assert api.history.entries == [("Hello world. Bye.", "Hello world. Bye.")]
-    assert api.history.pending is None
+    # "Bye." ended by the grace, so the recording stays for the retry key.
+    assert api.history.pending is not None
     assert api.beeps == [] and api.conn.closed and session.failure is None
 
 
@@ -194,6 +195,45 @@ def test_the_last_words_wait_for_the_grace_after_the_stop(api, monkeypatch):
     took = time.monotonic() - started
     assert 0.3 <= took < 2  # the timer woke finish(), not the deadline
     assert session.failure is None
+
+
+def test_an_end_by_the_grace_keeps_the_recording(api, capsys):
+    """No answer to the last commit, only a transcript the VAD may have
+    committed: the text is typed, and the recording stays for the retry
+    key in case words after it never came."""
+    session = t.ElevenLabsRealtimeSession()
+    api.conn.at_commit = [committed("Last.")]
+    t.transcribe_and_paste(LOUD, session)
+    assert session.failure is None and session.uncertain_end
+    assert typed(api) == " Last."
+    assert api.history.pending is not None
+    assert api.beeps == []
+    assert "recording kept for the retry key" in capsys.readouterr().out
+
+
+def test_an_answer_clears_the_recording(api):
+    session = t.ElevenLabsRealtimeSession()
+    api.conn.push(committed("Said."))
+    wait_for(lambda: typed(api) == " Said.")
+    t.transcribe_and_paste(LOUD, session)
+    assert not session.uncertain_end
+    assert api.history.pending is None
+
+
+def test_a_receive_error_while_settling_is_a_failure(api, monkeypatch):
+    """Only a clean close ends the settling; a broken connection may have
+    lost the last words."""
+    monkeypatch.setattr(t, "ELEVENLABS_FINAL_GRACE_S", 5)
+    session = t.ElevenLabsRealtimeSession()
+    api.conn.at_commit = [
+        committed("One."),
+        realtime.RealtimeError("the connection broke (1006)"),
+    ]
+    t.transcribe_and_paste(LOUD, session)
+    assert session.failure == "the connection broke (1006)"
+    assert typed(api) == " One."
+    assert api.history.pending is not None
+    assert api.beeps == ["error"]
 
 
 def test_an_empty_answer_needs_no_grace(api, monkeypatch):
@@ -659,6 +699,20 @@ def test_an_elevenlabs_url_the_key_may_not_go_to_is_a_config_error(
     )
 
 
+@pytest.mark.parametrize("param", el.UNSUPPORTED)
+def test_an_unsupported_url_parameter_is_a_config_error(monkeypatch, capsys, param):
+    with pytest.raises(SystemExit):
+        parse(
+            monkeypatch,
+            {
+                "stream_engine": "elevenlabs-realtime",
+                "elevenlabs_realtime_url": f"{el.DEFAULT_URL}?{param}=x",
+            },
+        )
+    err = capsys.readouterr().err
+    assert f"transcription.elevenlabs_realtime_url: {param} is not supported" in err
+
+
 def test_the_elevenlabs_url_is_not_checked_for_another_engine(monkeypatch):
     args = parse(
         monkeypatch,
@@ -726,7 +780,7 @@ def test_a_dictation_through_a_real_websocket(api, local_api):
         query["model_id"] == "scribe_v2_realtime" and query["commit_strategy"] == "vad"
     )
     assert local_api["messages"][-1] == el.commit()
-    assert api.history.pending is None and session.failure is None
+    assert session.failure is None
 
 
 def test_the_key_never_reaches_the_output(api, capsys, monkeypatch):

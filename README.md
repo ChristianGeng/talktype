@@ -1460,14 +1460,18 @@ transcription:
   (`commit_strategy=vad`), and `vad_silence_threshold_secs=1.0`, which a
   query in `elevenlabs_realtime_url` may set otherwise
   (`wss://api.elevenlabs.io/v1/speech-to-text/realtime?vad_silence_threshold_secs=0.5`,
-  say). When you stop, TalkType commits what is left and waits for its
-  transcript.
+  say). `entity_redaction` and `transcript_edit` there are a config
+  error: TalkType types the committed transcript as it is. When you
+  stop, TalkType commits what is left and waits for its transcript.
 - **Text.** A committed transcript comes after each pause of a second,
   so text appears phrase by phrase, about 1.4 s after the phrase ends; a
   dictation without such a pause arrives after you stop (0.2 s after the
   stop in a test, and then up to 0.5 s more: a commit by the voice
   activity detection just before the stop can cross the last one, so
-  TalkType waits that long for words after it). Partial transcripts come
+  TalkType waits that long for words after it). A dictation that ended
+  by this wait rather than by an empty answer keeps its recording for the
+  retry key, in case words came later still; the next recording replaces
+  it. Partial transcripts come
   about once a second while you speak, the first about 1.3-1.4 s after
   you start (measured with synthetic speech in 2026-12). A commit ends a
   pause, so a number held back ("twenty" may become "twenty two") is

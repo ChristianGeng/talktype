@@ -384,7 +384,12 @@ loads neither pynput, sounddevice nor X11
   as the Emacs tail) with these hooks plus `_connect`
   (`realtime.connect(..., header="xi-api-key")`); a `threading.Timer`
   wakes `finish()` when `ELEVENLABS_FINAL_GRACE_S` is over, and
-  `_closed_complete` takes a close while settling as the end.
+  `_closed_complete` takes a clean close (not a receive error) while
+  settling as the end. An end by the grace sets `Transcript.uncertain`
+  (`uncertain_end` on the session), and `transcribe_and_paste` then keeps
+  the recording for the retry key. `elevenlabs.UNSUPPORTED` URL
+  parameters (`entity_redaction`, `transcript_edit`) are a config error:
+  TalkType types the committed text as it is.
   `transcribe_elevenlabs` posts the multipart form with
   `ApiKey.auth(header="xi-api-key")` and no redirects (requests would
   carry the header to another host).

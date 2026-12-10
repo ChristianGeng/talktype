@@ -797,6 +797,12 @@ Examples:
             "transcription.mistral_realtime_delay_ms must be 80 to 1200 in steps of 80, "
             f"or 2400, got {args.mistral_realtime_delay_ms!r}"
         )
+    if args.stream_engine == "elevenlabs-realtime" and elevenlabs.unsupported(args.elevenlabs_realtime_url):
+        given = ", ".join(elevenlabs.unsupported(args.elevenlabs_realtime_url))
+        parser.error(
+            f"transcription.elevenlabs_realtime_url: {given} is not supported; "
+            "TalkType types the committed transcript as it is"
+        )
     if not isinstance(args.numbers, bool):
         parser.error(f"text.numbers must be true or false, got {args.numbers!r}")
     if not isinstance(args.hotwords, bool):
@@ -2953,8 +2959,8 @@ class RealtimeSession:
         """Wait, if the API wants it, until the session may be set up."""
 
     def _closed_complete(self) -> bool:
-        """The server closed the connection: whether everything arrived
-        (under self._changed)."""
+        """The server closed the connection cleanly: whether everything
+        arrived (under self._changed)."""
         return self._transcript.done()
 
     def _sent(self, seconds: float):
@@ -2990,7 +2996,7 @@ class RealtimeSession:
             except realtime.RealtimeError as e:
                 # A close after everything arrived loses nothing.
                 with self._changed:
-                    if not (self._closing or self._closed_complete()):
+                    if not (self._closing or self._transcript.done()):
                         self._fail(str(e))
                 return
             if event is None:
@@ -3386,8 +3392,14 @@ class ElevenLabsRealtimeSession(DeepgramRealtimeSession):
         with self._changed:
             self._changed.notify_all()
 
+    @property
+    def uncertain_end(self) -> bool:
+        """The grace ended the stream, not an answer: words may be missing,
+        so transcribe_and_paste keeps the recording for the retry key."""
+        return self._transcript.uncertain
+
     def _closed_complete(self) -> bool:
-        # Closed while the last words settle: nothing more can come.
+        # Closed cleanly while the last words settle: nothing more can come.
         if self._transcript.final_commit == "settling":
             self._transcript.final_commit = "answered"
             self._changed.notify_all()
@@ -3501,7 +3513,12 @@ def transcribe_and_paste(
             if text:
                 if history:
                     history.add(text, raw=live.raw.strip())
-                    history.clear_pending_audio()
+                    if getattr(live, "uncertain_end", False):
+                        # A transcript the VAD committed may have crossed
+                        # the last commit, and its answer never came.
+                        log_stream(f"{live.ENGINE}: ended by the wait after the last words; recording kept for the retry key")
+                    else:
+                        history.clear_pending_audio()
                 report_done(live, text)
             else:
                 beep_error()

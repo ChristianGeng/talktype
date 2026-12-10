@@ -193,7 +193,8 @@ transcript comes about 1.4 s after the phrase ends, so a dictation
 without such a pause arrives after you stop. Then it takes about 0.2 s,
 plus up to 0.5 s that TalkType waits in case a commit of the voice
 activity detection crossed its own (measured with synthetic speech in
-2026-12; the first partial words came 1.3-1.4 s after the start). The
+2026-12; the first partial words came 1.3-1.4 s after the start); such a
+dictation keeps its recording for the retry key. The
 partial transcript shows only as the dimmed tail in Emacs (with
 `stream_tail`); other routes see committed text alone. The free plan is
 for non-commercial use only, and its credits are shared with ElevenLabs'

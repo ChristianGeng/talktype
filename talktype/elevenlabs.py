@@ -84,6 +84,10 @@ ERRORS = (
     "chunk_size_exceeded",
     "insufficient_audio_activity",
 )
+# Query parameters whose answer comes in messages TalkType doesn't read:
+# it types the committed transcript, so with these it would type the text
+# they were meant to change (entity_redaction) or bill for nothing.
+UNSUPPORTED = ("entity_redaction", "transcript_edit")
 # ElevenLabs keys are "sk_" and 48 hex digits; anything as long that looks
 # like a key is cut.
 _KEY_LIKE = re.compile(r"(?<![A-Za-z0-9])(?:sk_)?[A-Za-z0-9]{24,}(?![A-Za-z0-9])")
@@ -129,6 +133,12 @@ def stream_url(
     return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
 
 
+def unsupported(base: str) -> list[str]:
+    """The UNSUPPORTED parameters in the query of `base`."""
+    given = {k for k, _ in urllib.parse.parse_qsl(urllib.parse.urlsplit(base or "").query)}
+    return [key for key in UNSUPPORTED if key in given]
+
+
 def chunks(pcm: bytes) -> list[dict]:
     """The input_audio_chunk messages that send `pcm` (16-bit at RATE), at
     most CHUNK_BYTES each; none for no audio."""
@@ -170,8 +180,9 @@ class Transcript:
     non-empty transcript after the commit is only `settling`: done() comes
     `grace` seconds later (as `now`, the session's clock, tells), unless a
     partial or another committed transcript comes first. An empty one is
-    the answer itself: a VAD commit is never empty. Same interface as
-    `realtime.Transcript`.
+    the answer itself: the VAD commits only after speech. An end by the
+    grace is a guess, which `uncertain` says: the session then keeps the
+    recording for the retry key. Same interface as `realtime.Transcript`.
     """
 
     grace: float = 0.0
@@ -183,6 +194,7 @@ class Transcript:
     # then "answered"
     final_commit: str = "no"
     settled_at: float = 0.0  # when the state became "settling"
+    uncertain: bool = False  # done() by the grace, not by an answer
 
     def feed(self, event: dict) -> list[tuple[str, bool]]:
         if self.final_commit == "answered":
@@ -223,6 +235,7 @@ class Transcript:
             and self._now() - self.settled_at >= self.grace
         ):
             self.final_commit = "answered"
+            self.uncertain = True
         return self.final_commit == "answered"
 
     def flush(self) -> str:

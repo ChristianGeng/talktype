@@ -181,6 +181,7 @@ def test_words_after_the_last_commit_settle_for_the_grace():
     assert not transcript.done()
     clock.now += 0.01
     assert transcript.done()
+    assert transcript.uncertain  # ended by the grace, not by an answer
     assert transcript.handle(committed("More.")) == ""  # after done: nothing
 
 
@@ -220,6 +221,7 @@ def test_an_empty_answer_after_a_crossed_commit_is_done():
     transcript.handle(committed("One."))
     transcript.handle(committed(""))
     assert transcript.done()
+    assert not transcript.uncertain
 
 
 def test_an_empty_keepalive_while_settling_changes_nothing():
@@ -230,6 +232,30 @@ def test_an_empty_keepalive_while_settling_changes_nothing():
     transcript.handle(partial(""))
     clock.now += 0.5
     assert transcript.done()
+
+
+def test_an_answer_is_certain():
+    transcript = e.Transcript(grace=0.5, now=Clock())
+    transcript.committing()
+    transcript.handle(committed(""))
+    assert transcript.done() and not transcript.uncertain
+
+
+@pytest.mark.parametrize(
+    "url, expected",
+    [
+        (e.DEFAULT_URL, []),
+        (None, []),
+        (e.DEFAULT_URL + "?vad_silence_threshold_secs=0.5", []),
+        (e.DEFAULT_URL + "?entity_redaction=all", ["entity_redaction"]),
+        (
+            e.DEFAULT_URL + "?transcript_edit=x&entity_redaction=pii",
+            ["entity_redaction", "transcript_edit"],
+        ),
+    ],
+)
+def test_unsupported_parameters_are_named(url, expected):
+    assert e.unsupported(url) == expected
 
 
 def test_committing_twice_or_after_the_answer_changes_nothing():
