@@ -960,8 +960,8 @@ the code does; a test fails when the two differ.
 | Mistral API | `api_url` at api.mistral.ai | after stop | cloud | any code; detects without one | `context_bias` | by model: `voxtral-mini-transcribe-3` $0.0035, `voxtral-small-transcribe-3` $0.004 | no | none |
 | Deepgram API | `api_url` at api.deepgram.com | after stop | cloud | any code; `multi` without one | `keyterm` | $0.0043 (`nova-3`), $0.0052 with `multi` | yes | none |
 | OpenRouter API | `api_url` at openrouter.ai | after stop | cloud | any code; detects without one | `prompt` | unknown | no | none |
-| OpenAI-compatible API | `api_url` of another OpenAI-compatible API | after stop | cloud; local at localhost | any code; detects without one | `prompt` | unknown | no | none |
-| Whisper API server | `api_url` of another server (`talktype.whisper_server`) | after stop | cloud; local at localhost | any code; detects without one | none | unknown | no | none |
+| OpenAI-compatible API | `api_url` of another OpenAI-compatible API | after stop | cloud; local at localhost | any code; detects without one | `prompt` | unknown; free at localhost | no | none |
+| Whisper API server | `api_url` of another server (`talktype.whisper_server`) | after stop | cloud; local at localhost | any code; detects without one | none | unknown; free at localhost | no | none |
 
 Nemotron's 27 codes: en, es, zh, hi, ar, fr, de, ja, ru, pt, ko, it, nl, pl, tr, uk, ro, el, cs, hu, sv, da, fi, sk, hr, bg, vi.
 

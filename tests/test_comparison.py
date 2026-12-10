@@ -95,6 +95,10 @@ def test_prices():
         "by model: `voxtral-mini-transcribe-3` $0.0035, `voxtral-small-transcribe-3` $0.004"
     )
     assert cell("OpenRouter API", PRICE) == "unknown"
+    # A server or compatible API on this machine is free (capabilities.for_api).
+    assert cell("Whisper API server", PRICE) == "unknown; free at localhost"
+    assert cell("OpenAI-compatible API", PRICE) == "unknown; free at localhost"
+    assert cell("OpenAI API", PRICE).endswith("$0.003")
 
 
 def test_the_table_follows_the_entries(monkeypatch):
@@ -146,3 +150,65 @@ def test_main_rewrites_a_file_and_leaves_an_up_to_date_one(tmp_path, capsys):
     assert "table updated" in capsys.readouterr().out
     assert comparison.main([str(path)]) == 0
     assert "up to date" in capsys.readouterr().out
+
+
+def test_replace_skips_an_end_marker_before_the_begin_marker():
+    text = f"{comparison.END}\n{TEXT}"
+    assert comparison.replace(text) == f"{comparison.END}\n{comparison.replace(TEXT)}"
+
+
+@pytest.mark.parametrize("content", [None, "no markers\n"])
+def test_main_says_what_is_wrong_in_one_line(tmp_path, capsys, content):
+    path = tmp_path / "README.md"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    assert comparison.main([str(path)]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith(f"{path}: ") and err.count("\n") == 1
+    assert content is None or "followed by" in err
+    assert "Traceback" not in err
+
+
+def test_the_table_starts_with_its_header_and_ends_with_nemotrons_codes():
+    lines = comparison.table().splitlines()
+    assert lines[0] == "| " + " | ".join(comparison.COLUMNS) + " |"
+    assert lines[1] == "|---" * len(comparison.COLUMNS) + "|"
+    assert lines[-2] == ""
+    assert lines[-1].startswith("Nemotron's ")
+
+
+def test_an_entry_that_cannot_detect_shows_only_its_codes(monkeypatch):
+    entries = dict(capabilities.ENTRIES)
+    entries["nemotron"] = dataclasses.replace(entries["nemotron"], detects_language=False)
+    monkeypatch.setattr(capabilities, "ENTRIES", entries)
+    assert cell("Nemotron", "Languages") == f"{len(nemotron.LANG_IDS)} codes"
+
+
+def test_replace_takes_the_first_marked_part_and_its_end():
+    first = f"{comparison.BEGIN}\nold\n{comparison.END}\n"
+    second = f"{comparison.BEGIN}\nkept\n{comparison.END}\n"
+    new = comparison.replace(first + second)
+    assert new.startswith(comparison.BEGIN + "\n\n| Engine |")
+    assert new.endswith(second) and "old" not in new
+
+
+def test_replace_skips_an_end_marker_long_before_the_begin_marker():
+    text = "x" * 300 + f"{comparison.END}\n{TEXT}"
+    assert comparison.replace(text) == "x" * 300 + f"{comparison.END}\n{comparison.replace(TEXT)}"
+
+
+def test_replace_needs_a_begin_marker_even_after_a_long_text():
+    with pytest.raises(ValueError, match="followed by"):
+        comparison.replace("x" * 300 + comparison.END)
+
+
+def test_main_rewrites_readme_md_by_default(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "README.md").write_text(TEXT, encoding="utf-8")
+    monkeypatch.setattr(comparison.sys, "argv", ["comparison"])
+    assert comparison.main() == 0
+    assert (tmp_path / "README.md").read_text(encoding="utf-8") == comparison.replace(TEXT)
+    monkeypatch.setattr(comparison.sys, "argv", ["comparison", "other.md"])
+    (tmp_path / "other.md").write_text(TEXT, encoding="utf-8")
+    assert comparison.main() == 0
+    assert (tmp_path / "other.md").read_text(encoding="utf-8") == comparison.replace(TEXT)

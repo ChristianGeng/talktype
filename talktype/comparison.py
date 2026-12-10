@@ -60,7 +60,7 @@ COLUMNS = (
 
 
 def _host(url: str) -> str:
-    return urllib.parse.urlsplit(url).hostname or ""
+    return urllib.parse.urlsplit(url).hostname
 
 
 def chosen_by(entry: capabilities.Capability) -> str:
@@ -74,15 +74,19 @@ def chosen_by(entry: capabilities.Capability) -> str:
     return f"`api_url` at {_host(API_URLS[entry.name])}"
 
 
+def local_here(entry: capabilities.Capability) -> bool:
+    """Whether the same API on this machine (its URL's host localhost)
+    is local and free, as capabilities.for_api has it."""
+    if entry.name not in API_URLS:
+        return False
+    url = urllib.parse.urlsplit(API_URLS[entry.name])._replace(netloc="127.0.0.1")
+    here = capabilities.for_api(url.geturl())
+    return here.name == entry.name and here.location == "local"
+
+
 def audio(entry: capabilities.Capability) -> str:
     """local or cloud, and whether the same API on this machine is local."""
-    if entry.location == "local" or entry.name not in API_URLS:
-        return entry.location
-    url = API_URLS[entry.name].replace(_host(API_URLS[entry.name]), "localhost", 1)
-    here = capabilities.for_api(url)
-    if here.name == entry.name and here.location == "local":
-        return f"{entry.location}; local at localhost"
-    return entry.location
+    return f"{entry.location}; local at localhost" if local_here(entry) else entry.location
 
 
 def languages(entry: capabilities.Capability) -> str:
@@ -97,7 +101,7 @@ def languages(entry: capabilities.Capability) -> str:
     elif entry.detects_language:
         unset = "detects without one" if entry.languages != () else "detects"
     else:
-        unset = "none without one"
+        return codes
     return f"{codes}; {unset}"
 
 
@@ -126,7 +130,8 @@ def price(entry: capabilities.Capability) -> str:
         parts.append(
             ("by model: " if entry.cost_per_min is None else "") + ", ".join(others)
         )
-    return "; ".join(parts) or "unknown"
+    remote = "; ".join(parts) or "unknown"
+    return f"{remote}; free at localhost" if local_here(entry) else remote
 
 
 def row(entry: capabilities.Capability) -> list[str]:
@@ -157,10 +162,11 @@ def table() -> str:
 
 def replace(text: str) -> str:
     """`text` with the part between BEGIN and END set to `table()`;
-    ValueError without both markers, in that order."""
-    start, end = text.find(BEGIN), text.find(END)
-    if start < 0 or end < start:
-        raise ValueError(f"no {BEGIN!r} ... {END!r} in the text")
+    ValueError without BEGIN followed by END."""
+    start = text.find(BEGIN)
+    end = text.find(END, start + len(BEGIN))
+    if start < 0 or end < 0:
+        raise ValueError(f"no {BEGIN!r} followed by {END!r}")
     return text[: start + len(BEGIN)] + "\n\n" + table() + "\n\n" + text[end:]
 
 
@@ -168,8 +174,12 @@ def main(argv: list[str] | None = None) -> int:
     paths = (sys.argv[1:] if argv is None else argv) or ["README.md"]
     for name in paths:
         path = Path(name)
-        text = path.read_text(encoding="utf-8")
-        new = replace(text)
+        try:
+            text = path.read_text(encoding="utf-8")
+            new = replace(text)
+        except (OSError, ValueError) as e:
+            print(f"{path}: {e}", file=sys.stderr)
+            return 1
         if new != text:
             path.write_text(new, encoding="utf-8")
             print(f"{path}: table updated")
