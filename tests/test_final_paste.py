@@ -126,6 +126,7 @@ def test_saves_the_clipboard_pastes_and_restores_it_later(desktop):
     t.paste_text(TEXT)
 
     assert desktop.log == [
+        ("check_output", ["xprop", "-id", WINDOW, "WM_CLASS"]),  # xterm? (#121)
         ("save",),
         ("copy", TEXT),
         ("sleep", 0.05),
@@ -393,7 +394,7 @@ def test_a_failed_final_paste_shows_failed_and_keeps_the_audio_for_retry(
 def test_every_paste_call_has_a_timeout(desktop):
     t.paste_text(TEXT)
 
-    assert len(desktop.timeouts) == 3  # windowactivate, xprop, key
+    assert len(desktop.timeouts) == 4  # xprop (#121), windowactivate, xprop, key
     assert set(desktop.timeouts) == {t.X_TIMEOUT_S}
 
 
@@ -650,3 +651,70 @@ def test_a_session_restore_taken_over_after_a_copy_restores_the_old_clipboard(de
 
     run_restores(desktop)
     assert desktop.clipboard == BEFORE
+
+
+# === xterm and urxvt: typed, not pasted (#121) ===
+
+XTERM = b'WM_CLASS(STRING) = "xterm", "XTerm"\n'
+URXVT = b'WM_CLASS(STRING) = "urxvt", "URxvt"\n'
+
+
+def typed(text):
+    return ["xdotool", "type", "--clearmodifiers", "--delay", "4", "--", text]
+
+
+@pytest.mark.parametrize("wm_class", [XTERM, URXVT])
+def test_the_final_text_is_typed_into_xterm_and_urxvt(desktop, wm_class):
+    """Neither pastes on Ctrl+Shift+V (nor Ctrl+V: a literal ^V)."""
+    desktop.wm_class = wm_class
+    t.paste_text(" grüße aus Köln")
+
+    assert desktop.keys() == []
+    assert ("run", typed(" grüße aus Köln")) in desktop.log
+    assert desktop.log.index(("run", ["xdotool", "windowactivate", "--sync", WINDOW])) < (
+        desktop.log.index(("run", typed(" grüße aus Köln")))
+    )
+    # the clipboard is never touched, so nothing to restore
+    assert not [e for e in desktop.log if e[0] in ("save", "copy")]
+    assert desktop.threads == []
+    assert desktop.clipboard == BEFORE
+
+
+def test_typing_gets_more_time_for_a_longer_text(desktop):
+    desktop.wm_class = XTERM
+    t.paste_text(TEXT)
+
+    assert desktop.timeouts[-1] == t.X_TIMEOUT_S + t.X_TYPE_S * len(TEXT)
+
+
+@pytest.mark.parametrize("text", [" first line\nls -la", " line\r"])
+def test_a_line_break_is_never_typed_into_a_terminal(desktop, text):
+    """Typed, it would be Return and run the line in a shell."""
+    desktop.wm_class = XTERM
+    t.paste_text(text)
+
+    assert not [e for e in desktop.log if e[0] == "run" and e[1][1] == "type"]
+    assert ("copy", text) in desktop.log
+
+
+@pytest.mark.parametrize(
+    "wm_class",
+    [
+        GNOME_TERMINAL,
+        FIREFOX,
+        b'WM_CLASS(STRING) = "xterm-like", "Lxterminal"\n',  # exact names only
+    ],
+)
+def test_other_windows_still_paste(desktop, wm_class):
+    desktop.wm_class = wm_class
+    t.paste_text(TEXT)
+
+    assert not [e for e in desktop.log if e[0] == "run" and e[1][1] == "type"]
+    assert len(desktop.keys()) == 1
+
+
+def test_typing_without_an_answer_from_x_raises(desktop):
+    desktop.wm_class = XTERM
+    desktop.hang = ("type",)
+    with pytest.raises(t.XTimeout):
+        t.paste_text(TEXT)

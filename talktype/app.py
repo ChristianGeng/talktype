@@ -1747,6 +1747,11 @@ def paste_now(text: str, restore_clipboard: bool, keep_on_failure: bool = True):
     restored as after a paste.
     """
     check_target()
+    if types_instead(target_window, text):
+        focus_window(target_window)
+        time.sleep(0.05)
+        type_text(text)
+        return
     # Save old clipboard: a restore still waiting holds it (#119)
     old_clipboard, pending = take_pending() if restore_clipboard else (None, None)
 
@@ -1878,6 +1883,34 @@ def schedule_restore(saved: str | None, delay: float, pasted: str | None = None)
                 pass
 
     threading.Thread(target=restore, daemon=True, name=CLIPBOARD_RESTORE_THREAD).start()
+
+
+# Terminals that paste on neither Ctrl+V nor Ctrl+Shift+V by default (#121):
+# xterm and urxvt paste with Shift+Insert, from PRIMARY in xterm and from
+# CLIPBOARD or PRIMARY in urxvt depending on its version and settings. So
+# paste_now() types into them instead, as the streaming route does.
+# Compared exactly with the WM_CLASS instance or class (lower case).
+TYPE_TERMINALS = frozenset({"xterm", "uxterm", "urxvt", "rxvt", "rxvt-unicode"})
+
+
+def types_instead(window, text: str) -> bool:
+    """True if paste_now() types text into window rather than pasting it.
+
+    Only into TYPE_TERMINALS, and only text without a line break: typed,
+    a line break is the Return key, which would run the line in a shell
+    (a paste arrives bracketed and runs nothing). Such text is pasted as
+    before and stays in the history for the re-paste key.
+    """
+    if SYSTEM != "Linux" or not window or "\n" in text or "\r" in text:
+        return False
+    return bool(TYPE_TERMINALS.intersection(window_classes(window)))
+
+
+def type_text(text: str):
+    """Type text into the focused window with xdotool, with a timeout
+    that grows with its length."""
+    x_run(["xdotool", "type", "--clearmodifiers", "--delay", "4", "--", text],
+          timeout=X_TIMEOUT_S + X_TYPE_S * len(text))
 
 
 # === Streaming ===
@@ -2288,8 +2321,7 @@ def stream_write(
     if route == "type-or-paste":
         route = "type" if text.isascii() else "paste"
     if route == "type" and SYSTEM == "Linux":
-        x_run(["xdotool", "type", "--clearmodifiers", "--delay", "4", "--", text],
-              timeout=X_TIMEOUT_S + X_TYPE_S * len(text))
+        type_text(text)
     else:
         # In paste mode the session restores the clipboard once at the end;
         # an occasional fallback paste restores it itself.
