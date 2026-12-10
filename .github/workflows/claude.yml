@@ -45,7 +45,7 @@ jobs:
         contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.review.author_association)) ||
       (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')) &&
         contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association))
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04  # as tests.yml: PortAudio 19.7 and its sound server
     permissions:
       contents: write
       pull-requests: write
@@ -68,7 +68,48 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 1
+      # What the tests need, as in tests.yml, so that Claude can run them
+      # (CLAUDE.md, "Testing") before it pushes.
+      - uses: astral-sh/setup-uv@v6
+      - name: System packages
+        run: sudo apt-get update && sudo apt-get install -y libportaudio2 xvfb emacs-nox sakura xdotool xclip x11-utils shellcheck
+      - name: Sound server
+        run: |
+          sudo apt-get install -y --no-install-recommends pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          pactl info
+      # uv and xvfb-run run code on the runner, where the token is, and the
+      # thread's text is in Claude's prompt: text from a stranger could steer
+      # them. So Claude gets them only on a thread that the owner, members,
+      # collaborators and the installed apps (bots) alone wrote; on any
+      # other it runs without them, as before.
+      - name: Trusted thread
+        id: trust
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          N: ${{ github.event.issue.number || github.event.pull_request.number }}
+          IS_PR: ${{ github.event.issue.pull_request && 'yes' || github.event.pull_request && 'yes' || '' }}
+        run: |
+          set -o pipefail
+          q='[.] | flatten | .[] | select(.user.type != "Bot") | .author_association'
+          {
+            gh api "repos/$GH_REPO/issues/$N" --jq "$q"
+            gh api --paginate "repos/$GH_REPO/issues/$N/comments" --jq "$q"
+            if [ -n "$IS_PR" ]; then
+              gh api --paginate "repos/$GH_REPO/pulls/$N/comments" --jq "$q"
+              gh api --paginate "repos/$GH_REPO/pulls/$N/reviews" --jq "$q"
+            fi
+          } > authors.txt
+          if grep -qvxE 'OWNER|MEMBER|COLLABORATOR' authors.txt; then
+            echo "::notice::Text by others in #$N: Claude runs without shell tools."
+            echo 'args=' >> "$GITHUB_OUTPUT"
+          else
+            echo 'args=--allowedTools "Bash(uv:*),Bash(xvfb-run:*),Bash(emacs:*),Bash(TALKTYPE_EXPECT_BEAUPY=*),Bash(TALKTYPE_REQUIRE_E2E=*),Bash(bash -n:*),Bash(shellcheck:*)"' >> "$GITHUB_OUTPUT"
+          fi
+          rm authors.txt
       - name: Run Claude
         uses: anthropics/claude-code-action@c0949c50a78c1ec8ce2647db36629b870e715d0c # v1.0.268
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          claude_args: ${{ steps.trust.outputs.args }}
