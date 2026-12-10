@@ -10,6 +10,7 @@ import argparse
 import os
 import subprocess
 import sys
+import threading
 from types import SimpleNamespace
 
 import numpy as np
@@ -46,6 +47,13 @@ class Desktop:
         self.run_error = None  # raised by every subprocess.run, if set
         self.returncode = 0
         self.threads = []
+        self.hang = ()  # xdotool subcommands or xprop that never answer
+        self.timeouts = []  # the timeout of every run and check_output
+
+    def answer(self, cmd, kw):
+        self.timeouts.append(kw.get("timeout"))
+        if cmd[0] == "xprop" and "xprop" in self.hang or cmd[1] in self.hang:
+            raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
 
     # pyperclip
     def copy(self, text):
@@ -59,6 +67,7 @@ class Desktop:
     # subprocess
     def run(self, cmd, **kw):
         self.log.append(("run", cmd))
+        self.answer(cmd, kw)
         if self.run_error:
             raise self.run_error
         if kw.get("check") and self.returncode:
@@ -67,6 +76,7 @@ class Desktop:
 
     def check_output(self, cmd, **kw):
         self.log.append(("check_output", cmd))
+        self.answer(cmd, kw)
         if isinstance(self.wm_class, Exception):
             raise self.wm_class
         return self.wm_class
@@ -346,6 +356,9 @@ class History:
     def add(self, text, raw=None):
         self.entries.append(text)
 
+    def get_last(self):
+        return self.entries[-1] if self.entries else None
+
 
 @pytest.mark.parametrize("tool", ["xclip", "xdotool"])
 def test_a_failed_final_paste_shows_failed_and_keeps_the_audio_for_retry(
@@ -372,3 +385,142 @@ def test_a_failed_final_paste_shows_failed_and_keeps_the_audio_for_retry(
     assert history.pending == b"RIFF"  # the retry key can paste it again
     assert history.entries == []
     assert t.state == t.State.IDLE
+
+
+# === an X server that doesn't answer (#117) ===
+
+
+def test_every_paste_call_has_a_timeout(desktop):
+    t.paste_text(TEXT)
+
+    assert len(desktop.timeouts) == 3  # windowactivate, xprop, key
+    assert set(desktop.timeouts) == {t.X_TIMEOUT_S}
+
+
+@pytest.mark.parametrize("hung", ["windowactivate", "xprop", "key"])
+def test_a_paste_without_an_answer_from_x_raises(desktop, hung):
+    """windowactivate: the window manager never confirmed, the focus may be
+    on another application. xprop: Ctrl+V or Ctrl+Shift+V would be a guess."""
+    desktop.hang = (hung,)
+    with pytest.raises(t.XTimeout):
+        t.paste_text(TEXT)
+
+    if hung != "key":
+        assert desktop.keys() == []
+    assert desktop.threads == []  # the text stays on the clipboard
+
+
+def test_a_paste_x_timed_out_does_not_block_the_next_one(desktop):
+    desktop.hang = ("windowactivate",)
+    with pytest.raises(t.XTimeout):
+        t.paste_text(TEXT)
+    desktop.hang = ()
+    desktop.now += 0.1  # within the debounce of the failed paste
+    t.paste_text(TEXT)
+
+    assert desktop.keys() == [paste_key("ctrl+shift+v")]
+
+
+@pytest.fixture
+def final(desktop, monkeypatch):
+    """The final paste of a dictation, with its history and statuses."""
+    history, shown = History(), []
+    config = argparse.Namespace(
+        api=None, final_engine="whisper", language="en", hotkey="f9"
+    )
+    monkeypatch.setattr(t, "config", config, raising=False)
+    monkeypatch.setattr(t, "history", history)
+    monkeypatch.setattr(t, "state", t.State.TRANSCRIBING)
+    monkeypatch.setattr(t, "replacer", replacements.Replacer({}))
+    monkeypatch.setattr(t, "transcribe", lambda audio, **kw: "hello world")
+    monkeypatch.setattr(
+        t, "show_status", lambda status, detail="": shown.append((status, detail))
+    )
+    beeps = []
+    monkeypatch.setattr(t, "beep_success", lambda: beeps.append("success"))
+    monkeypatch.setattr(t, "beep_error", lambda: beeps.append("error"))
+    monkeypatch.setattr(t, "set_terminal_title", lambda *a: None)
+    return SimpleNamespace(history=history, shown=shown, beeps=beeps)
+
+
+def test_a_final_paste_x_timed_out_keeps_the_text_for_the_re_paste_key(
+    desktop, final, monkeypatch
+):
+    wrote = []
+    monkeypatch.setattr(t.last_dictation, "wrote", lambda *a: wrote.append(a))
+    desktop.hang = ("windowactivate",)
+    t.transcribe_and_paste(np.zeros(t.SAMPLE_RATE, np.float32))
+
+    assert desktop.keys() == []
+    assert final.history.entries == ["hello world"]
+    assert final.history.pending is None  # the text is kept, not the audio
+    assert final.shown[0] == (
+        "⚠️ NOT WRITTEN",
+        "No answer from X; the text is in the history",
+    )
+    assert final.beeps == ["error"]
+    assert wrote == []  # the undo key has nothing to remove
+    assert t.state == t.State.IDLE
+
+
+def test_the_re_paste_key_survives_x_timing_out(desktop, final, monkeypatch):
+    final.history.get_last = lambda: "hello world"
+    monkeypatch.setattr(t, "state", t.State.IDLE)
+    monkeypatch.setattr(t, "active_window", lambda: WINDOW)
+    desktop.hang = ("windowactivate",)
+    t.create_recovery_handler("f11")("f11")  # no exception into the key listener
+
+    assert desktop.keys() == []
+    assert final.shown == [
+        ("⚠️ NOT WRITTEN", "No answer from X; the text is in the history")
+    ]
+    assert final.beeps == ["error"]
+
+
+def test_a_retry_x_timed_out_keeps_the_text_for_the_re_paste_key(
+    desktop, final, monkeypatch
+):
+    final.history.get_pending_audio = lambda: final.history.pending
+    monkeypatch.setattr(t, "state", t.State.IDLE)
+    monkeypatch.setattr(t, "active_window", lambda: WINDOW)
+    monkeypatch.setattr(t, "uses_api_after_stop", lambda: True)
+    monkeypatch.setattr(t, "transcribe_api", lambda wav, kind: "hello world")
+    monkeypatch.setattr(t, "threading", threading)  # the retry's own thread
+    desktop.hang = ("windowactivate",)
+    t.create_retry_handler("scroll_lock")("scroll_lock").join(5)
+
+    assert desktop.keys() == []
+    assert final.history.entries == ["hello world"]
+    assert final.history.pending == b"RIFF"  # kept, in case the history can't store it
+    assert final.shown[-1] == (
+        "⚠️ NOT WRITTEN",
+        "No answer from X; the text is in the history",
+    )
+    assert t.state == t.State.IDLE
+
+
+def test_a_streamed_chunk_x_timed_out_gets_the_clipboard_back(desktop):
+    """A one-off paste of a streamed chunk (type-or-paste): the history has
+    the text, so the user's clipboard comes back as after a paste."""
+    desktop.hang = ("windowactivate",)
+    with pytest.raises(t.XTimeout):
+        t.paste_text(TEXT, debounce=False, keep_on_failure=False)
+
+    assert desktop.keys() == []
+    assert desktop.restore()[-1] == ("copy", BEFORE)
+    assert desktop.clipboard == BEFORE
+
+
+def test_retries_x_timed_out_add_the_text_once(desktop, final, monkeypatch):
+    final.history.get_pending_audio = lambda: final.history.pending
+    monkeypatch.setattr(t, "state", t.State.IDLE)
+    monkeypatch.setattr(t, "active_window", lambda: WINDOW)
+    monkeypatch.setattr(t, "uses_api_after_stop", lambda: True)
+    monkeypatch.setattr(t, "transcribe_api", lambda wav, kind: "hello world")
+    monkeypatch.setattr(t, "threading", threading)
+    desktop.hang = ("windowactivate",)
+    for _ in range(3):  # X still stuck: the user presses retry again
+        t.create_retry_handler("scroll_lock")("scroll_lock").join(5)
+
+    assert final.history.entries == ["hello world"]
+    assert final.history.pending == b"RIFF"

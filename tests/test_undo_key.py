@@ -75,7 +75,7 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(t, "config", config, raising=False)
     monkeypatch.setattr(t, "state", t.State.IDLE)
     monkeypatch.setattr(t, "last_dictation", t.undo.LastDictation())
-    monkeypatch.setattr(t, "get_active_window", lambda: X_WINDOW)
+    monkeypatch.setattr(t, "active_window", lambda: X_WINDOW)
     monkeypatch.setattr(t, "audio_chunks", [])
     monkeypatch.setattr(t.sd, "InputStream", FakeStream)
     for ui in ("beep_start", "set_terminal_title", "show_status"):
@@ -402,3 +402,18 @@ def test_emacs_refusals_come_back_as_values(monkeypatch, stdout, expected):
     monkeypatch.setattr(t, "emacsclient", emacsclient)
     assert t.emacs_undo_last("hi") == expected
     assert calls[0].startswith("(condition-case err") and "(user-error " in calls[0]
+
+
+def test_an_x_server_without_an_answer_refuses_the_undo(monkeypatch, env, capsys):
+    """#117: the undo thread must not die with XTimeout from a window helper."""
+    dictate(monkeypatch, "kitty", [" eins"])
+
+    def hanging(*args, **kwargs):
+        raise t.XTimeout("xprop _NET_WM_PID: no answer in 2 s")
+
+    monkeypatch.setattr(t, "kitty_window", hanging)
+    press_undo()
+    assert not any(c[-1].startswith("\x7f") for c in calls(env.kitten))
+    out = capsys.readouterr().out
+    assert "[undo] failed, not retried: xprop _NET_WM_PID: no answer in 2 s" in out
+    assert env.beeps == ["error"]

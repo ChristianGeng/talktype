@@ -458,6 +458,22 @@ The final (non-streamed) text is pasted through the clipboard, with
 Ctrl+Shift+V in terminals and Ctrl+V elsewhere (`is_terminal_window()`).
 Linux uses xdotool / xclip; Windows and macOS use pyautogui.
 
+Every xdotool and xprop call goes through `x_output()` / `x_run()`, with
+`X_TIMEOUT_S` (#117). Running out raises `XTimeout`, which the window
+helpers pass on instead of a harmless-looking answer (no PID, no
+terminal, focus unknown): `choose_route()` then picks "none" (latched
+for the recording, also by Deepgram's tail-only results),
+`focus_left()` raises it too, `write()` stops the recording like `FocusLeft`,
+and the final, re-paste and retry pastes keep the text in the history
+(`report_unpasted()`); the undo key refuses. Other failures keep their
+defaults. The record, re-paste and retry keys take their window with
+`take_target()`: a timeout there sets `target_lost`, and `check_target()`
+makes `choose_route()` (but not the emacs mode, which needs no window)
+and `paste_now()` refuse as for `XTimeout`.
+`tests/test_window_helpers.py` fails on an xdotool or xprop
+argv that isn't passed to one of the two. The `kitten @` calls have
+timeouts of their own (2 s, `UNDO_TIMEOUT_S` for the undo key).
+
 ## Configuration
 
 `~/.config/talktype/config.yaml`, written by the setup wizard. Command-line

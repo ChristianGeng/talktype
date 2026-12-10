@@ -9,6 +9,8 @@ the other terminals are their known WM_CLASS values in xprop's format.
 
 import argparse
 import os
+import pathlib
+import re
 import subprocess
 from types import SimpleNamespace
 
@@ -347,3 +349,250 @@ def test_helpers_given_no_window(calls):
     assert t.window_is_kitty(None) is False
     assert t.window_pid(None) is None
     assert calls == []
+
+
+# === an X server that doesn't answer (#117) ===
+
+
+@pytest.mark.parametrize(
+    "helper",
+    [
+        t.get_active_window,
+        lambda: t.focus_window(WINDOW),
+        lambda: t.is_terminal_window(WINDOW),
+        lambda: t.window_classes(WINDOW),
+        lambda: t.window_is_kitty(WINDOW),
+        lambda: t.window_is_emacs(WINDOW),
+        lambda: t.window_pid(WINDOW),
+        lambda: t.focus_left(WINDOW),
+    ],
+    ids=[
+        "get_active_window",
+        "focus_window",
+        "is_terminal_window",
+        "window_classes",
+        "window_is_kitty",
+        "window_is_emacs",
+        "window_pid",
+        "focus_left",
+    ],
+)
+def test_every_x_call_has_a_timeout(calls, helper):
+    """A hung X server or a window manager that never confirms
+    windowactivate --sync must not block the caller for good."""
+    helper()
+    assert calls
+    assert all(kw.get("timeout") == t.X_TIMEOUT_S for _, kw in calls)
+
+
+@pytest.mark.parametrize(
+    "helper",
+    [
+        t.is_terminal_window,
+        t.window_classes,
+        t.window_is_kitty,
+        t.window_is_emacs,
+        t.window_pid,
+    ],
+    ids=[
+        "is_terminal_window",
+        "window_classes",
+        "window_is_kitty",
+        "window_is_emacs",
+        "window_pid",
+    ],
+)
+def test_a_hung_xprop_is_no_harmless_answer(monkeypatch, linux, helper):
+    """Not "no terminal", "no PID" or "no Emacs": the caller must not guess."""
+    xprop(monkeypatch, hanging)
+    with pytest.raises(t.XTimeout):
+        helper(WINDOW)
+
+
+def test_kitty_socket_raises_when_xprop_hangs(monkeypatch, linux):
+    xprop(monkeypatch, hanging)
+    monkeypatch.setattr(t, "target_window", WINDOW)
+    monkeypatch.setattr(
+        t,
+        "config",
+        argparse.Namespace(kitty_socket="unix:/run/kitty-{kitty_pid}.sock"),
+        raising=False,
+    )
+    with pytest.raises(t.XTimeout):
+        t.kitty_socket()  # not kitty-None.sock
+
+
+def test_no_active_window_when_xdotool_hangs(monkeypatch, linux):
+    xprop(monkeypatch, hanging)
+    assert t.get_active_window() is None
+
+
+def test_focus_left_raises_when_xdotool_hangs(monkeypatch, linux):
+    """Unknown because xdotool can't tell (no EWMH) is not left; unknown
+    because it doesn't answer stops the keys, reported as X hanging."""
+    xprop(monkeypatch, hanging)
+    with pytest.raises(t.XTimeout):
+        t.focus_left(WINDOW)
+
+
+def test_focus_window_raises_when_the_window_manager_never_confirms(
+    monkeypatch, linux
+):
+    monkeypatch.setattr(t.subprocess, "run", hanging)
+    with pytest.raises(t.XTimeout):
+        t.focus_window(WINDOW)
+
+
+@pytest.fixture
+def auto_route(monkeypatch, linux):
+    monkeypatch.setattr(t, "show_status", lambda *a: None)
+    monkeypatch.setattr(t, "target_window", WINDOW)
+    monkeypatch.setattr(
+        t,
+        "config",
+        argparse.Namespace(
+            stream_output="auto",
+            kitten="kitten",
+            kitty_socket="unix:@kitty",
+            emacs_socket=None,
+        ),
+        raising=False,
+    )
+    monkeypatch.setattr(t, "emacs_server_pid", lambda: 1980726)
+    monkeypatch.setattr(t, "kitty_reachable", lambda: True)
+
+
+def test_no_route_when_xprop_hangs(auto_route, monkeypatch, capsys):
+    xprop(monkeypatch, hanging)
+    shown = []
+    monkeypatch.setattr(t, "show_status", lambda *a: shown.append(a))
+    assert t.choose_route() == "none"
+    # while recording, not only at the stop: a later result shows no TYPING
+    assert shown == [("⚠️ X11", "No answer from X; the text is in the history")]
+    assert "[stream] xprop WM_CLASS: no answer in 2 s; writing nothing" in capsys.readouterr().out
+
+
+def test_an_emacs_frame_without_its_pid_in_time_gets_no_route(
+    auto_route, monkeypatch
+):
+    """Not the emacs route, which takes a missing PID as the server's own
+    frame (it may be another Emacs), and not keys, which are commands there."""
+
+    def answer(cmd, **kw):
+        if cmd[-1] == "_NET_WM_PID":
+            hanging(cmd, **kw)
+        return EMACS
+
+    xprop(monkeypatch, answer)
+    assert t.choose_route() == "none"
+
+
+@pytest.mark.parametrize(
+    "output, route",
+    [(EMACS, "emacs"), (GNOME_TERMINAL, "terminal-paste"), (XTERM, "type-or-paste")],
+)
+def test_routes_with_xprop_answering(auto_route, monkeypatch, output, route):
+    xprop(monkeypatch, lambda cmd, **kw: PID if cmd[-1] == "_NET_WM_PID" else output)
+    assert t.choose_route() == route
+
+
+def test_no_x_call_bypasses_the_timeout():
+    """Every xdotool and xprop argv goes to x_output() or x_run(), so a new
+    call can't block for good unnoticed (the helpers' tests cover only the
+    helpers)."""
+    source = pathlib.Path(t.__file__).read_text(encoding="utf-8")
+    calls = re.findall(r"^.*\[\s*\"(?:xdotool|xprop)\".*$", source, re.M)
+    assert calls  # the pattern still finds them
+    bare = [line.strip() for line in calls if not re.search(r"\bx_(output|run)\(", line)]
+    assert bare == []
+
+
+@pytest.mark.parametrize("socket", [None, 3])
+def test_a_kitty_socket_that_is_no_text_is_still_unreachable(monkeypatch, linux, socket):
+    """Only XTimeout passes through; a bad kitty_socket stays "no kitty"."""
+    monkeypatch.setattr(
+        t, "config", argparse.Namespace(kitten="kitten", kitty_socket=socket), raising=False
+    )
+    assert t.kitty_reachable() is False
+    assert t.kitty_focused_window() == {}
+
+
+def test_kitty_reachable_passes_an_x_timeout_on(monkeypatch, linux):
+    xprop(monkeypatch, hanging)
+    monkeypatch.setattr(t, "target_window", WINDOW)
+    monkeypatch.setattr(
+        t,
+        "config",
+        argparse.Namespace(kitten="kitten", kitty_socket="unix:/run/kitty-{kitty_pid}.sock"),
+        raising=False,
+    )
+    with pytest.raises(t.XTimeout):
+        t.kitty_reachable()
+    with pytest.raises(t.XTimeout):
+        t.kitty_focused_window()
+
+
+# === the window taken when the recording starts ===
+
+
+@pytest.fixture
+def lost(monkeypatch, linux):
+    monkeypatch.setattr(t, "show_status", lambda *a: None)
+    monkeypatch.setattr(t, "target_window", None)
+    monkeypatch.setattr(t, "target_lost", False)
+    xprop(monkeypatch, hanging)
+    t.take_target()
+
+
+def test_take_target_tells_a_timeout_from_no_window(monkeypatch, linux):
+    xprop(monkeypatch, hanging)
+    t.take_target()
+    assert (t.target_window, t.target_lost) == (None, True)
+    xprop(monkeypatch, missing)  # no xdotool, or no EWMH
+    t.take_target()
+    assert (t.target_window, t.target_lost) == (None, False)
+    xprop(monkeypatch, ACTIVE)
+    t.take_target()
+    assert (t.target_window, t.target_lost) == (WINDOW, False)
+
+
+@pytest.mark.parametrize("mode", ["auto", "type", "paste", "kitty"])
+def test_no_route_by_keys_when_the_window_was_lost(lost, monkeypatch, mode):
+    monkeypatch.setattr(
+        t,
+        "config",
+        argparse.Namespace(stream_output=mode, kitten="kitten", kitty_socket="unix:@kitty",
+                           emacs_socket=None),
+        raising=False,
+    )
+    monkeypatch.setattr(t, "emacs_targeted", lambda: False)
+    assert t.choose_route() == "none"
+
+
+def test_the_emacs_route_needs_no_window(lost, monkeypatch):
+    monkeypatch.setattr(t, "config", argparse.Namespace(stream_output="emacs"), raising=False)
+    monkeypatch.setattr(t, "emacs_server_pid", lambda: 42)
+    assert t.choose_route() == "emacs"
+
+
+def test_no_paste_when_the_window_was_lost(lost, monkeypatch):
+    copied = []
+    monkeypatch.setattr(t.pyperclip, "copy", copied.append)
+    monkeypatch.setattr(t, "_last_paste_time", 0.0)
+    with pytest.raises(t.XTimeout):
+        t.paste_text(" hello")
+    assert copied == []
+
+
+def test_kitty_window_raises_when_xdotool_hangs(monkeypatch, linux):
+    """A pane pinned (or an undo compared) with the X window unknown would
+    write without knowing the focus, and never match after X recovers."""
+    xprop(monkeypatch, hanging)
+    monkeypatch.setattr(
+        t, "config", argparse.Namespace(kitten="kitten"), raising=False
+    )
+    monkeypatch.setattr(t, "kitty_focused_window", lambda socket, timeout: {"id": 9})
+    with pytest.raises(t.XTimeout):
+        t.kitty_window("unix:@kitty")
+    xprop(monkeypatch, missing)  # no EWMH: unknown, but no timeout
+    assert t.kitty_window("unix:@kitty") == (None, "unix:@kitty", 9)

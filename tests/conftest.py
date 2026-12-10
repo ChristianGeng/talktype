@@ -1,5 +1,6 @@
 """Settings for every test."""
 
+import sys
 import threading
 
 import pytest
@@ -42,3 +43,12 @@ def clipboard_restores_finish(monkeypatch):
         if thread.name == CLIPBOARD_RESTORE_THREAD:
             thread.join(5)
             assert not thread.is_alive(), "a clipboard restore is still waiting"
+
+
+@pytest.fixture(autouse=True)
+def no_lost_window(monkeypatch):
+    """target_lost (#117) left set by one test would make every later
+    paste and route refuse. monkeypatch puts it back after each test."""
+    app = sys.modules.get("talktype.app")
+    if app is not None:
+        monkeypatch.setattr(app, "target_lost", False)

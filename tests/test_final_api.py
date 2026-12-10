@@ -93,7 +93,7 @@ def test_retry_goes_to_the_api(run, api, env, monkeypatch):  # noqa: F811
     result = run(LOUD)  # kept for retry
     api.answer = "second try"
     monkeypatch.setattr(t, "state", t.State.IDLE)
-    monkeypatch.setattr(t, "get_active_window", lambda: None)
+    monkeypatch.setattr(t, "active_window", lambda: None)
     t.create_retry_handler("scroll_lock")("scroll_lock").join(5)
     assert len(api.requests) == 2
     assert env.pasted == [" second try"]
@@ -234,7 +234,7 @@ def test_retry_runs_off_the_key_listener_and_keeps_talktype_busy(
 
     monkeypatch.setattr(t.requests, "post", slow)
     monkeypatch.setattr(t, "state", t.State.IDLE)
-    monkeypatch.setattr(t, "get_active_window", lambda: None)
+    monkeypatch.setattr(t, "active_window", lambda: None)
     handler = t.create_retry_handler("scroll_lock")
     thread = handler("scroll_lock")  # returns at once
     assert started.wait(5)
@@ -305,7 +305,7 @@ def test_an_empty_api_retry_keeps_the_recording(run, api, env, monkeypatch):  # 
     api.answer = ""
     result = run(LOUD)
     monkeypatch.setattr(t, "state", t.State.IDLE)
-    monkeypatch.setattr(t, "get_active_window", lambda: None)
+    monkeypatch.setattr(t, "active_window", lambda: None)
     t.create_retry_handler("scroll_lock")("scroll_lock").join(5)
     assert len(api.requests) == 2
     assert result.history.pending is not None
@@ -362,7 +362,7 @@ def test_the_rescue_goes_back_to_the_window_the_recording_started_in(
     # Devin Review on #92: keystrokes go wherever the focus moved meanwhile.
     order = []
     monkeypatch.setattr(t, "target_window", b"0x1")
-    monkeypatch.setattr(t, "get_active_window", lambda: b"0x2")
+    monkeypatch.setattr(t, "active_window", lambda: b"0x2")
     watch_output(monkeypatch, order)
     run(LOUD)
     assert order[:2] == [("focus", b"0x1"), ("write", " hello from the API")]
@@ -382,7 +382,7 @@ def streamed(api, env, monkeypatch, route, active):
     )
     monkeypatch.setattr(t, "history", PendingHistory())
     monkeypatch.setattr(t, "target_window", b"0x1")
-    monkeypatch.setattr(t, "get_active_window", lambda: active)
+    monkeypatch.setattr(t, "active_window", lambda: active)
     add_audio(seconds=1.5)
     session = t.StreamingSession()
     wait_for(lambda: len(session.typed) >= 2)
@@ -496,7 +496,7 @@ def test_the_rescue_decides_the_focus_by_the_window(
         }
 
     monkeypatch.setattr(t, "target_window", window)
-    monkeypatch.setattr(t, "get_active_window", lambda: focus["active"])
+    monkeypatch.setattr(t, "active_window", lambda: focus["active"])
     monkeypatch.setattr(t, "focus_window", focus_window)
     monkeypatch.setattr(t, "choose_route", REAL_CHOOSE_ROUTE)
     monkeypatch.setattr(t, "kitty_window", REAL_KITTY_WINDOW)

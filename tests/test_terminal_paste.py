@@ -7,6 +7,7 @@ tests/test_terminal_paste_e2e.py pastes into a real VTE terminal.
 
 import argparse
 import os
+import subprocess
 import time
 from types import SimpleNamespace
 from typing import ClassVar
@@ -76,7 +77,7 @@ def terminal(monkeypatch, events):
     monkeypatch.setattr(t, "config", config, raising=False)
     monkeypatch.setattr(t, "SYSTEM", "Linux")
     monkeypatch.setattr(t, "target_window", b"0x1")
-    monkeypatch.setattr(t, "get_active_window", lambda: t.target_window)
+    monkeypatch.setattr(t, "active_window", lambda: t.target_window)
     monkeypatch.setattr(t, "emacs_targeted", lambda: False)
     monkeypatch.setattr(t, "window_is_kitty", lambda w: False)
     monkeypatch.setattr(
@@ -291,7 +292,7 @@ def test_focus_leaving_the_terminal_stops_the_recording(terminal, monkeypatch, c
     focus = [b"0x1"]
     statuses = []
     saved = []
-    monkeypatch.setattr(t, "get_active_window", lambda: focus[0])
+    monkeypatch.setattr(t, "active_window", lambda: focus[0])
     monkeypatch.setattr(t, "show_status", lambda *a: statuses.append(a))
     monkeypatch.setattr(
         t,
@@ -326,7 +327,7 @@ def test_focus_leaving_the_terminal_stops_the_recording(terminal, monkeypatch, c
 
 def test_streaming_session_stops_when_focus_leaves(terminal, monkeypatch):
     focus = [b"0x1"]
-    monkeypatch.setattr(t, "get_active_window", lambda: focus[0])
+    monkeypatch.setattr(t, "active_window", lambda: focus[0])
     session = t.StreamingSession()
     session.write(" eins")
     focus[0] = b"0x2"
@@ -339,7 +340,7 @@ def test_streaming_session_stops_when_focus_leaves(terminal, monkeypatch):
 
 
 def test_unknown_focus_keeps_pasting(terminal, monkeypatch):
-    monkeypatch.setattr(t, "get_active_window", lambda: None)  # e.g. no EWMH
+    monkeypatch.setattr(t, "active_window", lambda: None)  # e.g. no EWMH
     session = t.StreamingSession()
     session.write(" eins")
     session.write(" zwei")
@@ -360,7 +361,7 @@ def test_stream_output_help_describes_terminal_paste(monkeypatch, capsys):
 
 def test_focus_leaving_between_copy_and_keys_sends_no_keys(terminal, monkeypatch):
     focus = [b"0x1"]
-    monkeypatch.setattr(t, "get_active_window", lambda: focus[0])
+    monkeypatch.setattr(t, "active_window", lambda: focus[0])
 
     copy = t.pyperclip.copy
 
@@ -375,3 +376,134 @@ def test_focus_leaving_between_copy_and_keys_sends_no_keys(terminal, monkeypatch
     assert session.route == "none"
     assert ("copy", " eins") in terminal
     assert ("run", CTRL_SHIFT_V) not in terminal
+
+
+# === an X server that doesn't answer (#117) ===
+
+
+def test_x_timing_out_stops_the_writing(terminal, monkeypatch, capsys):
+    """A chunk may be half typed and the window is unknown: like the focus
+    leaving, nothing more is written; the history keeps the text."""
+    statuses = []
+    monkeypatch.setattr(t, "show_status", lambda *a: statuses.append(a))
+
+    def hanging(cmd, **kw):
+        terminal.append(("run", cmd))
+        raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+
+    monkeypatch.setattr(t.subprocess, "run", hanging)
+    session = t.StreamingSession()
+    session.write(" eins")
+    session.write(" zwei")
+    session.stop()
+    assert session.route == "none"
+    assert terminal.count(("run", CTRL_SHIFT_V)) == 1  # nothing after it
+    assert statuses == [("⚠️ X11", "No answer from X; the text is in the history")]
+    out = capsys.readouterr().out
+    assert out.count("[stream] xdotool key: no answer in 2 s; stopped writing") == 1
+
+
+def test_a_route_x_timed_out_writes_nothing(terminal, monkeypatch):
+    def hanging(window):
+        raise t.XTimeout("xprop -id: no answer in 2 s")
+
+    monkeypatch.setattr(t, "window_classes", hanging)
+    session = t.StreamingSession()
+    session.write(" eins")
+    session.stop()
+    assert session.route == "none"
+    assert not [e for e in terminal if e[0] in ("run", "paste_text")]
+
+
+def test_typing_gets_time_for_every_character(terminal, monkeypatch):
+    t.config.stream_output = "type"
+    timeouts = []
+    monkeypatch.setattr(
+        t.subprocess, "run", lambda cmd, **kw: timeouts.append((cmd[1], kw["timeout"]))
+    )
+    session = t.StreamingSession()
+    session.write(" " + "x" * 499)
+    session.stop()
+    assert timeouts == [("type", pytest.approx(t.X_TIMEOUT_S + 500 * t.X_TYPE_S))]
+
+
+def test_a_late_refocus_x_timed_out_stops_the_writing(terminal, monkeypatch):
+    """After the final pass the first write gives the focus back; a window
+    manager that never confirms ends the writing, no keys go out."""
+    t.config.stream_output = "type"
+    statuses = []
+    monkeypatch.setattr(t, "show_status", lambda *a: statuses.append(a))
+    monkeypatch.setattr(t, "active_window", lambda: b"0x2")  # the user moved on
+
+    def run(cmd, **kw):
+        terminal.append(("run", cmd))
+        if cmd[1] == "windowactivate":
+            raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+
+    monkeypatch.setattr(t.subprocess, "run", run)
+    session = t.StreamingSession()
+    session.write(" eins")
+    session.late = True
+    session.write(" zwei")
+    session.stop()
+    assert session.route == "none"
+    ran = [e[1][1] for e in terminal if e[0] == "run"]
+    assert ran == ["type", "windowactivate"]  # " zwei" never typed
+    assert statuses == [("⚠️ X11", "No answer from X; the text is in the history")]
+
+
+def test_the_x11_status_is_not_overwritten_by_typing(terminal, monkeypatch):
+    """The paster loops of Nemotron and the cloud sessions showed TYPING
+    right after write() stopped, for every later chunk."""
+    statuses = []
+    monkeypatch.setattr(t, "show_status", lambda *a: statuses.append(a[0]))
+
+    def hanging(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+
+    monkeypatch.setattr(t.subprocess, "run", hanging)
+    monkeypatch.setattr(t.NemotronSession, "_run", lambda self: None)  # no model
+    session = t.NemotronSession()  # its own paster thread writes the queue
+    session._queue.put(" eins")
+    session._queue.put(" zwei")
+    session._queue.put(None)
+    session._paster.join(5)
+    assert session.route == "none"
+    assert statuses == ["⚠️ X11"]
+
+
+def test_xdotool_hanging_on_the_focus_check_says_x11_not_focus(terminal, monkeypatch):
+    statuses = []
+    monkeypatch.setattr(t, "show_status", lambda *a: statuses.append(a[0]))
+
+    def hanging():
+        raise t.XTimeout("xdotool getactivewindow: no answer in 2 s")
+
+    monkeypatch.setattr(t, "active_window", hanging)
+    session = t.StreamingSession()
+    session.write(" eins")
+    session.stop()
+    assert session.route == "none"
+    assert terminal.count(("run", CTRL_SHIFT_V)) == 0
+    assert statuses == ["⚠️ X11"]
+
+
+def test_a_late_focus_query_x_timed_out_stops_the_writing(terminal, monkeypatch):
+    """refocus() must not read a timed-out query as "some other window" and
+    write after a windowactivate that fails fast (no EWMH)."""
+    t.config.stream_output = "type"
+    statuses = []
+    monkeypatch.setattr(t, "show_status", lambda *a: statuses.append(a[0]))
+    session = t.StreamingSession()
+    session.write(" eins")
+
+    def hanging():
+        raise t.XTimeout("xdotool getactivewindow: no answer in 2 s")
+
+    monkeypatch.setattr(t, "active_window", hanging)
+    session.late = True
+    session.write(" zwei")
+    session.stop()
+    assert session.route == "none"
+    assert [e[1][1] for e in terminal if e[0] == "run"] == ["type"]  # only " eins"
+    assert statuses == ["⚠️ X11"]
