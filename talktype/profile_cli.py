@@ -200,6 +200,9 @@ def language_text(info: dict) -> str:
 def set_language(directory: Path, value: str) -> dict:
     """Store `value` (a code, auto, or none to remove the override) once
     the engines of the active profile take it; the language info after."""
+    if value.strip().lower() in ("use", "list", "language"):
+        # A slip for `use NAME`; as three letters it would pass as a code.
+        raise SwitchError(f"not a language: {value!r}; talktype-profile language CODE")
     if value.strip().lower() in languages.CLEAR:
         try:
             languages.clear(directory)
@@ -399,7 +402,8 @@ def parser() -> argparse.ArgumentParser:
         "--json",
         action="store_true",
         help="list as JSON: active, state, profiles, groups, language; "
-        "with language: language, override, choices, only, engines, notes",
+        "with language: language, override, choices, only, engines, notes, "
+        "stale, or error; after a set also restart",
     )
     p.add_argument(
         "--no-restart",

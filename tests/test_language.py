@@ -525,3 +525,17 @@ def test_describe_names_the_engines_that_lack_the_language():
     assert language.describe(config, "yue")["stale"] == ["Nemotron"]
     assert language.describe(config, "de")["stale"] == []
     assert language.describe(config, "auto")["stale"] == []
+
+
+def test_a_language_that_is_not_text_is_an_error_not_auto(home, capsys):
+    # Local Devin review on #144: language: 5 crashes TalkType.
+    (home / "config.yaml").write_text("transcription:\n  language: 5\n")
+    assert profile_cli.main(["language"], run=Systemctl()) == 1
+    assert "transcription.language must be text" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("word", ["use", "list", "language"])
+def test_command_words_are_no_language(home, capsys, word):
+    assert profile_cli.main(["language", word], run=Systemctl()) == 1
+    assert "not a language" in capsys.readouterr().err
+    assert language.read(home) is None
