@@ -272,7 +272,11 @@ loads neither pynput, sounddevice nor X11
   section (balance keys, `low_balance`), `balances` and `low_balances`
   query `talktype/balance.py` (Deepgram's projects and balances with a
   `billing:read` key, ElevenLabs' subscription; OpenAI and Mistral are
-  console only), `warn_at_start` in a thread of its own; `main` is the
+  console only), `warn_at_start` in a thread of its own;
+  `unused_providers` (#159) names the providers the profiles use
+  (`profile_cli.available`, each merged over config.yaml without the
+  active profile or language file) with no usage in the listed days and
+  no balance line, never `local` (`--json`: `unused`); `main` is the
   `talktype-usage` command, which reads config and profile itself, as
   profile_cli does, without the app. In `talktype/app.py`,
   `record_usage` writes a record and never fails the dictation:

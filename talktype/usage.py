@@ -562,6 +562,8 @@ def unused_providers(
 
     directory = directory or config_dir()
     try:
+        # Deliberately without the active profile and language file: each
+        # profile is merged on top of config.yaml alone, as when it is used.
         base = load_config(directory, profile="none")
     except ValueError:
         return {}

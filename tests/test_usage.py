@@ -556,7 +556,7 @@ def test_used_providers_are_not_named(home, usage_file_of_the_test, capsys):
     usage.main(["--no-balance"], today=TODAY)
     out = capsys.readouterr().out
     assert "Not used in this period: openai (openai)" in out
-    assert "mistral (" not in out
+    assert out.rstrip().endswith("Not used in this period: openai (openai)")
 
 
 def test_a_provider_with_a_balance_line_is_not_named(home, capsys):
@@ -576,6 +576,13 @@ def test_an_unparsable_profile_is_skipped(home, capsys):
     out = capsys.readouterr().out
     assert "Not used in this period: mistral (mistral)" in out
     assert "broken" not in out
+
+
+def test_usage_before_the_listed_days_counts_as_unused(home, usage_file_of_the_test, capsys):
+    write_profile(home, "mistral", MISTRAL)
+    usage.append(rec(provider="mistral", time="2026-11-01T10:00:00+01:00"))
+    usage.main(["--no-balance", "--days", "1"], today=TODAY)
+    assert "Not used in this period: mistral (mistral)" in capsys.readouterr().out
 
 
 def test_local_engines_are_never_named(home, capsys):
