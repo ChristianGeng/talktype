@@ -75,12 +75,16 @@ def chosen_by(entry: capabilities.Capability) -> str:
 
 
 def local_here(entry: capabilities.Capability) -> bool:
-    """Whether the same API on this machine (its URL's host localhost)
-    is local and free, as capabilities.for_api has it."""
-    if entry.name not in API_URLS:
+    """Whether the same API or stream URL on this machine (its host
+    127.0.0.1) is local and free, as capabilities has it."""
+    if entry.name in capabilities.STREAM_URLS:  # a stream URL on this machine
+        key, _ = capabilities.STREAM_URLS[entry.name]
+        here = capabilities.entry(entry.name, {key: "ws://127.0.0.1:8000/"})
+    elif entry.name in API_URLS:
+        url = urllib.parse.urlsplit(API_URLS[entry.name])._replace(netloc="127.0.0.1")
+        here = capabilities.for_api(url.geturl())
+    else:
         return False
-    url = urllib.parse.urlsplit(API_URLS[entry.name])._replace(netloc="127.0.0.1")
-    here = capabilities.for_api(url.geturl())
     return here.name == entry.name and here.location == "local"
 
 

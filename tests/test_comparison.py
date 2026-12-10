@@ -53,6 +53,8 @@ def test_output_and_audio():
     assert cell("Mistral API", "Output") == "after stop"
     assert cell("Parakeet", "Audio") == "local"
     assert cell("OpenAI API", "Audio") == "cloud"
+    # A stream URL on this machine is local too (capabilities.entry).
+    assert cell("Deepgram Nova-3", "Audio") == "cloud; local at localhost"
     # The same API on this machine is local and free (capabilities.for_api).
     assert cell("Whisper API server", "Audio") == "cloud; local at localhost"
     assert cell("OpenAI-compatible API", "Audio") == "cloud; local at localhost"
@@ -90,7 +92,9 @@ PRICE = f"USD per minute ({capabilities.PRICE_DATE})"
 
 def test_prices():
     assert cell("Nemotron", PRICE) == "free"
-    assert cell("Deepgram Nova-3", PRICE) == "$0.0048 (`nova-3`), $0.0058 with `multi`"
+    assert cell("Deepgram Nova-3", PRICE) == (
+        "$0.0048 (`nova-3`), $0.0058 with `multi`; free at localhost"
+    )
     # The default model first, then the others.
     assert cell("OpenAI Realtime", PRICE).startswith(
         "$0.003 (`gpt-4o-mini-transcribe`); `gpt-4o-transcribe` $0.006"

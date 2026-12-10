@@ -150,6 +150,13 @@ def test_links_from_providers_md_to_the_readme_reach_a_heading():
     assert set(links) <= anchors, set(links) - anchors
 
 
+def test_links_within_the_readme_reach_a_heading():
+    anchors = {slug(h) for h in re.findall(r"^#+ (.+)$", README, re.M)}
+    links = set(re.findall(r"\]\(#([^)]+)\)", README))
+    assert {"choosing-an-engine", "usage-and-cost", "api-key"} <= links
+    assert links <= anchors, links - anchors
+
+
 def test_the_readme_links_providers_md():
     assert "(docs/providers.md)" in README
     assert (ROOT / "docs/providers.md").exists()

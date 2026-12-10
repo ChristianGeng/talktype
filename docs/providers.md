@@ -28,8 +28,8 @@ key.
 
 NVIDIA's cache-aware streaming model: each 560 ms chunk is decoded once
 and its words are typed at once, never revised. The first word appears
-about 1.6-2.7 s after you start and nothing is left to wait for after
-you stop. It takes 27 languages (`language: de`, or none to detect),
+about 1.6-2.7 s after you start; after you stop only the last chunk
+is left (up to about 0.3 s). It takes 27 languages (`language: de`, or none to detect),
 writes fillers such as "uh" and always punctuates. Extras `local` and `nemotron`
 (model about 790 MB, downloaded on first use).
 
@@ -52,7 +52,8 @@ number ("twenty" may become "twenty two").
 
 NVIDIA Parakeet TDT 0.6B v3, an offline model: TalkType transcribes the
 growing recording again every `stream_interval` and types a word once
-two passes agree, about 1-2 s behind (more on a slow CPU); in Emacs the
+two passes agree: the first word takes a few seconds, later words trail
+about 1-2 s (numbers in [Parakeet](../README.md#parakeet)); in Emacs the
 unsettled words show dimmed. Extras `local` and `parakeet` (model about 640 MB).
 
 ```yaml
@@ -247,9 +248,9 @@ the minutes at an unknown price unless `cost_per_min` sets one.
 
 ### Other OpenAI-compatible APIs and the bundled server
 
-Any other URL with `/audio/transcriptions` gets OpenAI's form (Groq,
-faster-whisper-server, whisper.cpp); any other URL gets the plain form
-of `talktype.whisper_server`. Either one on `localhost` counts as local
+Any other URL with `/v1/audio/` (or `openai` or `groq`) in it gets
+OpenAI's form (Groq, faster-whisper-server, whisper.cpp); any other
+URL gets the plain form of `talktype.whisper_server`. Either one on `localhost` counts as local
 and free; elsewhere its price is unknown unless `cost_per_min` gives it.
 
 ## Looked at, not built

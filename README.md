@@ -775,7 +775,7 @@ switches between them:
 talktype-profile                      # list the profiles, the active one marked with *
 talktype-profile use local/nemotron   # switch to profiles/local/nemotron.yaml (or just: talktype-profile local/nemotron)
 talktype-profile none                 # back to config.yaml alone (also: off, use none)
-talktype-profile --json               # the list as JSON: {"active": ..., "state": ..., "profiles": [...], "groups": {...}}
+talktype-profile --json               # the list as JSON: {"active": ..., "state": ..., "profiles": [...], "groups": {...}, "language": {...}}
 ```
 
 With many profiles, group them in folders below `profiles/`. A profile's
@@ -919,8 +919,8 @@ TalkType has three local engines, three cloud engines that type while
 you speak, and the APIs it sends a recording to after you stop (mode
 api, or `final_engine: api`). They differ in how the text arrives, where
 the audio goes and what it costs; [docs/providers.md](docs/providers.md)
-has each one's setup, a sample profile and its caveats, and the
-providers looked at but not built.
+has the setup and caveats of each, sample profiles for the common
+setups, and the providers looked at but not built.
 
 - **Output** is how the text arrives while streaming. *word*: each word
   typed once, as it is decoded, never revised. *phrase*: typed per
@@ -929,14 +929,16 @@ providers looked at but not built.
   shows as the dimmed tail in Emacs and may change. *after stop*: all at
   once when you stop. Without streaming every engine writes after you stop.
 - **Audio** *cloud* means every recording that engine gets leaves the
-  machine.
+  machine. *local at localhost*: the same API or stream URL with the
+  host `localhost`, `127.0.0.1` or `::1` (a server you run) counts as
+  local, and as free.
 - **Languages**: the codes `transcription.language` (or
   [`talktype-profile language`](#dictation-language)) may set, and what
   happens without one.
 - **Vocabulary hint**: how the [vocabulary](#vocabulary) reaches the
   engine (`text.hotwords` for Whisper, `text.api_vocabulary` for the rest).
-- **USD per minute**: list prices of the default model at that date (the
-  other models' where they differ), as [`talktype-usage`](#usage-and-cost)
+- **USD per minute**: list prices of the default model at that date (then
+  the other priced models), as [`talktype-usage`](#usage-and-cost)
   estimates them; `cost_per_min` overrides them. Deepgram's streaming
   price is promotional, and without a language TalkType sends `multi`,
   priced higher.
@@ -958,9 +960,9 @@ the code does; a test fails when the two differ.
 | Whisper | `stream_engine` or `final_engine`: `whisper` | correcting | local | any code; detects without one | `hotwords` | free | no | `local` |
 | Parakeet | `stream_engine` or `final_engine`: `parakeet` | correcting | local | can't be set; detects | none | free | no | `local`, `parakeet` |
 | Nemotron | `stream_engine` or `final_engine`: `nemotron` | word | local | 27 codes; detects without one | none | free | no | `local`, `nemotron` |
-| OpenAI Realtime | `stream_engine: openai-realtime` | phrase | cloud | any code; detects without one | `prompt` | $0.003 (`gpt-4o-mini-transcribe`); `gpt-4o-transcribe` $0.006, `gpt-live-transcribe` $0.017, `gpt-realtime-whisper` $0.017 | no | `realtime` (`local` too without `final_engine: api`) |
-| Mistral Voxtral Realtime | `stream_engine: mistral-realtime` | word | cloud | any code; detects without one | `context_bias` | $0.008 (`voxtral-mini-transcribe-realtime-3`) | no | `realtime` (`local` too without `final_engine: api`) |
-| Deepgram Nova-3 | `stream_engine: deepgram-realtime` | phrase | cloud | any code; `multi` without one | `keyterm` | $0.0048 (`nova-3`), $0.0058 with `multi` | yes | `realtime` (`local` too without `final_engine: api`) |
+| OpenAI Realtime | `stream_engine: openai-realtime` | phrase | cloud; local at localhost | any code; detects without one | `prompt` | $0.003 (`gpt-4o-mini-transcribe`); `gpt-4o-transcribe` $0.006, `gpt-live-transcribe` $0.017, `gpt-realtime-whisper` $0.017; free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
+| Mistral Voxtral Realtime | `stream_engine: mistral-realtime` | word | cloud; local at localhost | any code; detects without one | `context_bias` | $0.008 (`voxtral-mini-transcribe-realtime-3`); free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
+| Deepgram Nova-3 | `stream_engine: deepgram-realtime` | phrase | cloud; local at localhost | any code; `multi` without one | `keyterm` | $0.0048 (`nova-3`), $0.0058 with `multi`; free at localhost | yes | `realtime` (`local` too without `final_engine: api`) |
 | OpenAI API | `api_url` at api.openai.com | after stop | cloud | any code; detects without one | `prompt` | $0.006 (`whisper-1`); `gpt-4o-transcribe` $0.006, `gpt-4o-mini-transcribe` $0.003 | no | none |
 | Mistral API | `api_url` at api.mistral.ai | after stop | cloud | any code; detects without one | `context_bias` | by model: `voxtral-mini-transcribe-3` $0.0035, `voxtral-small-transcribe-3` $0.004 | no | none |
 | Deepgram API | `api_url` at api.deepgram.com | after stop | cloud | any code; `multi` without one | `keyterm` | $0.0043 (`nova-3`), $0.0052 with `multi` | yes | none |
@@ -975,7 +977,7 @@ Nemotron's 27 codes: en, es, zh, hi, ar, fr, de, ja, ru, pt, ko, it, nl, pl, tr,
 How it feels, measured in 2026-12 on short dictations:
 
 - **Nemotron** types the first word about 1.6-2.7 s after you start, and
-  nothing is left to wait for after you stop (numbers in
+  after you stop only the last chunk is left (up to about 0.3 s) (numbers in
   [Nemotron](#nemotron-native-streaming)).
 - **Mistral Voxtral Realtime** types the first word about 1.9 s after
   the start and finishes 1.4-2.3 s after the stop.
