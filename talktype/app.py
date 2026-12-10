@@ -1804,7 +1804,7 @@ def restore_later(text: str, old_clipboard: str | None):
     """Put old_clipboard back after a delay, if the clipboard still holds text."""
     # Base 1.0s + 10ms per 100 chars, capped at 3.0s: the window reads the
     # clipboard first, longer for a long text.
-    delay = min(3.0, max(MIN_RESTORE_S, MIN_RESTORE_S + len(text) * 0.0001))
+    delay = min(3.0, MIN_RESTORE_S + len(text) * 0.0001)
     schedule_restore(old_clipboard, delay, pasted=text)
 
 
@@ -3438,8 +3438,10 @@ def transcribe_and_paste(
         if isinstance(live, StreamingSession):
             live.flush()  # words still held back for a phrase
         if live:
-            live.end()
-            live.restore_clipboard()
+            try:
+                live.end()
+            finally:  # it took over any restore still waiting (#119)
+                live.restore_clipboard()
         with state_lock:
             state = State.IDLE
         # Reset to ready after a moment
