@@ -1,0 +1,279 @@
+# Engines and providers
+
+What each engine and provider TalkType supports does, how it feels, how to
+set it up, and what to watch out for; then the providers looked at but
+not built. The comparison table in the README's
+[Choosing an engine](../README.md#choosing-an-engine) has the facts in
+one place (output, languages, vocabulary hint, price, balance, extra),
+generated from `talktype/capabilities.py`. Prices and observations are
+as of 2026-12.
+
+Every sample profile goes into `~/.config/talktype/profiles/` and is
+chosen with `talktype-profile use NAME` (see
+[Profiles](../README.md#profiles)). The key commands are examples:
+`gopass show -o api/openai` stands for any command that prints the key
+on its first line, such as `pass show …` or `secret-tool lookup …`; or
+set `api_key_env` to a variable holding it. The command runs on the
+first request, not at start, and the key is never printed (see
+[API key](../README.md#api-key)).
+
+## Local engines
+
+Nothing leaves the machine, and they cost nothing but CPU. They need no
+key.
+
+### Nemotron
+
+NVIDIA's cache-aware streaming model: each 560 ms chunk is decoded once
+and its words are typed at once, never revised. The first word appears
+about 1.6-2.7 s after you start and nothing is left to wait for after
+you stop. It takes 27 languages (`language: de`, or none to detect),
+writes fillers such as "uh" and always punctuates. Extra `nemotron`
+(model about 790 MB, downloaded on first use).
+
+```yaml
+# ~/.config/talktype/profiles/local/nemotron.yaml: types word by word while
+# you speak, nothing leaves the machine
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: nemotron
+```
+
+Caveats: no corrections, so a misheard word stays. `nemotron_threads` matters: more threads than fast cores
+slow it down (see [Nemotron](../README.md#nemotron-native-streaming)).
+It needs about a second of audio without words before it writes a held
+number ("twenty" may become "twenty two").
+
+### Parakeet
+
+NVIDIA Parakeet TDT 0.6B v3, an offline model: TalkType transcribes the
+growing recording again every `stream_interval` and types a word once
+two passes agree, about 1-2 s behind (more on a slow CPU); in Emacs the
+unsettled words show dimmed. Extra `parakeet` (model about 640 MB).
+
+```yaml
+# ~/.config/talktype/profiles/local/parakeet.yaml: correcting passes, the
+# unsettled words dimmed in Emacs; nothing leaves the machine
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: parakeet
+```
+
+Caveats: **Parakeet ignores the language.** It detects it itself among
+25 European languages; `talktype-profile language de` is accepted but
+has no effect (with Whisper as the final engine, Whisper uses it). It
+writes fillers such as "uh".
+
+### Whisper
+
+faster-whisper, the default engine (extra `local`). Streaming works like
+Parakeet's, by passes; without streaming it transcribes after you stop.
+It takes any of its ~100 language codes and gets the vocabulary as
+`hotwords`. On a CPU with `base` the text trails your speech by a few
+seconds; larger models are more accurate and slower. Whisper is also
+the retry engine whenever no API is configured.
+
+## Cloud engines: typing while you speak
+
+They need the `realtime` extra (a WebSocket client) and the provider's
+key. With `final_engine: api` and an `api_url` no local model loads at
+all, so they also need no `local` extra. Every recording goes to the
+provider, live, while you speak. A failed stream beeps, says
+`STREAM FAILED`, keeps the words typed so far, and keeps the recording
+for the retry key.
+
+### OpenAI Realtime (`openai-realtime`)
+
+OpenAI's Realtime API in transcription-only mode, by default with
+`gpt-4o-mini-transcribe`.
+
+```yaml
+# ~/.config/talktype/profiles/api/openai-phrases.yaml: typing per phrase
+# while you speak, no local model (see OpenAI Realtime: streaming from the cloud)
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: openai-realtime
+  final_engine: api
+  api_url: https://api.openai.com/v1/audio/transcriptions
+  api_model: gpt-4o-mini-transcribe
+  api_key_command: gopass show -o api/openai
+```
+
+Caveats: **it is phrase-level, not word by word.** The server's voice
+activity detection commits a turn after about 0.5 s of silence and only
+then transcribes it, so text appears after each pause, and a dictation
+without a pause arrives after you stop. `gpt-live-transcribe` and
+`gpt-realtime-whisper` transcribe without turns (word by word), but cost
+more and are untested. Balance: OpenAI has no query for it; see the
+console.
+
+### Mistral Voxtral Realtime (`mistral-realtime`)
+
+Mistral's Voxtral Mini Transcribe Realtime: deltas that are never
+corrected, typed as they arrive. The first word comes about 1.9 s after
+the start and the dictation finishes 1.4-2.3 s after the stop.
+`mistral_realtime_delay_ms` (default 480) trades speed for accuracy. A
+European provider; it writes numbers as digits itself.
+
+```yaml
+# ~/.config/talktype/profiles/api/mistral-live.yaml: word by word while
+# you speak, no local model (see Mistral Voxtral Realtime)
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: mistral-realtime
+  final_engine: api
+  api_url: https://api.mistral.ai/v1/audio/transcriptions
+  api_model: voxtral-mini-transcribe-3
+  api_key_command: gopass show -o api/mistral
+```
+
+Caveats: no balance query (see the console). Mistral documents bare language codes (`en`, not `en-GB`).
+
+### Deepgram Nova-3 (`deepgram-realtime`)
+
+Deepgram's live transcription. It answers with interim results, which it
+may still revise, and final ones, which it never does.
+
+```yaml
+# ~/.config/talktype/profiles/api/deepgram-live.yaml: Deepgram Nova-3 while
+# you speak, no local model (see Deepgram Nova-3)
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: deepgram-realtime
+  final_engine: api
+  api_url: https://api.deepgram.com/v1/listen
+  api_model: nova-3
+  api_key_command: gopass show -o api/deepgram
+```
+
+Caveats: **Deepgram types only final text**: per phrase, at each pause
+of 300 ms or during long speech, so nothing typed is ever rewritten. The
+interim result shows only as the dimmed tail in Emacs (with
+`stream_tail`, the default); other routes see final text alone. Without
+a language TalkType sends `multi`, Nova-3's code-switching mode, which
+detects the language and is priced higher. The streaming price is
+promotional as of 2026-12. Deepgram can report the remaining credit
+(`talktype-usage`), but only with a separate key that has the
+`billing:read` scope (`usage.deepgram_billing_key_command`).
+
+## APIs after you stop
+
+The whole recording goes to the API once you stop, in mode api (no
+streaming) or as `final_engine: api` (the retry key, and with Whisper or
+Parakeet streaming the pass after the stop). The text arrives about 1-3 s
+after you stop. They need no extra.
+
+### OpenAI
+
+`https://api.openai.com/v1/audio/transcriptions` with `whisper-1`,
+`gpt-4o-transcribe` or `gpt-4o-mini-transcribe`; the vocabulary goes
+along as `prompt`.
+
+```yaml
+# ~/.config/talktype/profiles/api/openai-after-stop.yaml: every recording
+# to OpenAI, the text after you stop
+transcription:
+  mode: api
+  api_url: https://api.openai.com/v1/audio/transcriptions
+  api_model: gpt-4o-transcribe
+  api_key_command: gopass show -o api/openai
+  streaming: false
+```
+
+Local streaming with OpenAI as the safety net: Nemotron types, and only
+the retry, or a recording Nemotron heard no words in, goes to OpenAI:
+
+```yaml
+# ~/.config/talktype/profiles/mixed/nemotron-openai.yaml: Nemotron types
+# while you speak; the retry, and a recording it heard no words in, go to
+# OpenAI (see Local streaming, the API after you stop)
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: nemotron
+  final_engine: api
+  api_url: https://api.openai.com/v1/audio/transcriptions
+  api_model: gpt-4o-transcribe
+  api_key_command: gopass show -o api/openai
+```
+
+### Mistral
+
+`https://api.mistral.ai/v1/audio/transcriptions`, OpenAI's request form,
+with `voxtral-mini-transcribe-3` or `voxtral-small-transcribe-3`; the
+vocabulary goes along as `context_bias`.
+
+```yaml
+# ~/.config/talktype/profiles/api/mistral-after-stop.yaml: every recording
+# to Mistral Voxtral, the text after you stop
+transcription:
+  mode: api
+  api_url: https://api.mistral.ai/v1/audio/transcriptions
+  api_model: voxtral-mini-transcribe-3
+  api_key_command: gopass show -o api/mistral
+  streaming: false
+```
+
+Caveats: set `api_model`; without it TalkType asks for `whisper-1`,
+which Mistral doesn't price. `voxtral-mini-latest` is an alias whose
+target may change, so `talktype-usage` gives it no price.
+
+### Deepgram
+
+`https://api.deepgram.com/v1/listen`, Deepgram's pre-recorded endpoint:
+the WAV as the body, `nova-3` by default, the key as
+`Authorization: Token`. The `api/deepgram-live` profile above uses it
+for the retry; for mode api, set `mode: api` and `streaming: false` with
+the same `api_url`.
+
+### OpenRouter
+
+`https://openrouter.ai/api/v1/audio/transcriptions` routes to many
+models (`openai/whisper-large-v3`, `google/chirp-3`, Deepgram Nova-3, …),
+after you stop only. Its documented request is JSON with base64 audio,
+but it also takes OpenAI's multipart form, which is what TalkType sends
+([OpenRouter's docs](https://openrouter.ai/docs/guides/overview/multimodal/stt)).
+The price depends on the model routed to, so `talktype-usage` counts
+the minutes at an unknown price unless `cost_per_min` sets one.
+
+### Other OpenAI-compatible APIs and the bundled server
+
+Any other URL with `/audio/transcriptions` gets OpenAI's form (Groq,
+faster-whisper-server, whisper.cpp); any other URL gets the plain form
+of `talktype.whisper_server`. Either one on `localhost` counts as local
+and free; elsewhere its price is unknown unless `cost_per_min` gives it.
+
+## Looked at, not built
+
+Checked in 2026-12; prices and plans change, so check the linked pages.
+
+- **ElevenLabs Scribe v2 Realtime** ([#134](https://github.com/ChristianGeng/talktype/issues/134),
+  [pricing](https://elevenlabs.io/pricing)): a WebSocket API taking
+  16 kHz PCM, about 150 ms latency by the vendor's account. The free plan
+  gives about 2.5 h of realtime a month (sources disagree) and is for
+  non-commercial use only; the Starter plan ($6 a month) allows
+  commercial use. Open: it would be built like `mistral-realtime`, with a
+  fallback to Nemotron when the quota runs out. `talktype-usage` can
+  already read an ElevenLabs balance.
+- **OpenRouter** for streaming: it transcribes after you stop only, so it
+  is supported as an API (above) but can't type while you speak.
+- **Vercel AI Gateway** ([docs](https://vercel.com/docs/ai-gateway)):
+  realtime transcription is in beta and goes through OpenAI's
+  phrase-based models, so it would add nothing over `openai-realtime`.
+- **Speechmatics** ([pricing](https://www.speechmatics.com/pricing)):
+  not tested; the trial credit had expired before an evaluation.
+
+## What a month costs
+
+Multiply the minutes you dictate by the per-minute price in the
+[table](../README.md#choosing-an-engine). For scale: a week of heavy
+daily use, measured in 2026-12, was about 110 minutes of audio in 866
+dictations, so about 470 minutes a month; at the table's cloud prices
+that comes to a few dollars a month with the default models. `talktype-usage`
+shows your own minutes and their estimated cost
+([Usage and cost](../README.md#usage-and-cost)).

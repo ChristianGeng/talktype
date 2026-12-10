@@ -3,7 +3,7 @@
 TalkType usually runs as a systemd user service, which doesn't see the
 variables a login shell exports, and the key should not sit in the config,
 the unit or the journal. So besides an environment variable, a command can
-print it (`gopass show -o personal/api/mistral/mistral_api_key`). The
+print it (`gopass show -o api/mistral`). The
 command runs on the first request, not at start, when a password store may
 still be locked; the key is kept in memory only and never printed.
 
