@@ -42,7 +42,8 @@ def events(monkeypatch):
     clipboard = [BEFORE]
 
     def run(cmd, **kw):
-        log.append(("run", cmd))
+        # typed text goes to stdin
+        log.append(("run", cmd if kw.get("input") is None else cmd + [kw["input"].decode()]))
         return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
     def copy(text):

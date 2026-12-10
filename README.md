@@ -1435,7 +1435,17 @@ was kitty reading the clipboard synchronously; a kitty without remote
 control therefore keeps keystrokes, and so do xterm and urxvt, which don't
 paste on Ctrl+Shift+V, and every window whose WM_CLASS is not exactly one
 of these terminals (Steam or Postman, say, though their names contain
-"st").
+"st"). In xterm and urxvt (WM_CLASS exactly `xterm`, `uxterm`, `urxvt`,
+`rxvt` or `rxvt-unicode`) the text after you stop, a chunk with non-ASCII
+characters and the re-paste and retry keys are typed too; the typed text
+doesn't use the clipboard. These terminals paste on Shift+Insert, which
+pastes different selections in each. A text with a line break, tab or
+other control character, or one your locale can't encode, is the
+exception: typed, a line break would be Return and run the line, so it
+is pasted as before, which these terminals usually ignore. It stays in the history; to get it in, copy it
+from `~/.cache/talktype/history.jsonl`. When X stops answering while
+TalkType types, part of the text may be in the window already; delete it
+before the re-paste key types all of it again.
 
 The kitty route needs kitty's remote control socket. In `kitty.conf`
 (read at kitty start, so restart kitty once):
