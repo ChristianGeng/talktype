@@ -374,7 +374,7 @@ def test_a_failed_final_paste_shows_failed_and_keeps_the_audio_for_retry(
     monkeypatch.setattr(t, "history", history)
     monkeypatch.setattr(t, "state", t.State.TRANSCRIBING)
     monkeypatch.setattr(t, "replacer", replacements.Replacer({}))
-    monkeypatch.setattr(t, "transcribe", lambda audio, **kw: "hello world")
+    monkeypatch.setattr(t, "transcribe", lambda audio, **kw: t.Transcript("hello world"))
     monkeypatch.setattr(
         t, "show_status", lambda status, detail="": shown.append((status, detail))
     )
@@ -433,7 +433,7 @@ def final(desktop, monkeypatch):
     monkeypatch.setattr(t, "history", history)
     monkeypatch.setattr(t, "state", t.State.TRANSCRIBING)
     monkeypatch.setattr(t, "replacer", replacements.Replacer({}))
-    monkeypatch.setattr(t, "transcribe", lambda audio, **kw: "hello world")
+    monkeypatch.setattr(t, "transcribe", lambda audio, **kw: t.Transcript("hello world"))
     monkeypatch.setattr(
         t, "show_status", lambda status, detail="": shown.append((status, detail))
     )

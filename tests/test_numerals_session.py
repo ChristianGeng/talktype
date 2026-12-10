@@ -66,7 +66,7 @@ def test_re_transcribing_streams_write_digits(on, monkeypatch, engine):
     monkeypatch.setattr(
         t,
         "transcribe",
-        lambda audio, tail_from=0, language=None: "we need ninety nine onyx runs",
+        lambda audio, tail_from=0, language=None: t.Transcript("we need ninety nine onyx runs"),
     )
     add_audio(seconds=1.5)
     session = t.StreamingSession()
@@ -82,7 +82,7 @@ def test_the_final_text_without_streaming_gets_digits(on, monkeypatch):
     monkeypatch.setattr(
         t,
         "transcribe",
-        lambda audio, tail_from=0, language=None: "Ninety nine onyx runs.",
+        lambda audio, tail_from=0, language=None: t.Transcript("Ninety nine onyx runs."),
     )
     t.transcribe_and_paste(np.zeros(0, np.float32))
     assert on.pasted == [" 99 onnx runs."]

@@ -693,6 +693,7 @@ def test_the_config_keys_and_local_hosts_are_the_apps(monkeypatch):
         ("https://whisper.example.org/transcribe", False),
         ("https://api.groq.com/openai/v1/audio/transcriptions", False),
         ("http://localhost:8000/v1/audio/transcriptions", False),
+        (None, False),  # no api_url: the bundled server's default
     ],
 )
 def test_hosted_providers_are_told_from_whisper_servers(url, hosted):

@@ -245,18 +245,19 @@ loads neither pynput, sounddevice nor X11
   capabilities in one place (#137): `ENTRIES` (output word / phrase /
   correcting / after-stop, local or cloud, languages and detection,
   `cost_per_min` as of `PRICE_DATE`, `balance`, `vocabulary_hint`),
-  `for_api` (the provider from `api_url`, in `transcribe_api`'s order),
-  `hosted_provider` (not the Whisper server or an OpenAI-compatible API:
-  `transcribe_and_paste` skips the hallucination check for its answer
-  after the stop, #155; `final_from_provider` in the app says whether
-  `transcribe()`'s text came from one, false after the Whisper fallback)
+  `for_api` (the provider from `api_url`, in `transcribe_api`'s order)
   and `capabilities_for` (the stream, final and retry entries a merged
   config uses, through
   `engines.choose`); `entry()` is one engine's entry for the app's
   settings. `cost_per_min()` reads the config's `cost_per_min:`
   overrides, which price the usage records (#138); `balance` is
   `balance.deepgram` for the Deepgram entries and `balance.elevenlabs`
-  for the ElevenLabs ones. `tests/test_capabilities.py`
+  for the ElevenLabs ones. `hosted_provider` tells a hosted provider
+  from the Whisper server and an OpenAI-compatible API (#155): `made_up()`
+  in the app skips the hallucination check for its answers, after the
+  stop (`transcribe()` returns a `Transcript`, whose `hosted` is false
+  after the Whisper fallback), on the retry key and in the API after a
+  stream engine heard no words. `tests/test_capabilities.py`
   checks the entries against the
   modules that build the requests, and `capabilities_for` against the app.
 - **`talktype/comparison.py`** — the README's engine comparison table

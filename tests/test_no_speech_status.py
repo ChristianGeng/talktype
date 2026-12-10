@@ -44,7 +44,7 @@ def test_peak_level_agrees_with_has_speech(audio):
 
 
 def test_the_final_pass_says_too_quiet(statuses, monkeypatch):
-    monkeypatch.setattr(t, "transcribe", lambda audio, tail_from=0, language=None: "")
+    monkeypatch.setattr(t, "transcribe", lambda audio, tail_from=0, language=None: t.Transcript(""))
     t.transcribe_and_paste(QUIET)
     assert (
         "❌ NO SPEECH",
@@ -53,7 +53,7 @@ def test_the_final_pass_says_too_quiet(statuses, monkeypatch):
 
 
 def test_the_final_pass_says_loud_but_no_words(statuses, monkeypatch):
-    monkeypatch.setattr(t, "transcribe", lambda audio, tail_from=0, language=None: "")
+    monkeypatch.setattr(t, "transcribe", lambda audio, tail_from=0, language=None: t.Transcript(""))
     t.transcribe_and_paste(LOUD)
     assert (
         "❌ NO SPEECH",

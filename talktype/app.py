@@ -35,6 +35,7 @@ import urllib.parse
 import wave
 from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 import pyperclip
@@ -1830,13 +1831,28 @@ def whisper_language() -> str | None:
     return languages.whisper_code(config.language)
 
 
-# Whether transcribe()'s last text came from a hosted provider, not from
-# Whisper (local, the API server, or after an API failure): the
-# hallucination check is for Whisper's "Thank you." on near-silence (#155).
-final_from_provider = False
+class Transcript(NamedTuple):
+    """transcribe()'s text, and whether a hosted provider answered it
+    (not Whisper: local, a Whisper server, or after an API failure)."""
+
+    text: str
+    hosted: bool = False
 
 
-def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = None) -> str:
+def api_hosted() -> bool:
+    """Whether API requests go to a hosted provider (#155)."""
+    return capabilities.hosted_provider(api_endpoint())
+
+
+def made_up(text: str, hosted: bool) -> bool:
+    """Whether `text` is likely a "Thank you." Whisper made up: a hosted
+    provider's answer is what was said; Whisper's, local or behind an API,
+    goes through the hallucination check (#155). The stop, the retry key
+    and the API after a stream engine heard no words all use this rule."""
+    return not hosted and is_hallucination(text)
+
+
+def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = None) -> Transcript:
     """Transcribe audio to text.
 
     With Whisper or Parakeet as final engine, only audio from sample
@@ -1844,14 +1860,14 @@ def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = Non
     and the cost grows with the audio length. Retry still gets the whole
     recording. Without a configured language, Whisper takes `language`
     (detected while streaming) instead of guessing it from a short tail.
+    The caller clears the pending audio once it keeps the text.
     """
-    global final_from_provider
     if len(audio) < SAMPLE_RATE * 0.5:  # < 500ms
-        return ""
+        return Transcript("")
 
     # Check if audio has enough energy (not just silence)
     if not has_speech(audio):
-        return ""
+        return Transcript("")
 
     wav_buffer = to_wav(audio)
 
@@ -1865,14 +1881,14 @@ def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = Non
     # A short one is fine: it can be a last one-word sentence.
     tail = audio[tail_from:]
     if tail_from and not has_speech(tail):
-        return ""
+        return Transcript("")
 
-    final_from_provider = False
+    hosted = False
     engine = "api" if uses_api_after_stop() else config.final_engine
     if engine == "api":
         try:
             text = transcribe_api(wav_buffer)
-            final_from_provider = capabilities.hosted_provider(api_endpoint())
+            hosted = api_hosted()
         except Exception as e:
             # final_engine api beside a local engine: the local Whisper
             # finishes instead, so an outage doesn't lose the end (#91).
@@ -1897,11 +1913,7 @@ def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = Non
         )
         text = " ".join(seg.text for seg in segments).strip()
 
-    # Clear pending audio on success
-    if history and text:
-        history.clear_pending_audio()
-
-    return text
+    return Transcript(text, hosted)
 
 
 # === Paste ===
@@ -3857,7 +3869,7 @@ def transcribe_and_paste(
     With a streaming session, part of the text is already on screen; only the
     words after it are pasted.
     """
-    global state, final_from_provider
+    global state
     try:
         if isinstance(live, (NemotronSession, RealtimeSession)):
             # Kept for the retry key until Nemotron has transcribed it, as
@@ -3888,9 +3900,9 @@ def transcribe_and_paste(
                     log_stream("nemotron heard no words; asking the API")
                 # No line breaks into a terminal route, as for the stream.
                 heard = realtime.clean(transcribe_api(to_wav(audio)))
-                # No hallucination check: the recording was loud, so a short
-                # "Thank you." from the API is what was said.
-                if heard:
+                # The recording was loud, but a Whisper server still makes
+                # up a "Thank you."; a dropped one stays for the retry key.
+                if heard and not made_up(heard, api_hosted()):
                     raw, written = heard, written_form(heard)
                     # Through the session's route (Emacs, kitty, terminal),
                     # which also records it for the undo key.
@@ -3960,20 +3972,13 @@ def transcribe_and_paste(
             live.window if live else [],
         )
         started = time.monotonic()
-        final_from_provider = False  # unless transcribe() says so
-        text = transcribe(audio, tail_from=start, language=stream_language if start else None)
+        text, hosted = transcribe(audio, tail_from=start, language=stream_language if start else None)
         if live:
             took = time.monotonic() - started
             log_stream(f"final pass: {took:.1f} s for {(len(audio) - start) / SAMPLE_RATE:.1f} s of audio")
         # A quiet tail gets "Thank you."; a tail continuing the typed words
-        # ("How thank you.") is real speech. A hosted provider's answer is
-        # what was said, as for the retry: the recording had speech.
-        if (
-            text
-            and not final_from_provider
-            and is_hallucination(text)
-            and not streaming.shares_words(typed, text.split())
-        ):
+        # ("How thank you.") is real speech.
+        if text and made_up(text, hosted) and not streaming.shares_words(typed, text.split()):
             text = ""
         if on_screen or text:
             rest = streaming.final_remainder(typed, text.split())
@@ -4326,9 +4331,7 @@ def create_retry_handler(retry_key):
                     text = " ".join(seg.text for seg in segments).strip()
                     record_usage("retry", capabilities.ENTRIES["whisper"], len(audio) / SAMPLE_RATE)
 
-                # Only a kept recording is retried, and it was loud: a short
-                # "Thank you." from the API is what was said.
-                if text and (api or not is_hallucination(text)):
+                if text and not made_up(text, api and api_hosted()):
                     raw, text = text, written_form(text)
                     last_dictation.begin()
                     try:

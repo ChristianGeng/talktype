@@ -2089,11 +2089,14 @@ The NO SPEECH line says which of three cases it was:
   `pactl set-default-source <name>`.
 - `loud enough (loudest 0.0520), but no words heard`: sound arrived, but
   the engine found no words in it (noise, music, or only a "Thank you."
-  that Whisper makes up on near-silence). That check is for Whisper only:
-  local, the Whisper API server, or another OpenAI-compatible API. A
-  hosted provider's answer after the stop (OpenAI, Mistral, Deepgram,
-  ElevenLabs, OpenRouter) is written as it is, also a short "Thank you.",
-  as the retry key does.
+  that Whisper makes up on near-silence). That check is for answers Whisper
+  may have given: local Whisper, the Whisper API server, or another
+  OpenAI-compatible API (Groq, a local server). Any non-empty answer from
+  a hosted provider (OpenAI, Mistral, Deepgram, ElevenLabs, OpenRouter) is
+  written as it is, also a short "Thank you.". The same rule applies after
+  the stop, on the retry key, and when the API takes over from a stream
+  engine that heard no words. A dropped API answer to a loud recording
+  leaves the recording for the retry key.
 
 ### Linux: F9 does nothing right after installing
 TalkType only listens for the hotkey once the model has loaded; the first
