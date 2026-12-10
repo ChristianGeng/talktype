@@ -11,6 +11,7 @@ from talktype import (
     capabilities,
     comparison,
     deepgram,
+    elevenlabs,
     mistral_realtime,
     nemotron,
     profiles,
@@ -86,6 +87,7 @@ SAMPLE_PROFILES = {
     "api/mistral-after-stop": (None, "mistral-api", "mistral-api"),
     "api/mistral-live": ("mistral-realtime", None, "mistral-api"),
     "api/deepgram-live": ("deepgram-realtime", None, "deepgram-api"),
+    "api/elevenlabs-live": ("elevenlabs-realtime", None, "elevenlabs-api"),
     "local/nemotron": ("nemotron", None, "whisper"),
     "local/parakeet": ("parakeet", "parakeet", "whisper"),
     "mixed/nemotron-openai": ("nemotron", None, "openai-api"),
@@ -156,6 +158,8 @@ def test_providers_md_states_what_the_code_sets():
         f"of {deepgram.DEFAULTS['endpointing']} ms",
         f"`{deepgram.DEFAULT_MODEL}` by default",
         "Without\na language TalkType sends `multi`",
+        f"`vad_silence_threshold_secs` (TalkType sends {elevenlabs.DEFAULTS['vad_silence_threshold_secs']})",
+        f"with `{elevenlabs.BATCH_MODEL}` by default",
     ]
     for fact in facts:
         assert fact in PROVIDERS, fact

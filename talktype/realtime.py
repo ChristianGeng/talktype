@@ -384,14 +384,22 @@ def _closed(error, key: str | None = None) -> str:
     return f"{name} ({frame.code}{' ' + reason if reason else ''})"
 
 
-def connect(url: str, key: str, timeout: float = 10, scheme: str = "Bearer") -> Connection:
+def connect(
+    url: str,
+    key: str,
+    timeout: float = 10,
+    scheme: str = "Bearer",
+    header: str | None = None,
+) -> Connection:
     """Open the WebSocket, with the key as `Authorization: <scheme> <key>`:
-    Bearer, or Token for Deepgram."""
+    Bearer, or Token for Deepgram; or, given `header`, as that header's
+    value alone (ElevenLabs' `xi-api-key`)."""
     from websockets.exceptions import InvalidStatus
     from websockets.sync.client import connect as ws_connect
 
+    auth = {header: key} if header else {"Authorization": f"{scheme} {key}"}
     options = {
-        "additional_headers": {"Authorization": f"{scheme} {key}"},
+        "additional_headers": auth,
         "open_timeout": timeout,
         "close_timeout": CLOSE_TIMEOUT_S,
         "max_size": None,

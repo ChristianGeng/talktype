@@ -182,7 +182,7 @@ def test_an_unknown_engine_in_the_config_is_a_config_error(monkeypatch, capsys, 
     with pytest.raises(SystemExit):
         parse(monkeypatch, {key: value})
     err = capsys.readouterr().err
-    allowed = "whisper, parakeet, nemotron" + (", api" if key == "final_engine" else ", openai-realtime, mistral-realtime, deepgram-realtime")
+    allowed = "whisper, parakeet, nemotron" + (", api" if key == "final_engine" else ", openai-realtime, mistral-realtime, deepgram-realtime, elevenlabs-realtime")
     assert f"transcription.{key} must be one of {allowed}, got {value!r}" in err
 
 

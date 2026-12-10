@@ -18,6 +18,7 @@ from talktype import (
     apiprompt,
     capabilities,
     deepgram,
+    elevenlabs,
     engines,
     mistral_realtime,
     nemotron,
@@ -28,6 +29,7 @@ from talktype.capabilities import ENTRIES, capabilities_for, for_api
 OPENAI = "https://api.openai.com/v1/audio/transcriptions"
 MISTRAL = "https://api.mistral.ai/v1/audio/transcriptions"
 DEEPGRAM = "https://api.deepgram.com/v1/listen"
+ELEVENLABS = "https://api.elevenlabs.io/v1/speech-to-text"
 OPENROUTER = "https://openrouter.ai/api/v1/audio/transcriptions"
 GROQ = "https://api.groq.com/openai/v1/audio/transcriptions"
 SERVER = "http://localhost:8002/transcribe"
@@ -56,10 +58,13 @@ def test_every_entry_uses_the_stated_values():
         assert entry.location in capabilities.LOCATIONS
         assert entry.vocabulary_hint in capabilities.HINTS + (None,)
         assert entry.cost_per_min is None or entry.cost_per_min >= 0
-        # A balance query only for Deepgram, the one provider here whose API
-        # tells it (#138); OpenAI and Mistral show it in their consoles.
+        # A balance query only for Deepgram and ElevenLabs, the providers
+        # here whose API tells it (#138); OpenAI and Mistral show it in
+        # their consoles.
         if name.startswith("deepgram-"):
             assert entry.balance is balance.deepgram
+        elif name.startswith("elevenlabs-"):
+            assert entry.balance is balance.elevenlabs
         else:
             assert entry.balance is None
         # A price of its own only where something is sent for no language.
@@ -135,6 +140,19 @@ def test_deepgram_writes_final_results_only():
     assert ENTRIES["deepgram-realtime"].output == "phrase"
 
 
+def test_elevenlabs_writes_committed_transcripts_only():
+    transcript = elevenlabs.Transcript()
+    partial = {"message_type": "partial_transcript", "text": "hello wor"}
+    committed = {"message_type": "committed_transcript", "text": "hello world"}
+    assert transcript.handle(partial) == "" and transcript.interim == "hello wor"
+    assert transcript.handle(committed) == " hello world"
+    assert ENTRIES["elevenlabs-realtime"].output == "phrase"
+    # The server's VAD commits: phrase by phrase.
+    assert query(elevenlabs.stream_url(elevenlabs.DEFAULT_URL, "m", None))[
+        "commit_strategy"
+    ] == ["vad"]
+
+
 # --- languages ---
 
 
@@ -173,6 +191,19 @@ def test_openai_and_mistral_realtime_leave_an_unset_language_out():
             and entry.auto_language is None
             and entry.languages is None
         )
+
+
+def test_elevenlabs_leaves_an_unset_language_out():
+    for entry in (ENTRIES["elevenlabs-realtime"], ENTRIES["elevenlabs-api"]):
+        assert entry.detects_language and entry.auto_language is None
+        assert entry.languages is None
+    url = elevenlabs.stream_url(elevenlabs.DEFAULT_URL, "m", None)
+    assert "language_code" not in query(url)
+    assert "language_code" not in dict(elevenlabs.form(None, None))
+    assert query(elevenlabs.stream_url(elevenlabs.DEFAULT_URL, "m", "de"))[
+        "language_code"
+    ] == ["de"]
+    assert dict(elevenlabs.form(None, "de"))["language_code"] == "de"
 
 
 def test_the_openai_form_leaves_an_unset_language_out():
@@ -217,6 +248,14 @@ def test_deepgram_takes_the_vocabulary_as_keyterm():
     assert ENTRIES["deepgram-realtime"].vocabulary_hint == "keyterm"
 
 
+def test_elevenlabs_takes_the_vocabulary_as_keyterms():
+    url = elevenlabs.stream_url(elevenlabs.DEFAULT_URL, "m", None, TERMS)
+    assert query(url)["keyterms"] == TERMS
+    assert [v for k, v in elevenlabs.form(None, None, TERMS) if k == "keyterms"] == TERMS
+    assert ENTRIES["elevenlabs-realtime"].vocabulary_hint == "keyterms"
+    assert ENTRIES["elevenlabs-api"].vocabulary_hint == "keyterms"
+
+
 def test_realtime_hints():
     def sent(model):
         return realtime.session_update(model, None, "Glossary: Kubernetes.")["session"][
@@ -252,6 +291,9 @@ def test_realtime_hints():
         (OPENAI, "openai-api", "cloud"),
         (MISTRAL, "mistral-api", "cloud"),
         (DEEPGRAM, "deepgram-api", "cloud"),
+        (ELEVENLABS, "elevenlabs-api", "cloud"),
+        ("https://api.eu.residency.elevenlabs.io/v1/speech-to-text", "elevenlabs-api", "cloud"),
+        ("https://elevenlabs.io.example.org/v1/speech-to-text", "server-api", "cloud"),
         (OPENROUTER, "openrouter-api", "cloud"),
         (GROQ, "compatible-api", "cloud"),
         (LOCAL_COMPATIBLE, "compatible-api", "local"),
@@ -271,6 +313,8 @@ def test_the_provider_comes_from_the_url(url, name, location):
     # The form the app sends: Deepgram's, the OpenAI form, or the server's.
     if name == "deepgram-api":
         assert deepgram.is_deepgram(url)
+    elif name == "elevenlabs-api":
+        assert elevenlabs.is_elevenlabs(url) and not deepgram.is_deepgram(url)
     elif name == "server-api":
         assert not apiprompt.is_openai(url)
     else:
@@ -472,6 +516,11 @@ def test_the_default_models_are_the_ones_the_code_asks_for():
     assert ENTRIES["openai-realtime"].default_model == realtime.DEFAULT_MODEL
     assert ENTRIES["mistral-realtime"].default_model == mistral_realtime.DEFAULT_MODEL
     assert ENTRIES["deepgram-realtime"].default_model == deepgram.DEFAULT_MODEL
+    assert ENTRIES["elevenlabs-realtime"].default_model == elevenlabs.DEFAULT_MODEL
+    assert query(elevenlabs.stream_url(elevenlabs.DEFAULT_URL, elevenlabs.DEFAULT_MODEL, None))[
+        "model_id"
+    ] == [ENTRIES["elevenlabs-realtime"].default_model]
+    assert dict(elevenlabs.form(None, None))["model_id"] == ENTRIES["elevenlabs-api"].default_model
     assert query(deepgram.listen_url(DEEPGRAM, None, "en"))["model"] == [
         ENTRIES["deepgram-api"].default_model]
     for url in (OPENAI, MISTRAL, OPENROUTER, GROQ):
@@ -513,6 +562,13 @@ CONFIGS = [
     {
         "streaming": True,
         "stream_engine": "deepgram-realtime",
+        "api_key_command": "true",
+    },
+    {
+        "streaming": True,
+        "stream_engine": "elevenlabs-realtime",
+        "final_engine": "api",
+        "api_url": ELEVENLABS,
         "api_key_command": "true",
     },
     {"streaming": False, "final_engine": "api"},

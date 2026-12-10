@@ -167,6 +167,43 @@ promotional as of 2026-12. Deepgram can report the remaining credit
 (`talktype-usage`), but only with a separate key that has the
 `billing:read` scope (`usage.deepgram_billing_key_command`).
 
+### ElevenLabs Scribe Realtime (`elevenlabs-realtime`)
+
+ElevenLabs' realtime Speech to Text, by default with Scribe v2 Realtime
+(`scribe_v3_live` is the newer model at the same price). It answers with
+partial transcripts, which it revises, and committed ones, which it
+never does; its voice activity detection commits after a pause of
+`vad_silence_threshold_secs` (TalkType sends 1.0).
+
+```yaml
+# ~/.config/talktype/profiles/api/elevenlabs-live.yaml: ElevenLabs Scribe
+# while you speak, no local model (see ElevenLabs Scribe Realtime)
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: elevenlabs-realtime
+  final_engine: api
+  api_url: https://api.elevenlabs.io/v1/speech-to-text
+  api_model: scribe_v2
+  api_key_command: gopass show -o api/elevenlabs
+```
+
+Caveats: **text per phrase, after a pause of a second**: a committed
+transcript comes about 1.4 s after the phrase ends, so a dictation
+without such a pause arrives after you stop. Then it takes about 0.2 s,
+plus up to 0.5 s that TalkType waits in case a commit of the voice
+activity detection crossed its own (measured with synthetic speech in
+2026-12; the first partial words came 1.3-1.4 s after the start). The
+partial transcript shows only as the dimmed tail in Emacs (with
+`stream_tail`); other routes see committed text alone. The free plan is
+for non-commercial use only, and its credits are shared with ElevenLabs'
+other products; `talktype-usage` reads the credits left with
+`usage.elevenlabs_key_command`. When they are used up ElevenLabs answers
+`quota_exceeded`, and the stream fails like for any other error: the
+recording is kept for the retry key, which goes to the same account.
+Keyterms cost extra (about $0.05 an hour). A regional language code goes
+as its language part (`en` for `en-GB`).
+
 ## APIs after you stop
 
 The whole recording goes to the API once you stop, in mode api (no
@@ -237,6 +274,15 @@ the WAV as the body, `nova-3` by default, the key as
 for the retry; for mode api, set `mode: api` and `streaming: false` with
 the same `api_url`.
 
+### ElevenLabs
+
+`https://api.elevenlabs.io/v1/speech-to-text`, ElevenLabs' batch API
+with `scribe_v2` by default (`scribe_v3` at the same price): the WAV as
+`file`, the model and language as form fields, the vocabulary as
+`keyterms`, the key as `xi-api-key`. The `api/elevenlabs-live` profile
+above uses it for the retry; for mode api, set `mode: api` and
+`streaming: false` with the same `api_url`.
+
 ### OpenRouter
 
 `https://openrouter.ai/api/v1/audio/transcriptions` routes to many
@@ -258,14 +304,6 @@ and free; elsewhere its price is unknown unless `cost_per_min` gives it.
 
 Checked in 2026-12; prices and plans change, so check the linked pages.
 
-- **ElevenLabs Scribe v2 Realtime** ([#134](https://github.com/ChristianGeng/talktype/issues/134),
-  [pricing](https://elevenlabs.io/pricing)): a WebSocket API taking
-  16 kHz PCM, about 150 ms latency by the vendor's account. The free plan
-  gives about 2.5 h of realtime a month (sources disagree) and is for
-  non-commercial use only; the Starter plan ($6 a month) allows
-  commercial use. Open: it would be built like `mistral-realtime`, with a
-  fallback to Nemotron when the quota runs out. `talktype-usage` can
-  already read an ElevenLabs balance.
 - **OpenRouter** for streaming: it transcribes after you stop only, so it
   is supported as an API (above) but can't type while you speak.
 - **Vercel AI Gateway** ([docs](https://vercel.com/docs/ai-gateway)):
