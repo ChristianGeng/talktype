@@ -2,8 +2,9 @@
 
 Nemotron writes numbers the way they are spoken, and the other engines do
 now and then. text2num's alpha2digit converts them, in English, German,
-French, Spanish, Portuguese, Italian and Dutch (LANGUAGES); small isolated numbers stay words ("one of the models"),
-which is right in running text.
+French, Spanish, Portuguese, Italian and Dutch (LANGUAGES); small
+isolated numbers stay words ("one of the models"), which is right in
+running text.
 
 Streamed text arrives in pieces that can split a number ("ninety" +
 " nine", "three point" + " five") or even a word ("fo" + "rty"), so a
@@ -16,6 +17,7 @@ No audio or X11 dependencies, so it can be tested on its own.
 """
 
 import re
+import sys
 
 from text_to_num import alpha2digit, text2num
 
@@ -88,7 +90,7 @@ ATOMS = {
         "duzentas trezentos trezentas quatrocentos quatrocentas quinhentos "
         "quinhentas seiscentos seiscentas setecentos setecentas oitocentos "
         "oitocentas novecentos novecentas mil milhão milhões bilhão "
-        "bilhões primeiro primeira segundo segunda terceiro terceira "
+        "bilhões bilião biliões trilião triliões primeiro primeira segundo segunda terceiro terceira "
         "quarto quarta quinto quinta sexto sexta sétimo sétima oitavo "
         "oitava nono nona décimo décima vigésimo vigésima trigésimo "
         "trigésima centésimo centésima milésimo milésima"
@@ -130,19 +132,53 @@ SUFFIXES = {
     "nl": {"ën", "ste", "de"},
 }
 
+# Words of European Portuguese's long scale: "bilião" is 10^12 there (10^9
+# is Brazil's "bilhão"), but text2num reads it as 10^9. Under pt-PT a number
+# with one of them stays words rather than come out a thousand times too
+# small.
+LONG_SCALE = {"pt": {"bilião", "biliões", "trilião", "triliões"}}
+
 _TOKEN = re.compile(r"\S+")
+_WARNED: set[str] = set()
+
+
+def _supported(language: str) -> bool:
+    """Whether text2num converts `language`; says so once if it doesn't
+    (text2num before 3.0 lacks Italian and Dutch), and the text stays as
+    spoken instead of the dictation failing."""
+    try:
+        alpha2digit("zero", language)
+    except Exception as error:
+        if language not in _WARNED:
+            _WARNED.add(language)
+            print(
+                f"[numbers] text2num does not convert {language} ({error}); "
+                "numbers stay words. Upgrade: text2num>=3.0.0",
+                file=sys.stderr,
+            )
+        return False
+    return True
 
 
 class Numerals:
     """Converts spoken numbers in whole texts; stream() for pieces.
 
-    Off (falsy) for a language not in LANGUAGES, an unset language, or
-    enabled=False: apply() then returns the text unchanged.
+    Off (falsy) for a language not in LANGUAGES or not converted by the
+    installed text2num, an unset language, or enabled=False: apply() then
+    returns the text unchanged. pt-PT keeps its region: see LONG_SCALE.
     """
 
     def __init__(self, language: str | None = None, enabled: bool = True):
-        language = (language or "").lower().split("-")[0].split("_")[0]
-        self.language = language if enabled and language in LANGUAGES else None
+        parts = (language or "").lower().replace("_", "-").split("-")
+        language = parts[0]
+        self.language = (
+            language
+            if enabled and language in LANGUAGES and _supported(language)
+            else None
+        )
+        self._long_scale = (
+            LONG_SCALE.get(self.language, set()) if parts[1:2] == ["pt"] else set()
+        )
         self._connectors = CONNECTORS.get(self.language, set())
         # Longest first, so a word is taken apart into the longest atoms.
         self._atoms = sorted(ATOMS.get(self.language, ()), key=len, reverse=True)
@@ -155,7 +191,39 @@ class Numerals:
         """Return `text` with its spoken numbers as digits."""
         if not self or not text.strip():
             return text
-        return alpha2digit(text, self.language)
+        if not self._long_scale:
+            return alpha2digit(text, self.language)
+        # Runs of number words with a long-scale word stay as spoken; the
+        # text between them starts and ends with a word that is no number,
+        # so converting it apart equals converting the whole.
+        out, last = [], 0
+        for start, end in self._unconverted(text):
+            out.append(alpha2digit(text[last:start], self.language))
+            out.append(text[start:end])
+            last = end
+        out.append(alpha2digit(text[last:], self.language))
+        return "".join(out)
+
+    def _unconverted(self, text: str) -> list[tuple[int, int]]:
+        """The spans of `text` that are number words around a long-scale word."""
+        tokens = list(_TOKEN.finditer(text))
+        spans: list[tuple[int, int]] = []
+        for i, token in enumerate(tokens):
+            if re.sub(r"\W", "", token.group().lower()) not in self._long_scale:
+                continue
+            lo = hi = i
+            while lo and self._in_run(tokens[lo - 1].group()):
+                lo -= 1
+            while hi + 1 < len(tokens) and self._in_run(tokens[hi + 1].group()):
+                hi += 1
+            start, end = tokens[lo].start(), tokens[hi].end()
+            if spans and start <= spans[-1][1]:
+                start = spans.pop()[0]
+            spans.append((start, end))
+        return spans
+
+    def _in_run(self, word: str) -> bool:
+        return self._is_held(word) or word.lower() in self._connectors
 
     def is_number(self, word: str) -> bool:
         """Whether `word` on its own is a number word ("ninety", "Nine")."""
@@ -168,10 +236,17 @@ class Numerals:
     def _is_held(self, word: str) -> bool:
         """Whether a later piece may join `word` to a number: a number
         word, or a spoken ordinal on its own ("vigésimo" before "primero":
-        "21º", not "20º primero")."""
+        "21º", not "20º primero"), or a scale word that is a number only
+        with its neighbours ("due milioni" + "trecentomila": 2300000)."""
         if self.is_number(word):
             return True
         word = word.lower()
+        if word in self._words:
+            return True
+        # Deliberate, in every language: a lone ordinal ("first") is held
+        # until the next piece shows whether "twenty" "first" goes on; it
+        # is written with it, at a pause or at the flush
+        # (tests/test_numerals.py).
         return word.isalpha() and alpha2digit(word, self.language) != word
 
     def is_whole(self, word: str) -> bool:
@@ -226,7 +301,7 @@ class Numerals:
         held = len(tokens)
         if tokens and not word_end and tokens[-1].end() == len(text):
             word = tokens[-1].group()
-            after_number = held > 1 and self.is_number(tokens[-2].group())
+            after_number = held > 1 and self._is_held(tokens[-2].group())
             may_connect = after_number and any(
                 c.startswith(word.lower()) for c in self._connectors
             )

@@ -383,6 +383,12 @@ words and connectors listed, so that a number split across chunks is not
 written in halves: "treinta y" + "dos" is 32, not "30 y dos".) Switch it off with `numbers: false`
 under `text:` (or `--no-numbers`).
 
+text2num 3.0 or newer is needed for Italian and Dutch; with an older one
+those two stay words, with a line in the log. With `pt-PT`, numbers with
+European Portuguese's long-scale words (bilião, biliões, trilião,
+triliões: 10^12 there, 10^9 for text2num) stay words; Brazilian bilhão
+and bilhões, and `pt`, are converted.
+
 ```yaml
 text:
   numbers: true          # spoken numbers as digits (needs language)

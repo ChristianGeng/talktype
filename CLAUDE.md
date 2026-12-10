@@ -297,10 +297,13 @@ loads neither pynput, sounddevice nor X11
 - **`talktype/numerals.py`** — `text.numbers`: spoken numbers as digits through
   text2num's `alpha2digit`, in `transcription.language` (`LANGUAGES`: en,
   de, fr, es, pt, it, nl, the ones whose `CONNECTORS` and `ATOMS` are
-  listed; off otherwise; `SUFFIXES` are atoms that are only parts of
-  words, Italian's elided "trent|otto"; `may_continue` tries every way
-  of taking a cut-off word apart, and an ordinal alone ("vigésimo") is
-  held like a number word, as "vigésimo primero" is one number).
+  listed; off otherwise, also where the installed text2num rejects the
+  language: said once on stderr; `SUFFIXES` are atoms that are only parts
+  of words, Italian's elided "trent|otto"; `may_continue` tries every way
+  of taking a cut-off word apart; an ordinal alone ("vigésimo", "first")
+  and a whole scale word ("milioni") are held like a number word;
+  `LONG_SCALE`: under `pt-PT` a number with bilião/biliões/trilião/
+  triliões stays words, `apply` converting the text around it).
   `Stream` holds back the number words and
   connectors at the end of a piece, and a cut-off word that may still
   become one, so streamed output equals converting the whole text;
