@@ -1029,6 +1029,7 @@ def beep(freq: float, duration: float, volume: float = 0.12, latency: str = "low
 # Failures already logged (type and message), so a device that keeps failing
 # fills the journal with one line, not one per beep (#161).
 _beep_errors_logged: set = set()
+_beep_errors_lock = threading.Lock()  # beeps come from several threads
 
 
 def beep_device_info() -> str:
@@ -1060,9 +1061,10 @@ def log_beep_error(error: Exception, freq: float, duration: float, latency: str)
     """
     try:
         key = (type(error).__name__, str(error))
-        if key in _beep_errors_logged:
-            return
-        _beep_errors_logged.add(key)
+        with _beep_errors_lock:
+            if key in _beep_errors_logged:
+                return
+            _beep_errors_logged.add(key)
         log_stream(
             f"beep error: {type(error).__name__}: {error} "
             f"(args={error.args!r}) "

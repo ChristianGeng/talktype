@@ -48,7 +48,6 @@ def _no_device_queries(monkeypatch):
 
 
 def test_a_failing_beep_logs_why_once(monkeypatch, capsys, no_sound_on_the_desk):
-    monkeypatch.setattr(t, "config", None, raising=False)
     monkeypatch.setattr(t, "_beep_errors_logged", set())
     _no_device_queries(monkeypatch)
     error = t.sd.PortAudioError("Error opening OutputStream: Invalid number of channels", -9998)
