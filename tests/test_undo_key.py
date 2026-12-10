@@ -22,6 +22,8 @@ from pynput import keyboard
 
 import talktype.app as t
 
+GUARDED_BEGIN = "(if (fboundp 'talktype-read-file) (talktype-begin) 'outdated)"
+
 SOCKET = "unix:@kitty"
 X_WINDOW = b"4711"
 UNDO_KEY = keyboard.Key.pause
@@ -189,7 +191,7 @@ def test_emacs_undo_calls_talktype_undo_last(monkeypatch, env, capsys):
     dictate(monkeypatch, "emacs", [" eins"])
     press_undo()
     evals = [c[-1] for c in calls(env.emacs)]
-    assert evals[:3] == ["(talktype-begin)", '(talktype-append " eins")', "(talktype-end)"]
+    assert evals[:3] == [GUARDED_BEGIN, '(talktype-append " eins")', "(talktype-end)"]
     assert len(evals) == 4 and '(talktype-undo-last " eins")' in evals[3]
     assert "[undo] emacs: removed" in capsys.readouterr().out
 
@@ -390,13 +392,13 @@ def test_the_key_listener_does_not_count_its_own_keys(monkeypatch, env, capsys):
     (b'"TalkType: the dictation was edited"\n', ("refused", "the dictation was edited")),
     (b'"TalkType: \\"notes\\" is read-only"\n', ("refused", '"notes" is read-only')),
 ])
-def test_emacs_refusals_come_back_as_values(monkeypatch, stdout, expected):
+def test_emacs_refusals_come_back_as_values(monkeypatch, stdout, expected, readable_emacs_text):
     # An error over emacsclient takes 2 s with Emacs 31, longer than the
     # undo's timeout; the refusal is caught in Emacs and returned instead.
     calls = []
 
-    def emacsclient(expr, capture=False, timeout=2):
-        calls.append(expr)
+    def emacsclient(expr, capture=False, timeout=2, files=()):
+        calls.append(readable_emacs_text(expr))
         return argparse.Namespace(returncode=0, stdout=stdout, stderr=b"")
 
     monkeypatch.setattr(t, "emacsclient", emacsclient)

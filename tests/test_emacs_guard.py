@@ -76,7 +76,7 @@ class Desktop:
     def calls(self):
         """The talktype.el calls, with the socket each went to."""
         return [
-            (s, re.search(r"talktype-[a-z-]+", expr).group())
+            (s, next(n for n in re.findall(r"talktype-[a-z-]+", expr) if n != "talktype-read-file"))
             for s, expr in self.clients
             if expr != "(emacs-pid)"
         ]
@@ -584,7 +584,7 @@ def test_emacs_in_kitty_opens_in_the_selected_window(desk):
     desk.servers = {"server": FRAME_PID}
     t.write_text(" Hallo")
     assert [expr for _, expr in desk.clients if "talktype-begin" in expr] == [
-        "(talktype-begin)"
+        "(if (fboundp 'talktype-read-file) (talktype-begin) 'outdated)"
     ]
 
 

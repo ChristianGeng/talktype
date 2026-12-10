@@ -519,3 +519,56 @@ def test_the_dictation_opens_in_the_frame_with_the_recordings_window(
     assert t.write_text(" eins") == "emacs"
     assert t.emacs_frame == "0x1"
     assert buffer_text(doom, tmp_path) == "Diktat: eins"
+
+
+def test_the_text_is_not_in_emacsclients_arguments(monkeypatch, server, tmp_path):
+    """#158: the text, the tail and the undo's text go through private
+    files, which Emacs reads and deletes; no argv holds a word of it."""
+    runtime = tmp_path / "run"
+    runtime.mkdir(mode=0o700)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+    open_buffer(server, "")
+    use(monkeypatch, server)
+    argvs = []
+    real = subprocess.run
+
+    def spy(cmd, **kw):
+        argvs.append(cmd)
+        return real(cmd, **kw)
+
+    monkeypatch.setattr(t.subprocess, "run", spy)
+    secret = "Geheimnis Grüße 🎤"
+    assert t.emacs_call("talktype-begin")
+    assert t.emacs_tail(secret, "Schwanz")
+    assert t.emacs_call("talktype-end")
+    assert t.emacs_undo_last(secret) is None
+    assert argvs and not [a for a in argvs if "Geheimnis" in " ".join(a) or "Schwanz" in " ".join(a)]
+    assert not list((runtime / "talktype").iterdir())
+    assert buffer_text(server, tmp_path) == ""
+
+
+def test_an_older_talktype_el_opens_nothing_and_the_text_stays_in_history(monkeypatch, server, tmp_path, capsys):
+    """#158, mixed versions: TalkType upgraded, Emacs still has the talktype.el
+    without talktype-read-file. No region is opened and no text goes in argv."""
+    use(monkeypatch, server)
+    monkeypatch.setattr(t, "paste_text", lambda text, **kw: pytest.fail("pasted"))
+    open_buffer(server, "x")
+    eval_in(server, "(fmakunbound (quote talktype-read-file))")
+    argvs = []
+    real = subprocess.run
+    monkeypatch.setattr(t.subprocess, "run", lambda cmd, **kw: argvs.append(cmd) or real(cmd, **kw))
+    with pytest.raises(t.EmacsNotWritten, match="update talktype.el"):
+        t.emacs_begin()
+    session = dictate(server, [" eins"])
+    assert session.route == "none"
+    assert "update talktype.el" in capsys.readouterr().out
+    assert buffer_text(server, tmp_path) == "x"
+    assert not [a for a in argvs if "eins" in " ".join(a)]
+    done = eval_in(server, "talktype--overlay")  # no region was opened
+    assert done.stdout.strip() == b"nil", done.stderr
+
+
+@pytest.fixture(autouse=True)
+def readable_emacs_text():
+    """Here the real files are read, by a real Emacs (conftest.py's fixture
+    of this name shows the text in the expression instead)."""

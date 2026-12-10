@@ -1641,6 +1641,36 @@ unchanged. `--no-stream-tail` (config `stream_tail: false`) writes only
 the settled words, as before; Nemotron's words are final as they come and
 have no tail, and the other routes never get one.
 
+The text never appears in `emacsclient`'s arguments, which other users of
+the machine can read in `/proc/<pid>/cmdline`: each chunk (also the tail,
+the final text and what the undo key checks) goes into a file only you can
+read, in `$XDG_RUNTIME_DIR/talktype` (else `talktype-<uid>` in the
+temporary directory), and `talktype-read-file` reads and deletes it. If
+that directory is not yours alone, nothing is sent and the text stays in
+the history. A relative `$XDG_RUNTIME_DIR` is ignored. The directory's
+parent must be safe too: yours and closed to others, or root's and sticky
+(`/tmp`), so that nobody else can rename or replace the directory. If the
+temporary directory's `talktype-<uid>` name is taken by something that is
+not your private directory (another user can reserve it in a shared
+`/tmp`), or the runtime directory is open to others, TalkType makes a
+fresh `talktype-…` directory in the temporary directory for the run and
+removes it at exit; if that one is not safe either, nothing is sent. When
+`emacsclient` times out, the files stay, since Emacs may only be busy and
+run the request later (as it would have inserted the text from the
+arguments); each write removes the files older than 60 seconds that Emacs
+never read. On
+Windows, which has no user IDs to check, the emacs route's private files
+are not supported: nothing is sent, the text stays in the history and the
+log says so.
+
+The Emacs server must be able to read that directory: the same user, on
+the same filesystem, so not an Emacs in a container or flatpak. And
+`talktype.el` must be as new as TalkType: with an older one loaded (after
+`uv tool install --force` upgraded only the command), TalkType opens no
+dictation, logs and shows "update and reload talktype.el", and the text
+stays in the history. Update the file and reload it (`M-x load-file`, or
+restart Emacs).
+
 The evil state and the mark stay as they are, and point moves along only if
 it was at the end of the dictation. Selecting another buffer meanwhile does
 not matter: the words keep going into the buffer the dictation started in.

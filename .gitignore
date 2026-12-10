@@ -61,3 +61,6 @@ REDDIT_POSTS_TALKTYPE.md
 
 # Mutation testing (mutmut; see CLAUDE.md)
 mutants/
+
+# uv
+uv.lock

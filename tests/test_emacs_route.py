@@ -18,6 +18,8 @@ if not os.environ.get("DISPLAY"):
 
 import talktype.app as t  # noqa: E402
 
+GUARDED_BEGIN = "(if (fboundp 'talktype-read-file) (talktype-begin) 'outdated)"
+
 EMACSCLIENT = "/usr/bin/emacsclient"
 
 
@@ -256,7 +258,7 @@ def test_session_opens_writes_and_closes_the_emacs_region(monkeypatch, recorded)
     session.stop()
     session.end()
     assert evals(runs) == [
-        "(talktype-begin)",
+        GUARDED_BEGIN,
         '(talktype-append " eins")',
         '(talktype-append " zwei")',
         "(talktype-end)",
@@ -279,7 +281,7 @@ def test_session_writes_nothing_when_emacs_refuses(monkeypatch, recorded):
     session.write(" eins")
     session.stop()
     session.end()
-    assert evals(runs) == ["(talktype-begin)"]
+    assert evals(runs) == [GUARDED_BEGIN]
     assert pastes == []
 
 
@@ -300,7 +302,7 @@ def test_nemotron_session_closes_the_emacs_region(monkeypatch, recorded):
     session.finish()
     session.end()
     assert evals(runs) == [
-        "(talktype-begin)",
+        GUARDED_BEGIN,
         '(talktype-append " hallo")',
         "(talktype-end)",
     ]
@@ -340,7 +342,7 @@ def test_session_stops_writing_when_emacs_fails_mid_dictation(monkeypatch, recor
     session.stop()
     session.end()
     assert evals(runs) == [
-        "(talktype-begin)",
+        GUARDED_BEGIN,
         '(talktype-append " eins")',
         '(talktype-append " zwei")',
         "(talktype-end)",
@@ -372,7 +374,7 @@ def test_session_retries_closing_the_region(monkeypatch, recorded):
     session.end()
     session.end()  # already closed: nothing more
     assert evals(runs) == [
-        "(talktype-begin)",
+        GUARDED_BEGIN,
         '(talktype-append " eins")',
         "(talktype-end)",
         "(talktype-end)",

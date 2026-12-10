@@ -112,3 +112,46 @@ def no_sound_on_the_desk(monkeypatch):
 def real_sound():
     """sounddevice's real output functions, as no_sound_on_the_desk found them."""
     return REAL_SOUND
+
+
+def lisp_literal(literal: str) -> str:
+    """The text of a Lisp string literal as lisp_string() writes it, decoded
+    in one pass: \\\\, \\", \\n, \\uXXXX and \\UXXXXXXXX."""
+    import re
+
+    def decode(match):
+        escaped = match.group(1)
+        if len(escaped) > 1:  # uXXXX or UXXXXXXXX
+            return chr(int(escaped[1:], 16))
+        return "\n" if escaped == "n" else escaped  # \n; \\ and \" as they are
+
+    return re.sub(r"\\(u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|.)", decode, literal[1:-1])
+
+
+@pytest.fixture(autouse=True)
+def readable_emacs_text(monkeypatch):
+    """Tests that look at the expression emacsclient is given see the text
+    in it, as before #158: the Lisp string, read from the file the real
+    expression names. The file is still removed by emacsclient(). Tests of
+    the files themselves and the e2e tests override this fixture."""
+    import re
+
+    app = sys.modules.get("talktype.app")
+    if app is None:
+        return lambda expr: expr
+    real = app.emacsclient
+    reading = re.compile(r'\(talktype-read-file ("(?:[^"\\]|\\.)*")\)')
+
+    def inline(match):
+        path = lisp_literal(match.group(1))
+        with open(path, encoding="utf-8") as f:
+            return app.lisp_string(f.read())
+
+    def text_in(expr):
+        return reading.sub(inline, expr)
+
+    def emacsclient(expr, *args, **kw):
+        return real(text_in(expr), *args, **kw)
+
+    monkeypatch.setattr(app, "emacsclient", emacsclient)
+    return text_in  # for a test that replaces emacsclient() itself

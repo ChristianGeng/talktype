@@ -52,6 +52,7 @@ from talktype import capabilities
 from talktype import deepgram
 from talktype import elevenlabs
 from talktype import emacssocket
+from talktype import emacstext
 from talktype import engines
 from talktype import language as languages
 from talktype import mistral_realtime
@@ -2466,12 +2467,14 @@ FOUND = object()  # emacsclient()'s socket by default: emacs_socket_used
 
 
 def emacsclient(
-    expr: str, capture: bool = False, timeout: float = 2, socket=FOUND
+    expr: str, capture: bool = False, timeout: float = 2, socket=FOUND, files=()
 ) -> subprocess.CompletedProcess | None:
     """Evaluate expr in the Emacs server; None if emacsclient could not run.
 
     socket is the server's socket (None: emacsclient's default); FOUND,
     the default, is emacs_socket_used, or else config.emacs_socket.
+    files are the text files expr reads (emacs_text()); they are removed
+    afterwards in case Emacs did not.
     """
     if socket is FOUND:
         socket = emacs_socket_used or getattr(config, "emacs_socket", None)
@@ -2479,17 +2482,60 @@ def emacsclient(
     if socket:
         cmd += ["-s", socket]
     cmd += ["--eval", expr]
+    keep = False
     try:
         pipe = subprocess.PIPE if capture else subprocess.DEVNULL
         return subprocess.run(cmd, stdout=pipe, stderr=pipe, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        # Emacs may only be busy and run the request later, which then
+        # reads the files: the old argv text would have been inserted then
+        # too. talktype-read-file deletes them; emacstext.prune() removes
+        # the ones Emacs never reads, with the next write.
+        keep = True
         return None
+    except OSError:
+        return None
+    finally:
+        if not keep:
+            emacstext.remove_files(files)
+
+
+def emacs_text(text: str, files: list) -> str:
+    """A Lisp expression for text that keeps it out of emacsclient's
+    arguments, which other users can read in /proc/PID/cmdline (#158): the
+    text goes into a file only the user can read, as UTF-8, which
+    talktype-read-file reads and deletes. The path is added to files, for
+    emacsclient() to remove if Emacs does not. Raises OSError."""
+    path = emacstext.write(text)
+    files.append(path)
+    return f"(talktype-read-file {lisp_string(path)})"
+
+
+def emacs_texts(build, *texts: str):
+    """build(*expressions) for texts passed by emacs_text(); returns
+    (expr, files), or (None, []) if a file could not be made."""
+    files: list = []
+    try:
+        return build(*(emacs_text(text, files) for text in texts)), files
+    except OSError as error:
+        emacstext.remove_files(files)
+        log_stream(f"no private file to give Emacs the text: {error}")
+        return None, []
 
 
 def emacs_call(function: str, *args: str) -> bool:
-    """Call a talktype.el function with string arguments; True if it succeeded."""
-    expr = "(" + " ".join([function, *map(lisp_string, args)]) + ")"
-    done = emacsclient(expr)
+    """Call a talktype.el function with string arguments; True if it succeeded.
+
+    talktype-begin is asked in the same call whether the loaded talktype.el
+    has talktype-read-file (see emacs_begin()), else EmacsNotWritten."""
+    expr, files = emacs_texts(lambda *a: "(" + " ".join([function, *a]) + ")", *args)
+    if expr is None:
+        return False
+    if function == "talktype-begin":
+        done = emacsclient(f"(if (fboundp 'talktype-read-file) {expr} 'outdated)", capture=True, files=files)
+        outdated_check(done)
+    else:
+        done = emacsclient(expr, files=files)
     return done is not None and done.returncode == 0
 
 
@@ -2501,12 +2547,16 @@ def emacs_tail(text: str, tail: str) -> bool | None:
     failed), False if the text did not. A failing tail is caught in
     Emacs, not signalled: an error over emacsclient can take seconds.
     """
-    set_tail = f"(ignore-errors (talktype-set-tail {lisp_string(tail)}))"
-    if text:
-        expr = f"(progn (talktype-append {lisp_string(text)}) {set_tail})"
-    else:
-        expr = set_tail
-    done = emacsclient(expr, capture=True)
+    def build(tail_text, text_expr=None):
+        set_tail = f"(ignore-errors (talktype-set-tail {tail_text}))"
+        if text_expr is None:
+            return set_tail
+        return f"(progn (talktype-append {text_expr}) {set_tail})"
+
+    expr, files = emacs_texts(build, *([tail, text] if text else [tail]))
+    if expr is None:
+        return False
+    done = emacsclient(expr, capture=True, files=files)
     if done is None or done.returncode != 0:
         return False
     return True if (done.stdout or b"").strip() == b"t" else None
@@ -2732,23 +2782,41 @@ def emacs_route() -> str | None:
 emacs_frame: str | None = None
 
 
+OUTDATED_TALKTYPE_EL = (
+    "the talktype.el loaded in Emacs is older than TalkType (no talktype-read-file): "
+    "update talktype.el and reload it (M-x load-file, or restart Emacs); "
+    "nothing written, the text is in the history"
+)
+
+
+def outdated_check(done):
+    """EmacsNotWritten if the answer to a guarded talktype-begin says the
+    loaded talktype.el is too old to read the text files (#158)."""
+    if done is not None and done.returncode == 0 and (getattr(done, "stdout", None) or b"").strip() == b"outdated":
+        raise EmacsNotWritten(OUTDATED_TALKTYPE_EL, "Update and reload talktype.el; the text is in the history")
+
+
 def emacs_begin() -> bool:
     """talktype-begin in emacs_frame (when the server has a frame with that
     outer-window-id), else in the server's selected window; True if it
-    succeeded."""
+    succeeded. An Emacs whose talktype.el has no talktype-read-file
+    (TalkType upgraded, Emacs not) is asked first, in the same call, and
+    opens nothing: EmacsNotWritten, since no text would reach it (#158)."""
     if not emacs_frame:
         return emacs_call("talktype-begin")
-    expr = (
+    begin = (
         "(let (frame) (dolist (f (frame-list)) "
         f"(when (equal (frame-parameter f 'outer-window-id) {lisp_string(emacs_frame)}) "
         "(setq frame f))) "
         "(if frame (progn (with-selected-frame frame (talktype-begin)) 'frame) "
         "(talktype-begin) 'selected))"
     )
-    done = emacsclient(expr, capture=True)
+    done = emacsclient(f"(if (fboundp 'talktype-read-file) {begin} 'outdated)", capture=True)
     if done is None or done.returncode != 0:
         return False
-    if (done.stdout or b"").strip() == b"selected":
+    outdated_check(done)
+    answer = (done.stdout or b"").strip()
+    if answer == b"selected":
         # A toolkit or window manager whose X window isn't the frame's
         # outer-window-id: the dictation is where Emacs's focus is.
         log_stream(f"no Emacs frame has the window {emacs_frame}; writing in the selected one")
@@ -3192,7 +3260,12 @@ class StreamingSession:
             self.clipboard = save_clipboard(self.route)
             note = ""
             if self.route == "emacs":
-                self.emacs_open = emacs_begin()
+                try:
+                    self.emacs_open = emacs_begin()
+                except EmacsNotWritten as error:
+                    self.emacs_open = False
+                    log_stream(str(error))
+                    show_status("⚠️ EMACS", error.detail)
                 if not self.emacs_open:
                     # Emacs refused (read-only buffer, minibuffer, isearch) or
                     # talktype.el is not loaded; typing keys there would run
@@ -4542,12 +4615,17 @@ def emacs_undo_last(text: str) -> tuple[str, str] | None:
     A refusal comes back as the value of the call, not as an error: an
     error over emacsclient takes 2 s to arrive with Emacs 31, longer than
     UNDO_TIMEOUT_S, and state_lock is held meanwhile."""
-    done = emacsclient(
-        "(condition-case err"
-        f" (progn (talktype-undo-last {lisp_string(text)}) nil)"
-        " (user-error (error-message-string err)))",
-        capture=True, timeout=UNDO_TIMEOUT_S,
+    expr, files = emacs_texts(
+        lambda text_expr: (
+            "(condition-case err"
+            f" (progn (talktype-undo-last {text_expr}) nil)"
+            " (user-error (error-message-string err)))"
+        ),
+        text,
     )
+    if expr is None:
+        return "failed", "no private file to give Emacs the text"
+    done = emacsclient(expr, capture=True, timeout=UNDO_TIMEOUT_S, files=files)
     if done is None:
         return "failed", "emacsclient could not run or timed out"
     if done.returncode != 0:

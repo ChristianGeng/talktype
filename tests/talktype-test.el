@@ -1142,3 +1142,28 @@ Return the messages it showed, once the process has ended."
                  (lambda (code) (setq set code))))
         (talktype-toggle-language))
       (should (equal set "de")))))
+
+;; #158: dictated text reaches Emacs in a file, not in emacsclient's argv.
+(ert-deftest talktype-test-read-file-returns-utf-8-text-and-deletes-it ()
+  (let ((file (make-temp-file "talktype-test"))
+        (text "Grüße \"aus\" Köln € \U0001F3A4\nzwei"))
+    (let ((coding-system-for-write 'utf-8-unix))
+      (write-region text nil file nil 'silent))
+    (let ((coding-system-for-read 'latin-1))  ; the caller's locale is no matter
+      (should (equal (talktype-read-file file) text)))
+    (should-not (file-exists-p file))))
+
+(ert-deftest talktype-test-read-file-gives-the-text-to-append ()
+  (talktype-test--in-buffer "Hallo "
+    (let ((file (make-temp-file "talktype-test")))
+      (write-region "(kill-emacs) \"" nil file nil 'silent)
+      (talktype-begin)
+      (talktype-append (talktype-read-file file))
+      (should (equal (buffer-string) "Hallo (kill-emacs) \"")))))
+
+(ert-deftest talktype-test-read-file-deletes-an-unreadable-file ()
+  (let ((file (make-temp-file "talktype-test")))
+    (cl-letf (((symbol-function 'insert-file-contents)
+               (lambda (&rest _) (error "no"))))
+      (should-error (talktype-read-file file)))
+    (should-not (file-exists-p file))))
