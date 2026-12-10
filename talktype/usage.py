@@ -565,9 +565,12 @@ def unused_providers(
         base = load_config(directory, profile="none")
     except ValueError:
         return {}
-    skip = {provider for totals in data["days"].values() for provider in totals}
+    # local is free and always at hand: naming it would only be noise.
+    skip = {"local"}
+    skip |= {provider for totals in data["days"].values() for provider in totals}
     labels = {label for label, _ in shown or ()}
-    skip |= {name for name in balance.QUERIES if balance.LABELS[name] in labels}
+    # Any balance line counts, "console only" (OpenAI, Mistral) included.
+    skip |= {name for name, label in balance.LABELS.items() if label in labels}
     found: dict[str, list[str]] = {}
     for name in profile_cli.available(directory):
         try:

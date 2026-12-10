@@ -578,6 +578,13 @@ def test_an_unparsable_profile_is_skipped(home, capsys):
     assert "broken" not in out
 
 
+def test_local_engines_are_never_named(home, capsys):
+    # Free and always at hand: a local profile is no provider to remind of.
+    write_profile(home, "local/nemotron", "transcription:\n  mode: local\n")
+    usage.main(["--no-balance"], today=TODAY)
+    assert "Not used" not in capsys.readouterr().out
+
+
 def test_no_profiles_directory_is_no_line(home, capsys):
     usage.main(["--no-balance"], today=TODAY)
     assert "Not used" not in capsys.readouterr().out
