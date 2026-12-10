@@ -797,7 +797,12 @@ Examples:
             "transcription.mistral_realtime_delay_ms must be 80 to 1200 in steps of 80, "
             f"or 2400, got {args.mistral_realtime_delay_ms!r}"
         )
-    if args.stream_engine == "elevenlabs-realtime" and elevenlabs.unsupported(args.elevenlabs_realtime_url):
+    if (
+        args.stream
+        and not args.api
+        and args.stream_engine == "elevenlabs-realtime"
+        and elevenlabs.unsupported(args.elevenlabs_realtime_url)
+    ):
         given = ", ".join(elevenlabs.unsupported(args.elevenlabs_realtime_url))
         parser.error(
             f"transcription.elevenlabs_realtime_url: {given} is not supported; "
@@ -3516,7 +3521,10 @@ def transcribe_and_paste(
                     history.add(text, raw=live.raw.strip())
                     if getattr(live, "uncertain_end", False):
                         # A transcript the VAD committed may have crossed
-                        # the last commit, and its answer never came.
+                        # the last commit, and its answer never came. Kept
+                        # also when quiet: ElevenLabs heard words in it.
+                        if not kept and len(audio):
+                            history.save_pending_audio(to_wav(audio))
                         log_stream(f"{live.ENGINE}: ended by the wait after the last words; recording kept for the retry key")
                     else:
                         history.clear_pending_audio()

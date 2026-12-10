@@ -28,7 +28,7 @@ if not os.environ.get("DISPLAY"):
         "talktype imports pynput, which needs an X display", allow_module_level=True
     )
 
-from test_nemotron_pending import LOUD  # noqa: E402
+from test_nemotron_pending import LOUD, QUIET  # noqa: E402
 from test_realtime_session import KEY, REAL_CONNECT, FakeConnection, typed  # noqa: E402
 from test_realtime_session import api as realtime_api  # noqa: E402,F401
 from test_replacements_session import add_audio, env, wait_for  # noqa: E402,F401
@@ -209,6 +209,16 @@ def test_an_end_by_the_grace_keeps_the_recording(api, capsys):
     assert api.history.pending is not None
     assert api.beeps == []
     assert "recording kept for the retry key" in capsys.readouterr().out
+
+
+def test_an_end_by_the_grace_keeps_a_quiet_recording(api):
+    """Too quiet for the local check, but ElevenLabs heard words in it."""
+    session = t.ElevenLabsRealtimeSession()
+    api.conn.at_commit = [committed("Whispered.")]
+    t.transcribe_and_paste(QUIET, session)
+    assert session.uncertain_end
+    assert typed(api) == " Whispered."
+    assert api.history.pending is not None
 
 
 def test_an_answer_clears_the_recording(api):
@@ -705,12 +715,32 @@ def test_an_unsupported_url_parameter_is_a_config_error(monkeypatch, capsys, par
         parse(
             monkeypatch,
             {
+                "streaming": True,
                 "stream_engine": "elevenlabs-realtime",
                 "elevenlabs_realtime_url": f"{el.DEFAULT_URL}?{param}=x",
             },
         )
     err = capsys.readouterr().err
     assert f"transcription.elevenlabs_realtime_url: {param} is not supported" in err
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        {"streaming": False},
+        {"streaming": True, "mode": "api", "api_url": "https://api.elevenlabs.io/v1/speech-to-text"},
+    ],
+)
+def test_an_unsupported_url_parameter_is_ignored_without_the_stream(monkeypatch, given):
+    args = parse(
+        monkeypatch,
+        {
+            **given,
+            "stream_engine": "elevenlabs-realtime",
+            "elevenlabs_realtime_url": f"{el.DEFAULT_URL}?entity_redaction=all",
+        },
+    )
+    assert args.stream_engine == "elevenlabs-realtime"
 
 
 def test_the_elevenlabs_url_is_not_checked_for_another_engine(monkeypatch):
