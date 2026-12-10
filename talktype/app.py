@@ -1139,7 +1139,10 @@ class XTimeout(Exception):
 
 
 def x_call(argv: list) -> str:
-    """An X call as the log names it: "xdotool key", "xprop WM_CLASS"."""
+    """An X call as the log names it: "xdotool key", "xprop WM_CLASS",
+    "xclip copy" and "xclip paste"."""
+    if argv[0] == "xclip":
+        return "xclip paste" if "-o" in argv else "xclip copy"
     return f"{argv[0]} {argv[-1] if argv[0] == 'xprop' else argv[1]}"
 
 
@@ -2003,9 +2006,9 @@ def paste_now(text: str, restore_clipboard: bool, keep_on_failure: bool = True):
     # Save old clipboard: a restore still waiting holds it (#119)
     old_clipboard, pending = take_pending() if restore_clipboard else (None, None)
 
-    # Set new clipboard
+    # Set new clipboard (XTimeout: X doesn't answer, nothing written over)
     try:
-        pyperclip.copy(text)
+        clipboard_copy(text)
     except BaseException:
         # Nothing written over: the restore taken over still applies.
         if pending is not None:
@@ -2078,6 +2081,42 @@ _pending_clipboard: tuple[int, str, str | None] | None = None
 _clipboard_generation = 0
 
 
+def xclip_in_use() -> bool:
+    """True if the clipboard goes through xclip (bounded by X_TIMEOUT_S, #147).
+
+    Linux with xclip installed, except under Wayland with wl-copy, which
+    pyperclip prefers there; otherwise pyperclip picks the tool (xsel,
+    wl-copy, pbcopy, the Windows API), unbounded as before.
+    """
+    if SYSTEM != "Linux" or not shutil.which("xclip"):
+        return False
+    return not (os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-copy"))
+
+
+XCLIP_CLIPBOARD = ["xclip", "-selection", "clipboard"]
+
+
+def clipboard_copy(text: str):
+    """pyperclip.copy through x_run, so xclip's timeout is XTimeout (#147)."""
+    if xclip_in_use():
+        x_run(XCLIP_CLIPBOARD, input=text.encode("utf-8"))
+    else:
+        pyperclip.copy(text)
+
+
+def clipboard_paste() -> str:
+    """pyperclip.paste through x_output; XTimeout if xclip doesn't answer.
+
+    An empty clipboard is "" (xclip -o exits 1 with no text to give).
+    """
+    if not xclip_in_use():
+        return pyperclip.paste()
+    try:
+        return x_output(XCLIP_CLIPBOARD + ["-o"]).decode("utf-8", errors="replace")
+    except subprocess.CalledProcessError:
+        return ""
+
+
 def take_clipboard() -> str | None:
     """The user's clipboard, to restore after writing over it.
 
@@ -2095,8 +2134,8 @@ def take_pending() -> tuple[str | None, tuple | None]:
     with _clipboard_lock:
         pending, _pending_clipboard = _pending_clipboard, None
         try:
-            current = pyperclip.paste()
-        except Exception:
+            current = clipboard_paste()
+        except Exception:  # XTimeout too: unreadable, as without xclip
             current = None
         if pending is not None and (current is None or pending[2] in (None, current)):
             return pending[1], pending
@@ -2125,9 +2164,9 @@ def schedule_restore(saved: str | None, delay: float, pasted: str | None = None)
                 return  # a later paste or session took it over
             _pending_clipboard = None
             try:
-                if pasted is None or pyperclip.paste() == pasted:
-                    pyperclip.copy(saved)
-            except Exception:
+                if pasted is None or clipboard_paste() == pasted:
+                    clipboard_copy(saved)
+            except Exception:  # XTimeout too: the user's clipboard stays as it is
                 pass
 
     threading.Thread(target=restore, daemon=True, name=CLIPBOARD_RESTORE_THREAD).start()
@@ -2800,11 +2839,14 @@ def paste_into_terminal(text: str):
     The text goes as it is: no newline is added, so nothing is submitted.
     The session saves the clipboard before the first chunk and restores it
     after the last, so there is no restore or debounce here. Raises
-    ClipboardUnavailable if the clipboard can't be set, and FocusLeft if
+    ClipboardUnavailable if the clipboard can't be set, XTimeout if xclip
+    doesn't answer (the writing stops, as for xdotool), and FocusLeft if
     another window has the focus when the keys would go out.
     """
     try:
-        pyperclip.copy(text)
+        clipboard_copy(text)
+    except XTimeout:
+        raise  # X doesn't answer: typing would not get through either
     except Exception as error:
         raise ClipboardUnavailable from error
     time.sleep(0.05)  # let xclip take the selection

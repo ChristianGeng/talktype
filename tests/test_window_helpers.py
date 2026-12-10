@@ -517,6 +517,100 @@ def test_a_kitty_socket_that_is_no_text_is_still_unreachable(monkeypatch, linux,
     assert t.kitty_focused_window() == {}
 
 
+# === The clipboard calls (#147): xclip through x_output() and x_run() ===
+
+
+@pytest.fixture
+def xclip(monkeypatch, linux):
+    """The bounded xclip path, with subprocess.run and check_output replaced."""
+    monkeypatch.setattr(t, "xclip_in_use", lambda: True)
+    monkeypatch.setattr(t, "_pending_clipboard", None)
+
+
+def test_clipboard_copy_and_paste_are_bounded_xclip_calls(xclip, monkeypatch):
+    seen = []
+
+    def run(cmd, **kw):
+        seen.append((cmd, kw))
+
+    def output(cmd, **kw):
+        seen.append((cmd, kw))
+        return "grüße".encode()
+
+    monkeypatch.setattr(t.subprocess, "run", run)
+    monkeypatch.setattr(t.subprocess, "check_output", output)
+    t.clipboard_copy("grüße")
+    assert t.clipboard_paste() == "grüße"
+    (copy, copy_kw), (paste, paste_kw) = seen
+    assert copy == ["xclip", "-selection", "clipboard"]
+    assert copy_kw["input"] == "grüße".encode()
+    assert paste == ["xclip", "-selection", "clipboard", "-o"]
+    assert copy_kw["timeout"] == paste_kw["timeout"] == t.X_TIMEOUT_S
+
+
+def test_an_empty_clipboard_reads_as_empty_text(xclip, monkeypatch):
+    """xclip -o exits 1 when nothing is selected; pyperclip gave ""."""
+
+    def empty(cmd, **kw):
+        raise subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr(t.subprocess, "check_output", empty)
+    assert t.clipboard_paste() == ""
+
+
+def test_a_hanging_xclip_is_an_xtimeout(xclip, monkeypatch):
+    monkeypatch.setattr(t.subprocess, "run", hanging)
+    monkeypatch.setattr(t.subprocess, "check_output", hanging)
+    with pytest.raises(t.XTimeout, match="xclip copy"):
+        t.clipboard_copy("text")
+    with pytest.raises(t.XTimeout, match="xclip paste"):
+        t.clipboard_paste()
+
+
+def test_an_unreadable_clipboard_still_returns_the_pending_restore(xclip, monkeypatch):
+    """take_pending() takes a hang for "can't be read" (#119): the restore
+    waiting still applies, and nothing blocks the session's save."""
+    monkeypatch.setattr(t.subprocess, "check_output", hanging)
+    monkeypatch.setattr(t, "_pending_clipboard", (5, "mine", "dictation"))
+    saved, pending = t.take_pending()
+    assert saved == "mine" and pending == (5, "mine", "dictation")
+    assert t.take_clipboard() is None  # nothing waits, nothing readable
+
+
+def test_a_hanging_restore_gives_up_quietly(xclip, monkeypatch):
+    monkeypatch.setattr(t.subprocess, "check_output", hanging)
+    monkeypatch.setattr(t.subprocess, "run", hanging)
+    t.schedule_restore("mine", 0, pasted="dictation")
+    for thread in t.threading.enumerate():
+        if thread.name == t.CLIPBOARD_RESTORE_THREAD:
+            thread.join(5)
+    assert t._pending_clipboard is None
+
+
+def test_a_streamed_chunk_whose_copy_hangs_is_an_xtimeout(xclip, monkeypatch):
+    """Not ClipboardUnavailable: typing instead would hang on X as well."""
+    monkeypatch.setattr(t.subprocess, "run", hanging)
+    with pytest.raises(t.XTimeout):
+        t.paste_into_terminal("chunk")
+
+
+def test_no_clipboard_call_bypasses_the_timeout():
+    """xclip runs only through x_output() and x_run(), and the app calls
+    pyperclip only in clipboard_copy() and clipboard_paste()."""
+    source = pathlib.Path(t.__file__).read_text(encoding="utf-8")
+    lines = [s.strip() for s in source.splitlines() if "XCLIP_CLIPBOARD" in s]
+    assert lines
+    bare = [
+        s for s in lines
+        if not s.startswith("XCLIP_CLIPBOARD =") and not re.search(r"\bx_(output|run)\(", s)
+    ]
+    assert bare == []
+    others = [
+        s.strip() for s in source.splitlines() if re.search(r"\bpyperclip\.(copy|paste)\(", s)
+    ]
+    assert others == ["pyperclip.copy(text)", "return pyperclip.paste()"]
+
+
 def test_kitty_reachable_passes_an_x_timeout_on(monkeypatch, linux):
     xprop(monkeypatch, hanging)
     monkeypatch.setattr(t, "target_window", WINDOW)
