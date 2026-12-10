@@ -519,3 +519,35 @@ def test_the_dictation_opens_in_the_frame_with_the_recordings_window(
     assert t.write_text(" eins") == "emacs"
     assert t.emacs_frame == "0x1"
     assert buffer_text(doom, tmp_path) == "Diktat: eins"
+
+
+def test_the_text_is_not_in_emacsclients_arguments(monkeypatch, server, tmp_path):
+    """#158: the text, the tail and the undo's text go through private
+    files, which Emacs reads and deletes; no argv holds a word of it."""
+    runtime = tmp_path / "run"
+    runtime.mkdir(mode=0o700)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+    open_buffer(server, "")
+    use(monkeypatch, server)
+    argvs = []
+    real = subprocess.run
+
+    def spy(cmd, **kw):
+        argvs.append(cmd)
+        return real(cmd, **kw)
+
+    monkeypatch.setattr(t.subprocess, "run", spy)
+    secret = "Geheimnis Grüße 🎤"
+    assert t.emacs_call("talktype-begin")
+    assert t.emacs_tail(secret, "Schwanz")
+    assert t.emacs_call("talktype-end")
+    assert t.emacs_undo_last(secret) is None
+    assert argvs and not [a for a in argvs if "Geheimnis" in " ".join(a) or "Schwanz" in " ".join(a)]
+    assert not list((runtime / "talktype").iterdir())
+    assert buffer_text(server, tmp_path) == ""
+
+
+@pytest.fixture(autouse=True)
+def readable_emacs_text():
+    """Here the real files are read, by a real Emacs (conftest.py's fixture
+    of this name shows the text in the expression instead)."""

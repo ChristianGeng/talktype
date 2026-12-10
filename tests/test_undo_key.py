@@ -390,13 +390,13 @@ def test_the_key_listener_does_not_count_its_own_keys(monkeypatch, env, capsys):
     (b'"TalkType: the dictation was edited"\n', ("refused", "the dictation was edited")),
     (b'"TalkType: \\"notes\\" is read-only"\n', ("refused", '"notes" is read-only')),
 ])
-def test_emacs_refusals_come_back_as_values(monkeypatch, stdout, expected):
+def test_emacs_refusals_come_back_as_values(monkeypatch, stdout, expected, readable_emacs_text):
     # An error over emacsclient takes 2 s with Emacs 31, longer than the
     # undo's timeout; the refusal is caught in Emacs and returned instead.
     calls = []
 
-    def emacsclient(expr, capture=False, timeout=2):
-        calls.append(expr)
+    def emacsclient(expr, capture=False, timeout=2, files=()):
+        calls.append(readable_emacs_text(expr))
         return argparse.Namespace(returncode=0, stdout=stdout, stderr=b"")
 
     monkeypatch.setattr(t, "emacsclient", emacsclient)

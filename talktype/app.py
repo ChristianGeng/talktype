@@ -26,6 +26,7 @@ import platform
 import queue
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -2366,12 +2367,14 @@ FOUND = object()  # emacsclient()'s socket by default: emacs_socket_used
 
 
 def emacsclient(
-    expr: str, capture: bool = False, timeout: float = 2, socket=FOUND
+    expr: str, capture: bool = False, timeout: float = 2, socket=FOUND, files=()
 ) -> subprocess.CompletedProcess | None:
     """Evaluate expr in the Emacs server; None if emacsclient could not run.
 
     socket is the server's socket (None: emacsclient's default); FOUND,
     the default, is emacs_socket_used, or else config.emacs_socket.
+    files are the text files expr reads (emacs_text()); they are removed
+    afterwards in case Emacs did not.
     """
     if socket is FOUND:
         socket = emacs_socket_used or getattr(config, "emacs_socket", None)
@@ -2384,12 +2387,66 @@ def emacsclient(
         return subprocess.run(cmd, stdout=pipe, stderr=pipe, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return None
+    finally:
+        remove_files(files)
+
+
+def remove_files(paths):
+    for path in paths:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def emacs_text_dir() -> Path:
+    """A directory only the user can use, for the text sent to Emacs (#158):
+    talktype in $XDG_RUNTIME_DIR, else talktype-<uid> in the temporary
+    directory. Raises OSError if it is not the user's own and closed to
+    others (as emacssocket checks for sockets)."""
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if runtime and Path(runtime).is_absolute():
+        directory = Path(runtime) / "talktype"
+    else:
+        directory = Path(tempfile.gettempdir()) / f"talktype-{os.getuid()}"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise OSError(f"{directory} is not a private directory of the user")
+    return directory
+
+
+def emacs_text(text: str, files: list) -> str:
+    """A Lisp expression for text that keeps it out of emacsclient's
+    arguments, which other users can read in /proc/PID/cmdline (#158): the
+    text goes into a file only the user can read, as UTF-8, which
+    talktype-read-file reads and deletes. The path is added to files, for
+    emacsclient() to remove if Emacs does not. Raises OSError."""
+    fd, path = tempfile.mkstemp(prefix="text-", dir=emacs_text_dir())  # mode 0600
+    files.append(path)
+    with os.fdopen(fd, "wb") as out:
+        out.write(text.encode("utf-8", errors="replace"))
+    return f"(talktype-read-file {lisp_string(path)})"
+
+
+def emacs_texts(build, *texts: str):
+    """build(*expressions) for texts passed by emacs_text(); returns
+    (expr, files), or (None, []) if a file could not be made."""
+    files: list = []
+    try:
+        return build(*(emacs_text(text, files) for text in texts)), files
+    except OSError as error:
+        remove_files(files)
+        log_stream(f"no private file to give Emacs the text: {error}")
+        return None, []
 
 
 def emacs_call(function: str, *args: str) -> bool:
     """Call a talktype.el function with string arguments; True if it succeeded."""
-    expr = "(" + " ".join([function, *map(lisp_string, args)]) + ")"
-    done = emacsclient(expr)
+    expr, files = emacs_texts(lambda *a: "(" + " ".join([function, *a]) + ")", *args)
+    if expr is None:
+        return False
+    done = emacsclient(expr, files=files)
     return done is not None and done.returncode == 0
 
 
@@ -2401,12 +2458,16 @@ def emacs_tail(text: str, tail: str) -> bool | None:
     failed), False if the text did not. A failing tail is caught in
     Emacs, not signalled: an error over emacsclient can take seconds.
     """
-    set_tail = f"(ignore-errors (talktype-set-tail {lisp_string(tail)}))"
-    if text:
-        expr = f"(progn (talktype-append {lisp_string(text)}) {set_tail})"
-    else:
-        expr = set_tail
-    done = emacsclient(expr, capture=True)
+    def build(tail_text, text_expr=None):
+        set_tail = f"(ignore-errors (talktype-set-tail {tail_text}))"
+        if text_expr is None:
+            return set_tail
+        return f"(progn (talktype-append {text_expr}) {set_tail})"
+
+    expr, files = emacs_texts(build, *([tail, text] if text else [tail]))
+    if expr is None:
+        return False
+    done = emacsclient(expr, capture=True, files=files)
     if done is None or done.returncode != 0:
         return False
     return True if (done.stdout or b"").strip() == b"t" else None
@@ -4444,12 +4505,17 @@ def emacs_undo_last(text: str) -> tuple[str, str] | None:
     A refusal comes back as the value of the call, not as an error: an
     error over emacsclient takes 2 s to arrive with Emacs 31, longer than
     UNDO_TIMEOUT_S, and state_lock is held meanwhile."""
-    done = emacsclient(
-        "(condition-case err"
-        f" (progn (talktype-undo-last {lisp_string(text)}) nil)"
-        " (user-error (error-message-string err)))",
-        capture=True, timeout=UNDO_TIMEOUT_S,
+    expr, files = emacs_texts(
+        lambda text_expr: (
+            "(condition-case err"
+            f" (progn (talktype-undo-last {text_expr}) nil)"
+            " (user-error (error-message-string err)))"
+        ),
+        text,
     )
+    if expr is None:
+        return "failed", "no private file to give Emacs the text"
+    done = emacsclient(expr, capture=True, timeout=UNDO_TIMEOUT_S, files=files)
     if done is None:
         return "failed", "emacsclient could not run or timed out"
     if done.returncode != 0:

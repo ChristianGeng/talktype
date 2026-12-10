@@ -294,6 +294,19 @@ A dictation still open is closed first."
   t)
 
 ;;;###autoload
+(defun talktype-read-file (file)
+  "Return the UTF-8 text in FILE as a string, and delete FILE.
+TalkType passes dictated text this way: `emacsclient --eval' arguments
+are visible to other users in /proc/PID/cmdline, a file only the user can
+read is not.  The file is deleted even if reading it fails."
+  (unwind-protect
+      (with-temp-buffer
+        (let ((coding-system-for-read 'utf-8-unix))
+          (insert-file-contents file))
+        (buffer-string))
+    (ignore-errors (delete-file file))))
+
+;;;###autoload
 (defun talktype-append (text)
   "Insert TEXT at the end of the open dictation region, before its tail."
   (interactive (list (read-string "Text: ")))

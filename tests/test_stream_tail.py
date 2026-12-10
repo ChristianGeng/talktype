@@ -255,13 +255,13 @@ def test_stream_tail_is_on_by_default_and_has_flags(monkeypatch):
     assert parse(monkeypatch, off, ["--stream-tail"]).stream_tail is True
 
 
-def test_emacs_tail_sends_one_call_that_catches_tail_errors(monkeypatch):
+def test_emacs_tail_sends_one_call_that_catches_tail_errors(monkeypatch, readable_emacs_text):
     exprs = []
     out = {"stdout": b"t\n"}
     monkeypatch.setattr(
         t,
         "emacsclient",
-        lambda expr, capture=False: exprs.append((expr, capture))
+        lambda expr, capture=False, files=(): exprs.append((readable_emacs_text(expr), capture))
         or argparse.Namespace(returncode=0, **out),
     )
     assert t.stream_write(" eins", "emacs", tail=' "zwei"') is True

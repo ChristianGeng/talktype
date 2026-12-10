@@ -112,3 +112,32 @@ def no_sound_on_the_desk(monkeypatch):
 def real_sound():
     """sounddevice's real output functions, as no_sound_on_the_desk found them."""
     return REAL_SOUND
+
+
+@pytest.fixture(autouse=True)
+def readable_emacs_text(monkeypatch):
+    """Tests that look at the expression emacsclient is given see the text
+    in it, as before #158: the Lisp string, read from the file the real
+    expression names. The file is still removed by emacsclient(). Tests of
+    the files themselves and the e2e tests override this fixture."""
+    import re
+
+    app = sys.modules.get("talktype.app")
+    if app is None:
+        return lambda expr: expr
+    real = app.emacsclient
+    reading = re.compile(r'\(talktype-read-file ("(?:[^"\\]|\\.)*")\)')
+
+    def inline(match):
+        path = match.group(1)[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+        with open(path, encoding="utf-8") as f:
+            return app.lisp_string(f.read())
+
+    def text_in(expr):
+        return reading.sub(inline, expr)
+
+    def emacsclient(expr, *args, **kw):
+        return real(text_in(expr), *args, **kw)
+
+    monkeypatch.setattr(app, "emacsclient", emacsclient)
+    return text_in  # for a test that replaces emacsclient() itself

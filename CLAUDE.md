@@ -465,7 +465,12 @@ In the repository root:
   `*TalkType usage*`. The tail is a second
   overlay at the end of the dictation overlay; append and replace work
   before it, and `talktype-end` deletes it inside the change group before
-  remembering the text for `talktype-undo-last`.
+  remembering the text for `talktype-undo-last`. `talktype-read-file`
+  returns a file's UTF-8 text and deletes it: `emacs_text()` in
+  `talktype/app.py` gives every dictated text (chunk, tail, final, undo's
+  check) to emacsclient that way, from a 0600 file in `emacs_text_dir()`,
+  so it is never in argv (#158); `tests/conftest.py`'s
+  `readable_emacs_text` shows the text in the expression again for tests.
 - **`install.sh`** — Linux installer: system packages per distro
   (apt/dnf/pacman/zypper), uv via the official installer if missing, then
   `uv tool install --force --managed-python --python 3.13 'talktype[<extras>] @ git+…'`

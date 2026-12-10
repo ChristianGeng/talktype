@@ -1630,6 +1630,14 @@ unchanged. `--no-stream-tail` (config `stream_tail: false`) writes only
 the settled words, as before; Nemotron's words are final as they come and
 have no tail, and the other routes never get one.
 
+The text never appears in `emacsclient`'s arguments, which other users of
+the machine can read in `/proc/<pid>/cmdline`: each chunk (also the tail,
+the final text and what the undo key checks) goes into a file only you can
+read, in `$XDG_RUNTIME_DIR/talktype` (else `talktype-<uid>` in the
+temporary directory), and `talktype-read-file` reads and deletes it. If
+that directory is not yours alone, nothing is sent and the text stays in
+the history.
+
 The evil state and the mark stay as they are, and point moves along only if
 it was at the end of the dictation. Selecting another buffer meanwhile does
 not matter: the words keep going into the buffer the dictation started in.
