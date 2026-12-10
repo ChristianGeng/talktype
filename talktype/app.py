@@ -1840,8 +1840,9 @@ class Transcript(NamedTuple):
 
 
 def api_hosted() -> bool:
-    """Whether API requests go to a hosted provider (#155)."""
-    return capabilities.hosted_provider(api_endpoint())
+    """Whether API requests go to a hosted provider and model not running
+    Whisper (#155)."""
+    return capabilities.hosted_provider(api_endpoint(), getattr(config, "api_model", None))
 
 
 def made_up(text: str, hosted: bool) -> bool:

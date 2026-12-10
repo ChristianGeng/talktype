@@ -2090,13 +2090,20 @@ The NO SPEECH line says which of three cases it was:
 - `loud enough (loudest 0.0520), but no words heard`: sound arrived, but
   the engine found no words in it (noise, music, or only a "Thank you."
   that Whisper makes up on near-silence). That check is for answers Whisper
-  may have given: local Whisper, the Whisper API server, or another
-  OpenAI-compatible API (Groq, a local server). Any non-empty answer from
-  a hosted provider (OpenAI, Mistral, Deepgram, ElevenLabs, OpenRouter) is
-  written as it is, also a short "Thank you.". The same rule applies after
-  the stop, on the retry key, and when the API takes over from a stream
-  engine that heard no words. A dropped API answer to a loud recording
-  leaves the recording for the retry key.
+  may have given: local Whisper, the Whisper API server, another
+  OpenAI-compatible API (Groq, a local server), and OpenAI or OpenRouter
+  asked for a `whisper-*` model (`whisper-1` is the default without
+  `transcription.api_model`). Any non-empty answer from a hosted provider
+  that doesn't run Whisper (OpenAI's and OpenRouter's
+  `gpt-4o(-mini)-transcribe`, Mistral's Voxtral, Deepgram's Nova-3,
+  ElevenLabs' Scribe) is written as it is, also a short "Thank you.". The
+  same rule applies after the stop, on the retry key, and when the API
+  takes over from a stream engine that heard no words. A dropped API
+  answer to a loud recording leaves the recording for the retry key. The
+  check has a cost where Whisper may answer: a "Thank you." (or "OK")
+  you really said is dropped as NO SPEECH, and a retry gets the same
+  answer and drops it again; say it in a longer sentence, or use a hosted
+  model that doesn't run Whisper.
 
 ### Linux: F9 does nothing right after installing
 TalkType only listens for the hotkey once the model has loaded; the first

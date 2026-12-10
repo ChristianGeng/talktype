@@ -367,13 +367,23 @@ def for_api(url: str | None) -> Capability:
     return entry
 
 
-def hosted_provider(url: str | None) -> bool:
-    """Whether the API at `url` is a hosted provider (OpenAI, Mistral,
-    Deepgram, ElevenLabs, OpenRouter), whose short answers are taken as
-    said (#155). A Whisper API server or another OpenAI-compatible API
-    (Groq, a local server) may run Whisper, which makes up a "Thank you."
-    on near-silence."""
-    return api_provider(url) not in ("server-api", "compatible-api")
+def whisper_model(model: str | None) -> bool:
+    """Whether an OpenAI-form request for `model` (`whisper-1` when unset,
+    OpenRouter's with its vendor, `openai/whisper-1`) is answered by Whisper."""
+    return str(model or OPENAI_FORM_MODEL).rpartition("/")[2].lower().startswith("whisper")
+
+
+def hosted_provider(url: str | None, model: str | None = None) -> bool:
+    """Whether the API at `url`, asked for `model` (transcription.api_model),
+    is a hosted provider not running Whisper, whose short answers are taken
+    as said (#155): Mistral, Deepgram, ElevenLabs, and OpenAI and OpenRouter
+    with a model other than `whisper-*`. Whisper makes up a "Thank you." on
+    near-silence; a Whisper API server or another OpenAI-compatible API
+    (Groq, a local server) may run it."""
+    provider = api_provider(url)
+    if provider in ("server-api", "compatible-api"):
+        return False
+    return provider not in ("openai-api", "openrouter-api") or not whisper_model(model)
 
 
 def _on_this_machine(entry: Capability) -> Capability:
