@@ -520,6 +520,30 @@ def test_a_kitty_socket_that_is_no_text_is_still_unreachable(monkeypatch, linux,
 # === The clipboard calls (#147): xclip through x_output() and x_run() ===
 
 
+# The real one: tests/conftest.py replaces it before every test.
+REAL_XCLIP_IN_USE = t.xclip_in_use
+
+
+@pytest.mark.parametrize(
+    "system, tools, wayland, bounded",
+    [
+        ("Linux", {"xclip"}, False, True),
+        ("Linux", set(), False, False),  # pyperclip picks xsel or the like
+        ("Linux", {"xclip", "wl-copy"}, True, False),  # pyperclip prefers wl-copy
+        ("Linux", {"xclip"}, True, True),  # Wayland, but only XWayland's xclip
+        ("Darwin", {"xclip"}, False, False),
+    ],
+)
+def test_xclip_in_use(monkeypatch, system, tools, wayland, bounded):
+    monkeypatch.setattr(t, "SYSTEM", system)
+    monkeypatch.setattr(t.shutil, "which", lambda name: f"/usr/bin/{name}" if name in tools else None)
+    if wayland:
+        monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    else:
+        monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    assert REAL_XCLIP_IN_USE() is bounded
+
+
 @pytest.fixture
 def xclip(monkeypatch, linux):
     """The bounded xclip path, with subprocess.run and check_output replaced."""
@@ -567,24 +591,83 @@ def test_a_hanging_xclip_is_an_xtimeout(xclip, monkeypatch):
         t.clipboard_paste()
 
 
-def test_an_unreadable_clipboard_still_returns_the_pending_restore(xclip, monkeypatch):
-    """take_pending() takes a hang for "can't be read" (#119): the restore
-    waiting still applies, and nothing blocks the session's save."""
+def test_a_clipboard_owner_that_doesnt_answer_is_not_written_over(xclip, monkeypatch):
+    """A hang is not "can't be read": the owner may hold the user's cut
+    text, so the save raises and the restore waiting stays (#147)."""
     monkeypatch.setattr(t.subprocess, "check_output", hanging)
     monkeypatch.setattr(t, "_pending_clipboard", (5, "mine", "dictation"))
-    saved, pending = t.take_pending()
-    assert saved == "mine" and pending == (5, "mine", "dictation")
-    assert t.take_clipboard() is None  # nothing waits, nothing readable
+    with pytest.raises(t.XTimeout, match="xclip paste"):
+        t.take_pending()
+    assert t._pending_clipboard == (5, "mine", "dictation")
+    with pytest.raises(t.XTimeout):
+        t.save_clipboard("terminal-paste")
+    assert t._pending_clipboard == (5, "mine", "dictation")
 
 
-def test_a_hanging_restore_gives_up_quietly(xclip, monkeypatch):
+def test_a_paste_whose_clipboard_read_hangs_writes_nothing(xclip, monkeypatch):
+    """The final paste stops before the copy, so the history keeps the text
+    and the user's clipboard is left as it is."""
+    copies = []
     monkeypatch.setattr(t.subprocess, "check_output", hanging)
-    monkeypatch.setattr(t.subprocess, "run", hanging)
-    t.schedule_restore("mine", 0, pasted="dictation")
-    for thread in t.threading.enumerate():
-        if thread.name == t.CLIPBOARD_RESTORE_THREAD:
+    monkeypatch.setattr(t.subprocess, "run", lambda cmd, **kw: copies.append(cmd))
+    monkeypatch.setattr(t, "check_target", lambda: None)
+    monkeypatch.setattr(t, "types_instead", lambda window, text: False)
+    with pytest.raises(t.XTimeout):
+        t.paste_now("dictation", restore_clipboard=True)
+    assert copies == []
+
+
+def join_restores():
+    """Join the restore threads, the retries they start included."""
+    while True:
+        waiting = [
+            thread for thread in t.threading.enumerate()
+            if thread.name == t.CLIPBOARD_RESTORE_THREAD
+        ]
+        if not waiting:
+            return
+        for thread in waiting:
             thread.join(5)
+            assert not thread.is_alive()
+
+
+def test_a_restore_x_doesnt_answer_is_tried_again(xclip, monkeypatch):
+    """The saved text survives a hang and is put back once X answers (#147)."""
+    reads, copies = [], []
+
+    def read(cmd, **kw):
+        reads.append(cmd)
+        if len(reads) == 1:
+            hanging(cmd, **kw)
+        return b"dictation"
+
+    monkeypatch.setattr(t.subprocess, "check_output", read)
+    monkeypatch.setattr(t.subprocess, "run", lambda cmd, **kw: copies.append(kw["input"]))
+    monkeypatch.setattr(t, "RESTORE_RETRY_S", 0)
+    t.schedule_restore("mine", 0, pasted="dictation")
+    join_restores()
+    assert len(reads) == 2 and copies == [b"mine"]
     assert t._pending_clipboard is None
+
+
+def test_a_restore_x_never_answers_stays_for_the_next_paste(xclip, monkeypatch):
+    """After RESTORE_TRIES hangs the saved text still waits, so the next
+    paste or session takes it over instead of losing it."""
+    reads = []
+
+    def read(cmd, **kw):
+        reads.append(cmd)
+        hanging(cmd, **kw)
+
+    monkeypatch.setattr(t.subprocess, "check_output", read)
+    monkeypatch.setattr(t.subprocess, "run", hanging)
+    monkeypatch.setattr(t, "RESTORE_RETRY_S", 0)
+    t.schedule_restore("mine", 0, pasted="dictation")
+    join_restores()
+    assert len(reads) == t.RESTORE_TRIES
+    assert t._pending_clipboard[1:] == ("mine", "dictation")
+    monkeypatch.setattr(t.subprocess, "check_output", lambda cmd, **kw: b"dictation")
+    assert t.take_clipboard() == "mine"
 
 
 def test_a_streamed_chunk_whose_copy_hangs_is_an_xtimeout(xclip, monkeypatch):

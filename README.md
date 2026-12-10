@@ -2100,10 +2100,12 @@ start downloads it. Watch `journalctl --user -u talktype -f` for
 Every `xdotool`, `xprop` and `xclip` call gets 2 seconds (`xdotool type`
 a little more per character; `xclip` reads or sets the clipboard, and
 waits for the selection owner's reply). Where `xclip` isn't installed, or
-under Wayland with `wl-copy`, the clipboard tool has no such limit. A
-clipboard that can't be read for the save of the clipboard from before
-counts as unreadable (nothing is saved or restored from it); a restore
-that gets no answer is skipped. When a call gets no answer (an X server that hangs, or
+under Wayland with `wl-copy`, the clipboard tool has no such limit. If
+the program holding the clipboard doesn't answer before a paste, nothing
+is written over it (it may hold text you cut), and the dictation stays in
+the history. A restore of your clipboard that gets no answer is tried
+again twice, 2 seconds apart; after that your text waits for the next
+dictation to put it back. When a call gets no answer (an X server that hangs, or
 a window manager that never confirms the focus change, for example
 because of focus-stealing prevention or a window on another desktop),
 TalkType doesn't guess which window has the focus or what it is: the

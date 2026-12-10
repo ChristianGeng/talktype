@@ -1147,7 +1147,7 @@ def x_call(argv: list) -> str:
 
 
 def x_output(argv: list) -> bytes:
-    """check_output for xdotool and xprop, with X_TIMEOUT_S; XTimeout if it ran out."""
+    """check_output for xdotool, xprop and xclip, with X_TIMEOUT_S; XTimeout if it ran out."""
     try:
         return subprocess.check_output(argv, stderr=subprocess.DEVNULL, timeout=X_TIMEOUT_S)
     except subprocess.TimeoutExpired as error:
@@ -1155,7 +1155,7 @@ def x_output(argv: list) -> bytes:
 
 
 def x_run(argv: list, timeout: float = X_TIMEOUT_S, input: bytes | None = None):
-    """subprocess.run for xdotool, with a timeout; XTimeout if it ran out.
+    """subprocess.run for xdotool and xclip, with a timeout; XTimeout if it ran out.
     input goes to its stdin."""
     try:
         subprocess.run(
@@ -2065,6 +2065,8 @@ def restore_later(text: str, old_clipboard: str | None):
 
 
 MIN_RESTORE_S = 1.0  # the shortest wait before a paste's restore
+RESTORE_TRIES = 3  # a restore X doesn't answer is tried again (#147) ...
+RESTORE_RETRY_S = 2.0  # ... after this wait
 
 
 # The user's clipboard, waiting in a restore thread to be put back (#119):
@@ -2129,24 +2131,35 @@ def take_clipboard() -> str | None:
 
 
 def take_pending() -> tuple[str | None, tuple | None]:
-    """take_clipboard(), and the pending restore it cancelled (or None)."""
+    """take_clipboard(), and the pending restore it cancelled (or None).
+
+    XTimeout if the clipboard's owner doesn't answer (#147): what it holds
+    is unknown, not unreadable, so nothing may be written over it; the
+    restore waiting stays.
+    """
     global _pending_clipboard
     with _clipboard_lock:
-        pending, _pending_clipboard = _pending_clipboard, None
         try:
             current = clipboard_paste()
-        except Exception:  # XTimeout too: unreadable, as without xclip
+        except XTimeout:
+            raise
+        except Exception:  # no clipboard tool: unreadable
             current = None
+        pending, _pending_clipboard = _pending_clipboard, None
         if pending is not None and (current is None or pending[2] in (None, current)):
             return pending[1], pending
         return current, pending
 
 
-def schedule_restore(saved: str | None, delay: float, pasted: str | None = None):
+def schedule_restore(saved: str | None, delay: float, pasted: str | None = None,
+                     tries: int = RESTORE_TRIES):
     """Put saved back on the clipboard after delay, in a thread.
 
     With pasted, only if the clipboard still holds it: one copied or cut
     since is the user's. Nothing if take_clipboard() took it over first.
+    If X doesn't answer (#147), saved stays pending: tried again after
+    RESTORE_RETRY_S, at most tries times in all, and then left for the
+    next paste or session to take over.
     """
     global _pending_clipboard, _clipboard_generation
     if saved is None:  # an empty one is restored too
@@ -2163,11 +2176,19 @@ def schedule_restore(saved: str | None, delay: float, pasted: str | None = None)
             if _pending_clipboard is None or _pending_clipboard[0] != generation:
                 return  # a later paste or session took it over
             _pending_clipboard = None
+            retry = False
             try:
                 if pasted is None or clipboard_paste() == pasted:
                     clipboard_copy(saved)
-            except Exception:  # XTimeout too: the user's clipboard stays as it is
+            except XTimeout:
+                # Keep the user's text: whether a copy cut off took the
+                # clipboard, the check before the next try tells.
+                _pending_clipboard = (generation, saved, pasted)
+                retry = tries > 1
+            except Exception:  # no clipboard tool: it stays as it is
                 pass
+        if retry:
+            schedule_restore(saved, RESTORE_RETRY_S, pasted, tries - 1)
 
     threading.Thread(target=restore, daemon=True, name=CLIPBOARD_RESTORE_THREAD).start()
 
