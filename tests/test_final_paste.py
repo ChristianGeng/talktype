@@ -688,9 +688,12 @@ def test_typing_gets_more_time_for_a_longer_text(desktop):
     assert desktop.timeouts[-1] == t.X_TIMEOUT_S + t.X_TYPE_S * len(TEXT)
 
 
-@pytest.mark.parametrize("text", [" first line\nls -la", " line\r"])
-def test_a_line_break_is_never_typed_into_a_terminal(desktop, text):
-    """Typed, it would be Return and run the line in a shell."""
+@pytest.mark.parametrize(
+    "text", [" first line\nls -la", " line\r", " a\tb", " esc\x1b:q", " del\x7f"]
+)
+def test_a_control_character_is_never_typed_into_a_terminal(desktop, text):
+    """Typed, a line break would be Return and run the line in a shell, a
+    tab would complete, Escape would reach the program."""
     desktop.wm_class = XTERM
     t.paste_text(text)
 
@@ -719,6 +722,35 @@ def test_typing_without_an_answer_from_x_raises(desktop):
     desktop.hang = ("type",)
     with pytest.raises(t.XTimeout):
         t.paste_text(TEXT)
+    assert desktop.clipboard == BEFORE and desktop.threads == []
+
+
+def test_only_linux_types(desktop, monkeypatch):
+    desktop.wm_class = XTERM
+    monkeypatch.setattr(t, "SYSTEM", "Darwin")
+    assert not t.types_instead(WINDOW, TEXT)
+
+
+def test_a_streamed_non_ascii_chunk_is_typed_into_xterm(desktop, monkeypatch):
+    """auto's type-or-paste route pastes such a chunk: in xterm it is typed."""
+    desktop.wm_class = XTERM
+    monkeypatch.setattr(t, "config", SimpleNamespace(stream_output="auto"))
+    t.stream_write(" Grüße", "type-or-paste")
+
+    assert ("run", typed(" Grüße")) in desktop.log
+    assert desktop.keys() == []
+
+
+def test_typing_leaves_a_waiting_restore_alone(desktop):
+    """A paste right before: its restore still brings the clipboard back."""
+    desktop.wm_class = GNOME_TERMINAL
+    t.paste_text(TEXT)
+    desktop.wm_class = XTERM
+    desktop.now += 1
+    t.paste_text(" typed")
+
+    run_restores(desktop)
+    assert desktop.clipboard == BEFORE
 
 
 def test_the_typed_text_is_not_in_xdotools_arguments(desktop):

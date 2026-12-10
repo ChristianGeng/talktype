@@ -463,7 +463,8 @@ Ctrl+Shift+V in terminals and Ctrl+V elsewhere (`is_terminal_window()`).
 Linux uses xdotool / xclip; Windows and macOS use pyautogui. Into the
 `TYPE_TERMINALS` (xterm, urxvt: no Ctrl+Shift+V paste) `paste_now()`
 types instead (`types_instead()`, `type_text()`), without the clipboard,
-unless the text holds a line break, which typed would be Return (#121).
+unless the text holds a control character (a line break would be
+Return, a tab would complete) (#121).
 
 Every clipboard restore, a paste's and a session's, goes through
 `schedule_restore()`, which keeps one pending restore (`_pending_clipboard`,

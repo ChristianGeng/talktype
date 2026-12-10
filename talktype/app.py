@@ -1747,7 +1747,9 @@ def paste_now(text: str, restore_clipboard: bool, keep_on_failure: bool = True):
     A paste that X doesn't answer (XTimeout) leaves the text on the
     clipboard for Ctrl+V by hand, unless keep_on_failure is false (a
     streamed chunk, whose text the history keeps): then the clipboard is
-    restored as after a paste.
+    restored as after a paste. Into xterm and urxvt the text is typed
+    (types_instead()) and the clipboard never touched; typing that X
+    doesn't answer may have typed part of it.
     """
     check_target()
     if types_instead(target_window, text):
@@ -1899,12 +1901,13 @@ TYPE_TERMINALS = frozenset({"xterm", "uxterm", "urxvt", "rxvt", "rxvt-unicode"})
 def types_instead(window, text: str) -> bool:
     """True if paste_now() types text into window rather than pasting it.
 
-    Only into TYPE_TERMINALS, and only text without a line break: typed,
-    a line break is the Return key, which would run the line in a shell
-    (a paste arrives bracketed and runs nothing). Such text is pasted as
+    Only into TYPE_TERMINALS, and only text without control characters:
+    typed, a line break is the Return key, which would run the line in a
+    shell, a tab completes, Escape or Ctrl+C act on the program (a paste
+    arrives bracketed and does none of that). Such text is pasted as
     before and stays in the history for the re-paste key.
     """
-    if SYSTEM != "Linux" or not window or "\n" in text or "\r" in text:
+    if SYSTEM != "Linux" or not window or any(c < " " or c == "\x7f" for c in text):
         return False
     return bool(TYPE_TERMINALS.intersection(window_classes(window)))
 
