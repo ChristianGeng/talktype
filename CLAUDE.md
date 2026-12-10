@@ -583,6 +583,18 @@ and `paste_now()` refuse as for `XTimeout`.
 argv that isn't passed to one of the two. The `kitten @` calls have
 timeouts of their own (2 s, `UNDO_TIMEOUT_S` for the undo key).
 
+The clipboard goes through `clipboard_copy()` / `clipboard_paste()`
+(#147): `xclip -selection clipboard` through `x_run()` / `x_output()`
+where `xclip_in_use()` (Linux with xclip, not Wayland with wl-copy),
+pyperclip, unbounded, elsewhere; `tests/conftest.py` makes
+`xclip_in_use()` False, so tests replace pyperclip as before. A read
+that runs out is not an unreadable clipboard: its owner may hold text
+the user cut, so `take_pending()` raises `XTimeout` before anything is
+copied over it, leaving the pending restore in place (the paste and the
+session's `save_clipboard()` stop as above). A restore that runs out
+keeps its saved text pending and tries again (`RESTORE_TRIES`,
+`RESTORE_RETRY_S`), then leaves it for the next paste to take over.
+
 ## Configuration
 
 `~/.config/talktype/config.yaml`, written by the setup wizard. Command-line

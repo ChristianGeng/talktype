@@ -71,6 +71,9 @@ def no_emacs_or_keyboard_of_the_developer(monkeypatch, tmp_path):
         monkeypatch.setattr(app, "emacs_frame", None)
         monkeypatch.setattr(app, "route_refused", None)
         monkeypatch.setattr(app, "XINPUT", None)
+        # The clipboard goes through pyperclip, which tests replace; the
+        # tests of the bounded xclip calls (#147) set this to True again.
+        monkeypatch.setattr(app, "xclip_in_use", lambda: False)
 
 
 # sounddevice's own output functions, kept before any test replaces them,
