@@ -464,7 +464,10 @@ helpers pass on instead of a harmless-looking answer (no PID, no
 terminal, focus unknown): `choose_route()` then picks "none",
 `focus_left()` is true, `write()` stops the recording like `FocusLeft`,
 and the final, re-paste and retry pastes keep the text in the history
-(`report_unpasted()`). Other failures keep their defaults.
+(`report_unpasted()`); the undo key refuses. Other failures keep their
+defaults. `tests/test_window_helpers.py` fails on an xdotool or xprop
+argv that isn't passed to one of the two. The `kitten @` calls have
+timeouts of their own (2 s, `UNDO_TIMEOUT_S` for the undo key).
 
 ## Configuration
 

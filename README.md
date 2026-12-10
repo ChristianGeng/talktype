@@ -1908,7 +1908,10 @@ TalkType doesn't guess which window has the focus or what it is: the
 final paste is skipped, a streaming recording stops writing (the route
 is not chosen at all if the window can't be identified), and the status
 says `⚠️ NOT WRITTEN` or `⚠️ X11`. The text is in the history, so the
-recovery key pastes it once X answers again.
+re-paste key (`hotkeys.recovery`, unbound by default, see
+[Recovery Hotkeys](#recovery-hotkeys)) pastes it once X answers again. A
+skipped final paste also leaves the text on the clipboard, for Ctrl+V
+by hand, and the clipboard from before is not put back.
 
 ### Linux: Held hotkey starts and stops recording repeatedly
 Fixed in this fork: auto-repeat of a held key is ignored. If you see it,

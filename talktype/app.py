@@ -100,6 +100,10 @@ state_lock = threading.Lock()
 audio_chunks: list[np.ndarray] = []
 stream: sd.InputStream | None = None
 target_window = None
+# xdotool getactivewindow got no answer when target_window was taken: the
+# window is unknown, not merely unnamed (no EWMH), so nothing goes there
+# by keys or Ctrl+V (#117). Set with target_window by take_target().
+target_lost = False
 whisper_model = None
 stream_model = None  # Parakeet model for streaming passes (--stream-engine parakeet)
 nemotron_engine = None  # Nemotron model (--stream-engine nemotron)
@@ -1073,9 +1077,10 @@ def show_status(status: str, detail: str = ""):
 # answering, or a window manager that never confirms windowactivate --sync
 # (focus-stealing prevention, a window on another desktop), must not block
 # the key listener, the paste or the stream for good. xdotool type gets
-# X_TYPE_S per character on top: it types 4 ms apart.
+# X_TYPE_S per character on top: it types 4 ms apart, and a character
+# missing from the keymap costs a remapping round trip or more.
 X_TIMEOUT_S = 2
-X_TYPE_S = 0.01
+X_TYPE_S = 0.05
 
 
 class XTimeout(Exception):
@@ -1155,6 +1160,25 @@ def active_window():
     except:
         return None
     return None
+
+
+def take_target():
+    """Set target_window to the focused window, and target_lost if xdotool
+    didn't answer (XTimeout); get_active_window() would make both None."""
+    global target_window, target_lost
+    try:
+        target_window, target_lost = active_window(), False
+    except XTimeout as error:
+        print(f"[focus] {error}; nothing is written by keys", flush=True)
+        target_window, target_lost = None, True
+    except Exception:
+        target_window, target_lost = None, False
+
+
+def check_target():
+    """XTimeout if take_target() found no answer: keys would go out blind."""
+    if target_lost:
+        raise XTimeout("xdotool getactivewindow: no answer when the window was taken")
 
 
 def focus_left(window_id) -> bool:
@@ -1253,7 +1277,7 @@ def audio_callback(indata, frames, time_info, status):
 def start_recording():
     """Start recording from microphone."""
     global stream, audio_chunks, target_window, session, recording_guard, recording_meter
-    target_window = get_active_window()
+    take_target()
     last_dictation.begin()
     audio_chunks = []
     recording_guard = recording_meter = None
@@ -1703,6 +1727,7 @@ def paste_text(text: str, restore_clipboard: bool = True, debounce: bool = True)
 
 def paste_now(text: str, restore_clipboard: bool):
     """paste_text without the debounce."""
+    check_target()
     # Save old clipboard
     try:
         old_clipboard = pyperclip.paste()
@@ -1834,10 +1859,11 @@ def kitty_socket() -> str:
 
 def kitty_reachable() -> bool:
     """True if kitty answers on its remote-control socket."""
-    socket = kitty_socket()  # XTimeout raises, as in window_pid()
     try:
-        done = subprocess.run([config.kitten, "@", "--to", socket, "ls"],
+        done = subprocess.run([config.kitten, "@", "--to", kitty_socket(), "ls"],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+    except XTimeout:
+        raise  # from window_pid(): the window is unknown, not "no kitty"
     except Exception:
         return False
     return done.returncode == 0
@@ -1933,14 +1959,15 @@ def emacs_server_pid() -> int | None:
 
 def kitty_focused_window(socket: str | None = None, timeout: float = 2) -> dict:
     """The focused kitty window as `kitten @ ls` describes it, {} if none."""
-    socket = socket or kitty_socket()  # XTimeout raises, as in window_pid()
     try:
         # List argv, no shell: kitten and the socket come from the user's own
         # config, "ls" is constant, and nothing of the transcript is passed.
         # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
-        done = subprocess.run([config.kitten, "@", "--to", socket, "ls"],
+        done = subprocess.run([config.kitten, "@", "--to", socket or kitty_socket(), "ls"],
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout)
         os_windows = json.loads(done.stdout)
+    except XTimeout:
+        raise  # from window_pid(), as in kitty_reachable()
     except Exception:
         return {}
     # kitty marks the active window of every tab is_focused, so only the
@@ -2061,10 +2088,12 @@ def choose_route() -> str:
 def route_for(mode: str) -> str:
     """choose_route() for a stream_output mode; XTimeout raises."""
     if mode in ("type", "paste"):
+        check_target()
         return mode
     if mode == "emacs":
         # Without a server, keys would reach a window that may well be Emacs.
         return "emacs" if emacs_server_pid() is not None else "none"
+    check_target()
     if mode == "auto" and emacs_targeted():
         return "emacs"
     if window_is_kitty(target_window) and kitty_reachable():
@@ -2310,7 +2339,8 @@ class StreamingSession:
                 settled = self._replacing.feed(" " + " ".join(new), word_end=True)
                 self.typed.extend(new)
                 self.window.extend(new)
-                show_status("📝 TYPING", " ".join(new)[:50])
+                if self.route != "none":  # a stopped write's status stays
+                    show_status("📝 TYPING", " ".join(new)[:50])
             else:
                 settled = ""
             self._write_pass(settled, current)
@@ -2584,7 +2614,8 @@ class NemotronSession:
             if parts:
                 text = "".join(parts)
                 self.write(text)
-                if not getattr(self, "failure", None):  # a failed stream's status stays
+                # A failed stream's status stays, and so does a stopped write's.
+                if not getattr(self, "failure", None) and self.route != "none":
                     show_status("📝 TYPING", text.strip()[:50])
 
     def finish(self) -> str:
@@ -3089,7 +3120,8 @@ class DeepgramRealtimeSession(RealtimeSession):
                     route = tail = None
             if text or tail is not None:
                 self.write(text, tail=tail, route=route)
-                if text and not self.failure:  # a failed stream's status stays
+                # A failed stream's status stays, and so does a stopped write's.
+                if text and not self.failure and self.route != "none":
                     show_status("📝 TYPING", text.strip()[:50])
 
 
@@ -3514,7 +3546,7 @@ def create_recovery_handler(recovery_key):
             return
 
         # Store the current window so we know where to paste back
-        target_window = get_active_window()
+        take_target()
 
         # Re-paste the last transcription
         last_dictation.begin()
@@ -3555,7 +3587,7 @@ def create_retry_handler(retry_key):
                 return
 
             # Store the current window so we know where to paste back
-            target_window = get_active_window()
+            take_target()
 
             # Re-transcribe from saved WAV
             set_terminal_title("TalkType 🔄")
@@ -3693,7 +3725,13 @@ def undo_last():
     record key waits for the undo (at most a few UNDO_TIMEOUT_S) instead.
     """
     with state_lock:
-        _undo_last()
+        try:
+            _undo_last()
+        except XTimeout as error:
+            # The focused window is unknown: nothing removed, nothing retried.
+            log_undo(f"failed, not retried: {error}")
+            beep_error()
+            show_status("❌ NOT UNDONE", "No answer from X")
 
 
 def _undo_last():

@@ -425,3 +425,49 @@ def test_typing_gets_time_for_every_character(terminal, monkeypatch):
     session.write(" " + "x" * 499)
     session.stop()
     assert timeouts == [("type", pytest.approx(t.X_TIMEOUT_S + 500 * t.X_TYPE_S))]
+
+
+def test_a_late_refocus_x_timed_out_stops_the_writing(terminal, monkeypatch):
+    """After the final pass the first write gives the focus back; a window
+    manager that never confirms ends the writing, no keys go out."""
+    t.config.stream_output = "type"
+    statuses = []
+    monkeypatch.setattr(t, "show_status", lambda *a: statuses.append(a))
+    monkeypatch.setattr(t, "active_window", lambda: b"0x2")  # the user moved on
+
+    def run(cmd, **kw):
+        terminal.append(("run", cmd))
+        if cmd[1] == "windowactivate":
+            raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+
+    monkeypatch.setattr(t.subprocess, "run", run)
+    session = t.StreamingSession()
+    session.write(" eins")
+    session.late = True
+    session.write(" zwei")
+    session.stop()
+    assert session.route == "none"
+    ran = [e[1][1] for e in terminal if e[0] == "run"]
+    assert ran == ["type", "windowactivate"]  # " zwei" never typed
+    assert statuses == [("⚠️ X11", "No answer from X; the text is in the history")]
+
+
+def test_the_x11_status_is_not_overwritten_by_typing(terminal, monkeypatch):
+    """The paster loops of Nemotron and the cloud sessions showed TYPING
+    right after write() stopped, for every later chunk."""
+    statuses = []
+    monkeypatch.setattr(t, "show_status", lambda *a: statuses.append(a[0]))
+
+    def hanging(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+
+    monkeypatch.setattr(t.subprocess, "run", hanging)
+    session = t.NemotronSession()
+    session._paster = t.threading.Thread(target=session._paste_loop)
+    session._paster.start()
+    session._queue.put(" eins")
+    session._queue.put(" zwei")
+    session._queue.put(None)
+    session._paster.join(5)
+    assert session.route == "none"
+    assert statuses == ["⚠️ X11"]
