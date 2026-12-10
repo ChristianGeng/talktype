@@ -50,6 +50,7 @@ from talktype import autostop
 from talktype import capabilities
 from talktype import deepgram
 from talktype import engines
+from talktype import language as languages
 from talktype import mistral_realtime
 from talktype import nemotron
 from talktype import numerals
@@ -321,6 +322,9 @@ CONFIG_PATH = Path.home() / ".config" / "talktype" / "config.yaml"
 # Merged on top of the config: usually a symlink to one of several profiles.
 PROFILE_PATH = CONFIG_PATH.with_name("profile.yaml")
 active_profile: str | None = None  # the profile's name, for the start-up lines
+# language.yaml's language (a code or auto), set by `talktype-profile
+# language` on top of the profile (#139); None without one.
+language_override: str | None = None
 
 
 def profile_path() -> tuple[Path | None, bool]:
@@ -343,7 +347,7 @@ def profile_path() -> tuple[Path | None, bool]:
 
 def load_config_file() -> dict:
     """Load config from YAML file if it exists, with the profile on top."""
-    global active_profile
+    global active_profile, language_override
     config = {}
     if CONFIG_PATH.exists():
         try:
@@ -354,8 +358,9 @@ def load_config_file() -> dict:
         except Exception:
             pass
     active_profile = None
+    language_override = None
     path, named = profile_path()
-    if path is None:
+    if path is None:  # config.yaml alone: no language.yaml either
         return config
     # --help still shows the help with a broken profile, after the error.
     wants_help = any(arg in ("-h", "--help") for arg in sys.argv[1:])
@@ -363,15 +368,17 @@ def load_config_file() -> dict:
         profile = profiles.read(path, CONFIG_PATH.with_name("profiles"))
         if profile is None and named:
             raise profiles.ProfileError(f"profile {path} does not exist")
-    except profiles.ProfileError as e:
+        override = languages.read(CONFIG_PATH.parent)
+    except (profiles.ProfileError, languages.LanguageError) as e:
         print(f"Config error: {e}")
         if wants_help:
             return config
         sys.exit(1)
-    if profile is None:
-        return config
-    active_profile = profile.name
-    return profiles.merge(config, profile.data)
+    if profile is not None:
+        active_profile = profile.name
+        config = profiles.merge(config, profile.data)
+    language_override = override
+    return languages.apply(config, override)
 
 
 # === Argument Parsing ===
@@ -1524,6 +1531,12 @@ def to_wav(audio: np.ndarray) -> io.BytesIO:
     return wav_buffer
 
 
+def whisper_language() -> str | None:
+    """config.language as faster-whisper takes it: `en` for `en-GB`, which
+    it refuses (#139; the APIs and cloud engines get the code as written)."""
+    return languages.whisper_code(config.language)
+
+
 def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = None) -> str:
     """Transcribe audio to text.
 
@@ -1578,7 +1591,7 @@ def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = Non
         wav_buffer.seek(0)
         audio_for_whisper = tail.astype(np.float32)
         segments, _ = whisper_model.transcribe(
-            audio_for_whisper, language=config.language or language, hotwords=hotwords
+            audio_for_whisper, language=whisper_language() or language, hotwords=hotwords
         )
         text = " ".join(seg.text for seg in segments).strip()
 
@@ -2136,7 +2149,7 @@ def transcribe_partial(audio: np.ndarray) -> tuple[list[str], list[float] | None
         return parakeet.transcribe_words(stream_model, audio)
     global stream_language
     segments, info = whisper_model.transcribe(
-        audio.astype(np.float32), language=config.language, beam_size=1, word_timestamps=True,
+        audio.astype(np.float32), language=whisper_language(), beam_size=1, word_timestamps=True,
         hotwords=hotwords,
     )
     if not config.language:
@@ -3444,7 +3457,7 @@ def create_retry_handler(retry_key):
                     # Skip WAV header (44 bytes) and convert to float32
                     audio = np.frombuffer(wav_buffer.read()[44:], dtype=np.int16).astype(np.float32) / 32767
                     segments, _ = whisper_model.transcribe(
-                        audio, language=config.language, hotwords=hotwords
+                        audio, language=whisper_language(), hotwords=hotwords
                     )
                     text = " ".join(seg.text for seg in segments).strip()
                     record_usage("retry", capabilities.ENTRIES["whisper"], len(audio) / SAMPLE_RATE)
@@ -3751,6 +3764,49 @@ def resolve_engines(failed: dict[str, str] | None = None) -> str | None:
     return choice.warning
 
 
+def engines_in_use() -> capabilities.Setup | None:
+    """The engines the started config writes with, as capabilities sees
+    them (for the language line); None if they can't be told."""
+    try:
+        api = getattr(config, "api", None)
+        if api:
+            entry = capabilities.for_api(api)
+            return capabilities.Setup(None, entry, entry, config.language)
+        stream = None
+        if config.stream:
+            stream = capabilities.entry(config.stream_engine, {}, api_endpoint())
+        final = None
+        if not (config.stream and config.stream_engine in engines.NATIVE):
+            final = capabilities.entry(
+                config.final_engine or "whisper", {}, api_endpoint()
+            )
+        return capabilities.Setup(
+            stream,
+            final,
+            # As capabilities_for: the API retries with final_engine api.
+            capabilities.for_api(api_endpoint())
+            if config.final_engine == "api"
+            else capabilities.ENTRIES["whisper"],
+            config.language,
+        )
+    except (AttributeError, KeyError):
+        return None
+
+
+def language_line() -> str:
+    """`Language: de (...)`: the language in use, whether talktype-profile
+    set it, and what it does with these engines (#139)."""
+    language = getattr(config, "language", None) or None
+    # --language given on the command line wins over language.yaml.
+    early = argparse.ArgumentParser(add_help=False)
+    early.add_argument("--language", "-l")
+    flag = early.parse_known_args(sys.argv[1:])[0].language is not None
+    overridden = language_override is not None and not flag
+    return languages.line(
+        engines_in_use(), language, overridden, bool(getattr(config, "numbers", True))
+    )
+
+
 def print_banner(engine_warning: str | None = None):
     """The start-up lines; an engine fallback is warned about with the error beep."""
     print("TalkType - Voice Typing for Your Terminal")
@@ -3758,6 +3814,7 @@ def print_banner(engine_warning: str | None = None):
     print(f"System: {SYSTEM}")
     if active_profile:
         print(f"Profile: {active_profile}")
+    print(language_line())
     if config.final_engine == "api" and not config.api:
         url = api_endpoint()
         # transcribe_api sends a model only to OpenAI-compatible endpoints.
