@@ -606,3 +606,47 @@ def test_a_paste_that_restores_nothing_leaves_a_waiting_restore_alone(desktop):
 
     run_restores(desktop)
     assert desktop.clipboard == " chunk"  # not the paste's text any more: kept
+
+
+def test_a_paste_whose_copy_fails_leaves_the_waiting_restore_in_place(desktop, monkeypatch):
+    """The second clipboard write fails before changing anything: the first
+    dictation is still there, and the user's clipboard must still come back."""
+    t.paste_text(TEXT)
+    desktop.now += 1
+
+    def broken(text):
+        raise pyperclip.PyperclipException("xclip died")
+
+    monkeypatch.setattr(t.pyperclip, "copy", broken)
+    with pytest.raises(pyperclip.PyperclipException):
+        t.paste_text(" again")
+    monkeypatch.setattr(t.pyperclip, "copy", desktop.copy)
+
+    run_restores(desktop)  # the first is cancelled, the rescheduled one restores
+    assert desktop.clipboard == BEFORE
+
+
+def test_an_unreadable_clipboard_with_a_restore_waiting_keeps_the_saved_one(
+    desktop, monkeypatch
+):
+    t.paste_text(TEXT)
+    desktop.now += 1
+
+    def unreadable():
+        raise pyperclip.PyperclipException("no xclip for a moment")
+
+    monkeypatch.setattr(t.pyperclip, "paste", unreadable)
+    assert t.take_clipboard() == BEFORE
+
+
+def test_a_session_restore_taken_over_after_a_copy_restores_the_old_clipboard(desktop):
+    """A session's restore writes in any case (as before #119), so the
+    paste that takes it over restores the clipboard from before the
+    recording, even over text copied in between. Pinned, not wanted:
+    the session doesn't know which chunk is on the clipboard."""
+    t.StreamingSession.restore_clipboard(SimpleNamespace(clipboard=BEFORE))
+    desktop.clipboard = "copied by the user"
+    t.paste_text(TEXT)
+
+    run_restores(desktop)
+    assert desktop.clipboard == BEFORE

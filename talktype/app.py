@@ -1748,10 +1748,16 @@ def paste_now(text: str, restore_clipboard: bool, keep_on_failure: bool = True):
     """
     check_target()
     # Save old clipboard: a restore still waiting holds it (#119)
-    old_clipboard = take_clipboard() if restore_clipboard else None
+    old_clipboard, pending = take_pending() if restore_clipboard else (None, None)
 
     # Set new clipboard
-    pyperclip.copy(text)
+    try:
+        pyperclip.copy(text)
+    except BaseException:
+        # Nothing written over: the restore taken over still applies.
+        if pending is not None:
+            schedule_restore(pending[1], MIN_RESTORE_S, pasted=pending[2])
+        raise
     time.sleep(0.05)
     try:
         send_paste_keys()
@@ -1798,13 +1804,16 @@ def restore_later(text: str, old_clipboard: str | None):
     """Put old_clipboard back after a delay, if the clipboard still holds text."""
     # Base 1.0s + 10ms per 100 chars, capped at 3.0s: the window reads the
     # clipboard first, longer for a long text.
-    delay = min(3.0, max(1.0, 1.0 + len(text) * 0.0001))
+    delay = min(3.0, max(MIN_RESTORE_S, MIN_RESTORE_S + len(text) * 0.0001))
     schedule_restore(old_clipboard, delay, pasted=text)
 
 
+MIN_RESTORE_S = 1.0  # the shortest wait before a paste's restore
+
+
 # The user's clipboard, waiting in a restore thread to be put back (#119):
-# (generation, the clipboard from before, the text pasted over it, or None
-# for a session's restore, which writes in any case). A paste or a
+# (generation, the clipboard from before, the text written over it, or
+# None if that is unknown: then it writes in any case). A paste or a
 # session's save_clipboard() within the delay takes the saved text over
 # instead of reading the clipboard, which still holds the last dictation,
 # and the waiting thread then writes nothing: its generation is no longer
@@ -1820,10 +1829,15 @@ def take_clipboard() -> str | None:
     """The user's clipboard, to restore after writing over it.
 
     A restore still waiting is cancelled and its saved text returned, as
-    long as the clipboard holds what it waits to replace; a clipboard the
-    user changed since is theirs, and returned as it is. None if the
-    clipboard can't be read.
+    long as the clipboard holds what it waits to replace (or can't be
+    read); a clipboard the user changed since is theirs, and returned as
+    it is. None if the clipboard can't be read and nothing waits.
     """
+    return take_pending()[0]
+
+
+def take_pending() -> tuple[str | None, tuple | None]:
+    """take_clipboard(), and the pending restore it cancelled (or None)."""
     global _pending_clipboard
     with _clipboard_lock:
         pending, _pending_clipboard = _pending_clipboard, None
@@ -1831,9 +1845,9 @@ def take_clipboard() -> str | None:
             current = pyperclip.paste()
         except Exception:
             current = None
-        if pending is not None and (pending[2] is None or current == pending[2]):
-            return pending[1]
-        return current
+        if pending is not None and (current is None or pending[2] in (None, current)):
+            return pending[1], pending
+        return current, pending
 
 
 def schedule_restore(saved: str | None, delay: float, pasted: str | None = None):
@@ -2612,7 +2626,10 @@ class StreamingSession:
         """Put back the clipboard from before the recording.
 
         After CLIPBOARD_RESTORE_S, so the last paste reads the clipboard
-        first; a paste or recording within that time takes it over.
+        first; a paste or recording within that time takes it over. It
+        writes in any case, as before #119: the session doesn't know which
+        chunk is on the clipboard (a fallback paste restores its own), and
+        reading the clipboard here would be one more X call per recording.
         """
         schedule_restore(self.clipboard, CLIPBOARD_RESTORE_S)
 

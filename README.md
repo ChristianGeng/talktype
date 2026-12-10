@@ -1880,7 +1880,8 @@ copied or cut other text in the meantime; that stays. A paste or a
 streaming recording within those seconds (the re-paste or retry key
 right after a dictation, say) keeps the clipboard from before for its
 own restore, so the one that comes back is still yours, not the earlier
-dictation.
+dictation. (Text you copy in the second after a streaming recording
+ends can still be replaced by the clipboard from before it.)
 
 ## Troubleshooting
 
