@@ -343,17 +343,23 @@ loads neither pynput, sounddevice nor X11
   `sockets_in` ("server" first; only the user's sockets in a directory
   that is the user's and closed to others, as emacsclient checks),
   `candidates` (the config's `emacs_socket` alone, else
-  `EMACS_SOCKET_NAME`, then the sockets found; `[None]`, emacsclient's
-  default, if none), `name` (for logs), `client_socket` (an
-  emacsclient's `-s`, else its own `EMACS_SOCKET_NAME`, as given) and
-  `resolve` (the socket file a name or path means, for comparing). In
+  `EMACS_SOCKET_NAME`, then the sockets found, each socket file once by
+  `resolve`; `[None]`, emacsclient's default, if none), `name` (for
+  logs), `client_socket` (an emacsclient's `-s`, else its own
+  `EMACS_SOCKET_NAME`, as given), `client_dirs` and `client_path` (that
+  socket seen from the client: its environment's socket directories, a
+  relative path from its cwd; `client_socket_file()` in `talktype/app.py`
+  reads both from /proc) and `resolve` (the socket file a name or path
+  means, for comparing). In
   `talktype/app.py`, `emacs_route()` takes the first candidate whose
   `(emacs-pid)` is the frame's `_NET_WM_PID` (or, in kitty, the
   `emacs -nw` or the emacsclient's server), sets `emacs_socket_used`,
   which every later `emacsclient()` call uses, and `emacs_frame` (the
-  recorded GUI frame, where `emacs_begin()` opens the dictation), and
-  raises `EmacsNotWritten` for an Emacs whose server it doesn't find.
-  Both stay until the next Emacs is found (the undo key needs them).
+  recorded GUI frame, where `emacs_begin()` opens the dictation, logging
+  when no frame has that id), and raises `EmacsNotWritten` for an Emacs
+  whose server it doesn't find, clearing both. Otherwise both stay until
+  the next Emacs is found (the undo key needs them). `write_text()` closes
+  the region with `emacs_end()`, retried like a session's `end()`.
 - **`talktype/modifiers.py`** — parses `xinput --query-state`,
   `xinput --list --short` and `xmodmap -pm` (`keys_down`,
   `other_keyboards`, `modifier_keys`, `stuck`, `FALLBACK` keycodes).

@@ -112,16 +112,22 @@ def test_resolve_follows_links(tmp_path):
         ("work", "doom", ["/r/emacs/server"], ["work"]),
         # The incident: no config, no EMACS_SOCKET_NAME, only the directory.
         (None, None, ["/r/emacs/server", "/r/emacs/doom"], ["/r/emacs/server", "/r/emacs/doom"]),
+        # EMACS_SOCKET_NAME first; the found socket it names is the same one.
         (None, "doom", ["/r/emacs/server", "/r/emacs/doom"], ["doom", "/r/emacs/server"]),
-        # The same name in both directories: emacsclient takes the first.
-        (None, None, ["/r/emacs/doom", "/tmp/emacs1000/doom"], ["/r/emacs/doom"]),
+        # The same name in two directories: two servers, both tried
+        # (CodeRabbit, Claude review): the first may be stale.
+        (
+            None, None, ["/r/emacs/doom", "/tmp/emacs1000/doom"],
+            ["/r/emacs/doom", "/tmp/emacs1000/doom"],
+        ),
+        (None, None, ["/r/emacs/doom", "/r/emacs/doom"], ["/r/emacs/doom"]),
         # Nothing found: emacsclient's default, as before.
         (None, None, [], [None]),
         (None, "", [], [None]),
     ],
 )
 def test_candidates(configured, env, found, order):
-    assert emacssocket.candidates(configured, env, found) == order
+    assert emacssocket.candidates(configured, env, found, ["/r/emacs"]) == order
 
 
 @pytest.mark.parametrize(
@@ -173,3 +179,25 @@ def test_a_socket_of_another_user_does_not_count(tmp_path, monkeypatch):
 
     monkeypatch.setattr(emacssocket.os, "stat", stat)
     assert emacssocket.sockets_in(str(tmp_path), other) == []
+
+
+
+def test_client_dirs_are_the_clients_own():
+    assert emacssocket.client_dirs({"XDG_RUNTIME_DIR": "/run/user/7"}, 7, ["/own"]) == [
+        "/run/user/7/emacs", "/tmp/emacs7",
+    ]
+    assert emacssocket.client_dirs({}, 7, ["/own"]) == ["/own"]  # environment unreadable
+
+
+@pytest.mark.parametrize(
+    "socket, cwd, path",
+    [
+        ("./doom", "/home/ada/sockets", "/home/ada/sockets/./doom"),  # Devin Review
+        ("sub/doom", "/home/ada", "/home/ada/sub/doom"),
+        ("./doom", None, "./doom"),
+        ("/abs/doom", "/home/ada", "/abs/doom"),
+        ("doom", "/home/ada", "doom"),  # a name, looked up in the socket directories
+    ],
+)
+def test_client_path(socket, cwd, path):
+    assert emacssocket.client_path(socket, cwd) == path

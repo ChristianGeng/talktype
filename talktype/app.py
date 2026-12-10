@@ -1930,6 +1930,21 @@ def paste_text(
         raise
 
 
+def emacs_end(attempts: int = 3) -> bool:
+    """talktype-end, retried as a session's end() does: an open region
+    keeps the REC mark and makes talktype-undo-last refuse. The text is
+    written either way; a region left open is said, and closed by the next
+    talktype-begin."""
+    for attempt in range(attempts):
+        if attempt:
+            time.sleep(EMACS_END_RETRY_S)
+        if emacs_call("talktype-end"):
+            return True
+    print("[paste] Emacs did not close the dictation region; the next dictation closes it", flush=True)
+    show_status("⚠️ EMACS", "Could not close the dictation region")
+    return False
+
+
 def write_text(text: str) -> str:
     """Write a whole text into target_window: the final paste, the
     re-paste and the retry key. Returns the route it took.
@@ -1960,7 +1975,7 @@ def write_text(text: str) -> str:
     try:
         written = emacs_call("talktype-append", text)
     finally:
-        emacs_call("talktype-end")
+        emacs_end()
     if not written:
         raise EmacsNotWritten(
             "Emacs did not take the text; the text is in the history",
@@ -2418,6 +2433,32 @@ def process_environ(pid) -> dict:
     return dict(item.split("=", 1) for item in items if "=" in item)
 
 
+def process_cwd(pid) -> str | None:
+    """A process's working directory, from /proc; None if it can't be read."""
+    try:
+        return os.readlink(f"/proc/{int(pid)}/cwd")
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+def client_socket_file(process: dict) -> str:
+    """The socket file an emacsclient process (from `kitten @ ls`) connects
+    to, "" for a TCP server file.
+
+    Seen from the client: a relative path from its working directory, a
+    name in the socket directories of its own environment, so a socket
+    of the same name elsewhere is another server (Devin Review).
+    """
+    pid = process.get("pid")
+    environ = process_environ(pid)
+    socket = emacsclient_socket(process.get("cmdline") or [], environ)
+    if not socket:
+        return ""
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    dirs = emacssocket.client_dirs(environ, uid, emacs_socket_dirs())
+    return emacssocket.resolve(emacssocket.client_path(socket, process_cwd(pid)), dirs)
+
+
 def emacs_socket_dirs() -> list[str]:
     """Where Emacs puts its sockets, for this process's user."""
     uid = os.getuid() if hasattr(os, "getuid") else 0
@@ -2433,7 +2474,7 @@ def emacs_candidates() -> list[str | None]:
         return [configured]
     uid = os.getuid() if hasattr(os, "getuid") else 0
     found = [s for d in emacs_socket_dirs() for s in emacssocket.sockets_in(d, uid)]
-    return emacssocket.candidates(None, os.environ.get("EMACS_SOCKET_NAME"), found)
+    return emacssocket.candidates(None, os.environ.get("EMACS_SOCKET_NAME"), found, emacs_socket_dirs())
 
 
 class EmacsNotWritten(Exception):
@@ -2502,17 +2543,11 @@ def emacs_route() -> str | None:
             return None
         pids = {p.get("pid") for p in processes}
         dirs = emacs_socket_dirs()
-        # The socket file each emacsclient connects to: a path is that
-        # path, not any socket of the same name elsewhere.
         clients = {
-            emacssocket.resolve(client, dirs)
-            for client in (
-                emacsclient_socket(p.get("cmdline") or [], process_environ(p.get("pid")))
-                for p, n in zip(processes, names)
-                if n.startswith("emacsclient")
-            )
-            if client
-        }
+            client_socket_file(p)
+            for p, n in zip(processes, names)
+            if n.startswith("emacsclient")
+        } - {""}
 
         def ours(pid, socket):
             return pid in pids or emacssocket.resolve(socket, dirs) in clients
@@ -2520,6 +2555,9 @@ def emacs_route() -> str | None:
         return None
     found, socket, tried = emacs_server(ours)
     if not found:
+        # No Emacs found for this window: no default socket is left from
+        # an earlier one.
+        emacs_socket_used = emacs_frame = None
         raise emacs_unreached(tried, window=True)
     # Kept until the next Emacs is found: the undo key may still need it
     # after a write into another window.
@@ -2544,10 +2582,17 @@ def emacs_begin() -> bool:
         "(let (frame) (dolist (f (frame-list)) "
         f"(when (equal (frame-parameter f 'outer-window-id) {lisp_string(emacs_frame)}) "
         "(setq frame f))) "
-        "(if frame (with-selected-frame frame (talktype-begin)) (talktype-begin)))"
+        "(if frame (progn (with-selected-frame frame (talktype-begin)) 'frame) "
+        "(talktype-begin) 'selected))"
     )
-    done = emacsclient(expr)
-    return done is not None and done.returncode == 0
+    done = emacsclient(expr, capture=True)
+    if done is None or done.returncode != 0:
+        return False
+    if (done.stdout or b"").strip() == b"selected":
+        # A toolkit or window manager whose X window isn't the frame's
+        # outer-window-id: the dictation is where Emacs's focus is.
+        log_stream(f"no Emacs frame has the window {emacs_frame}; writing in the selected one")
+    return True
 
 
 def route_label(route: str) -> str:

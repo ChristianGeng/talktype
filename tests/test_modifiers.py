@@ -49,6 +49,8 @@ def test_stuck_is_the_modifiers_among_the_keys_down():
 
 def test_the_fallback_has_the_alt_of_the_incident():
     assert modifiers.FALLBACK[64] == "Alt_L"
+    # The locks too, as xmodmap lists them (CodeRabbit).
+    assert modifiers.FALLBACK[66] == "Caps_Lock" and modifiers.FALLBACK[77] == "Num_Lock"
 
 
 LISTING = """\u23a1 Virtual core pointer                    \tid=2\t[master pointer  (3)]

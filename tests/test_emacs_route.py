@@ -47,6 +47,7 @@ def use(monkeypatch, output, emacs_socket=None):
     )
     monkeypatch.setattr(t, "config", config, raising=False)
     monkeypatch.setattr(t, "process_environ", lambda pid: {})
+    monkeypatch.setattr(t, "process_cwd", lambda pid: None)
 
 
 @pytest.mark.parametrize(

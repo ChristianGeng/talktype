@@ -22,6 +22,8 @@ FALLBACK = {
     62: "Shift_R",
     37: "Control_L",
     105: "Control_R",
+    66: "Caps_Lock",
+    77: "Num_Lock",
     64: "Alt_L",
     108: "Alt_R",
     133: "Super_L",

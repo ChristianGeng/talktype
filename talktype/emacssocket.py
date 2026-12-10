@@ -83,22 +83,39 @@ def resolve(socket: str | None, dirs: list[str]) -> str:
     return os.path.realpath(os.path.join(dirs[0], socket)) if dirs else socket
 
 
-def candidates(configured: str | None, env_name: str | None, found: list[str]) -> list[str | None]:
-    """The sockets to try, in order, each name once.
+def candidates(
+    configured: str | None, env_name: str | None, found: list[str], dirs: list[str]
+) -> list[str | None]:
+    """The sockets to try, in order, each socket file once.
 
     The configured socket alone, if there is one: the user said which.
-    Else EMACS_SOCKET_NAME, then the sockets found in socket_dirs(). With
-    none of these, [None]: emacsclient's own default, as before.
+    Else EMACS_SOCKET_NAME, then the sockets found in socket_dirs (dirs).
+    Two sockets of the same name in two directories are two servers, and
+    both are tried; EMACS_SOCKET_NAME and the found socket it names are one
+    (resolve). With none of these, [None]: emacsclient's own default.
     """
     if configured:
         return [configured]
     order: list[str | None] = []
     seen = set()
     for socket in ([env_name] if env_name else []) + list(found):
-        if name(socket) not in seen:
-            seen.add(name(socket))
+        if resolve(socket, dirs) not in seen:
+            seen.add(resolve(socket, dirs))
             order.append(socket)
     return order or [None]
+
+
+def client_dirs(environ: dict, uid: int, own: list[str]) -> list[str]:
+    """The socket directories an emacsclient with environ looks in; own,
+    TalkType's, if its environment couldn't be read."""
+    return socket_dirs(environ, uid) if environ else own
+
+
+def client_path(socket: str, cwd: str | None) -> str:
+    """A relative socket path an emacsclient was given, from its own cwd."""
+    if "/" in socket and not os.path.isabs(socket) and cwd:
+        return os.path.join(cwd, socket)
+    return socket
 
 
 def client_socket(cmdline: list[str], environ=None) -> str:

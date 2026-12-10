@@ -1727,13 +1727,16 @@ command above.
   TalkType finds, and
 - kitty windows whose foreground process is `emacsclient -nw` connected to
   such a server (its `-s`/`--socket-name`, else its own
-  `EMACS_SOCKET_NAME`, compared by name) or that server's own `emacs -nw`
+  `EMACS_SOCKET_NAME`, as that emacsclient sees it: a relative path from
+  its working directory, a name in its own socket directories) or that
+  server's own `emacs -nw`
   (from `kitten @ ls`, so kitty's remote control must be set up as above).
 
 Without `emacs_socket`, TalkType finds the server itself: it tries
 `EMACS_SOCKET_NAME` from its environment, then every socket in
 `$XDG_RUNTIME_DIR/emacs/` and `$TMPDIR/emacs<uid>/` (`/tmp` without
-`TMPDIR`), `server` first, and takes the one whose Emacs process is the
+`TMPDIR`), `server` first (a socket of the same name in both directories
+is tried twice, as two servers), and takes the one whose Emacs process is the
 frame's (`_NET_WM_PID`). An Emacs started as `emacs --daemon=doom` (or
 `--fg-daemon=doom`) is found that way, also from a systemd service that
 has no `EMACS_SOCKET_NAME`. Like emacsclient, it skips a directory that
@@ -1741,7 +1744,10 @@ isn't yours or that other users may enter, and sockets of other users.
 In kitty, an `emacsclient` given a socket path matches only that path.
 All `emacsclient` calls of the dictation (and the undo key's) go to the
 socket found, and the dictation opens in the frame you recorded in, even
-if another frame of that Emacs was selected since. The journal's
+if another frame of that Emacs was selected since (where no frame has the
+window's id, the journal says so, and it opens in the selected frame). If
+Emacs doesn't close the dictation, TalkType tries twice more, then says
+so; the text is written, and the next dictation closes it. The journal's
 `[stream] route emacs (socket doom) …` line names it. With `emacs_socket`
 set, only that socket is tried, as before. `stream_output: emacs` takes
 the first server that answers, in the same order.
@@ -1760,7 +1766,9 @@ key: into an Emacs they go through `emacsclient` and `talktype.el` (which
 must be loaded), never by Ctrl+V. Your own choices still apply:
 `stream_output: type` and `paste` type or paste anywhere, and
 `stream_output: kitty` sends the text into any kitty window, `emacs -nw`
-included.
+included. TalkType returns to the window you recorded in, but not to a
+kitty tab or split within it: switch tabs or splits while it transcribes,
+and the text goes to the one that has focus, as before.
 
 ## OpenAI-Compatible APIs
 
@@ -2131,7 +2139,9 @@ with `xinput --query-state` and releases any modifier still down there
 `xdotool --clearmodifiers` presses a modifier you held when it started
 back on that device when it ends, and one you let go of meanwhile stays
 down there. A modifier you still hold is down on your keyboard's own
-device too (`xinput --list --short` names it), and TalkType leaves it. This
+device too (`xinput --list --short` names it), and TalkType leaves it;
+the next `xdotool` call checks again. Every keyboard but XTEST counts as
+yours, a remote-desktop or macro tool's too, so the release is best-effort. This
 needs `xinput` (Ubuntu: package `xinput`); without it nothing is checked.
 By hand: `xinput --query-state "Virtual core XTEST keyboard" | grep down`,
 then `xdotool keyup Alt_L`.

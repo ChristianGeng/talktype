@@ -37,6 +37,9 @@ class Desktop:
         self.classes = ("emacs", "emacs")
         self.processes = []  # kitty's foreground processes
         self.environ = {}  # pid → environment, as /proc shows it
+        self.cwd = {}  # pid → working directory, as /proc shows it
+        self.paths = {}  # socket path → pid, where a name isn't enough
+        self.begin = b"frame"  # what talktype-begin's expression returns
         self.servers = {}  # socket name → the pid of the Emacs listening there
         self.clients = []  # (socket, expression) of every emacsclient call
         self.keys = []  # everything that would have reached the window by keys
@@ -59,10 +62,12 @@ class Desktop:
         socket = cmd[2] if cmd[1] == "-s" else None
         expr = cmd[-1]
         self.clients.append((socket, expr))
-        pid = self.servers.get(t.emacssocket.name(socket))
+        pid = self.paths.get(socket, self.servers.get(t.emacssocket.name(socket)))
         if pid is None or any(f in expr for f in self.refuse):
             return SimpleNamespace(returncode=1, stdout=b"", stderr=b"*ERROR*")
         out = str(pid).encode() if expr == "(emacs-pid)" else b"t"
+        if "talktype-begin" in expr:
+            out = self.begin
         return SimpleNamespace(returncode=0, stdout=out, stderr=b"")
 
     def tried(self):
@@ -98,6 +103,7 @@ def desk(monkeypatch, tmp_path):
     monkeypatch.setattr(t, "kitty_foreground_processes", lambda: d.processes)
     monkeypatch.setattr(t, "kitty_window", lambda *a: (b"0x1", "unix:@kitty", 7))
     monkeypatch.setattr(t, "process_environ", lambda pid: d.environ.get(pid, {}))
+    monkeypatch.setattr(t, "process_cwd", lambda pid: d.cwd.get(pid))
     monkeypatch.setattr(t.subprocess, "run", d.run)
     for name in ("paste_text", "type_text", "paste_into_terminal"):
         monkeypatch.setattr(
@@ -278,11 +284,72 @@ def test_emacsclient_in_kitty_finds_its_socket_in_its_environment(desk):
     its command line, and still connected to doom."""
     desk.kind = "kitty"
     desk.processes = [{"pid": 300, "cmdline": ["emacsclient", "-nw"]}]
-    desk.environ = {300: {"EMACS_SOCKET_NAME": "doom"}}
+    desk.environ = {300: {
+        "EMACS_SOCKET_NAME": "doom",
+        "XDG_RUNTIME_DIR": os.path.dirname(desk.socket_dir),  # its .../emacs
+    }}
     desk.sockets("doom", "server")
     desk.servers = {"server": OTHER_PID, "doom": FRAME_PID}
     assert dictate(" Hallo").route == "emacs"
     assert t.emacs_socket_used == os.path.join(desk.socket_dir, "doom")
+
+
+def test_a_clients_name_is_looked_up_in_its_own_socket_directories(desk, tmp_path):
+    """EMACS_SOCKET_NAME=doom in a client whose XDG_RUNTIME_DIR is not
+    TalkType's: its doom is another file, another server (Claude review)."""
+    desk.kind = "kitty"
+    desk.processes = [{"pid": 300, "cmdline": ["emacsclient", "-nw"]}]
+    desk.environ = {300: {"EMACS_SOCKET_NAME": "doom", "XDG_RUNTIME_DIR": str(tmp_path / "x")}}
+    desk.frame = None
+    desk.sockets("doom")
+    desk.servers = {"doom": OTHER_PID}
+    with pytest.raises(t.EmacsNotWritten):
+        t.write_text(" Hallo")
+    assert desk.keys == []
+
+
+def test_a_relative_client_socket_is_read_from_the_clients_directory(desk, tmp_path):
+    """`emacsclient -s ./doom -t` run in the socket directory, TalkType
+    elsewhere, emacs_socket the same file by its full path (Devin Review)."""
+    desk.kind = "kitty"
+    desk.frame = None
+    desk.processes = [{"pid": 300, "cmdline": ["emacsclient", "-s", "./doom", "-t"]}]
+    desk.cwd = {300: desk.socket_dir}
+    desk.sockets("doom")
+    doom = os.path.join(desk.socket_dir, "doom")
+    t.config.emacs_socket = doom
+    desk.servers = {"doom": OTHER_PID}
+    assert t.write_text(" Hallo") == "emacs"
+    assert t.emacs_socket_used == doom
+    desk.cwd = {300: str(tmp_path)}  # the client's ./doom is another file
+    with pytest.raises(t.EmacsNotWritten):
+        t.write_text(" Hallo")
+
+
+def test_a_socket_of_the_same_name_elsewhere_is_tried_too(desk, tmp_path, monkeypatch):
+    """A stale doom in the first directory, the frame's Emacs on the doom in
+    the second (CodeRabbit, Claude review)."""
+    other = str(tmp_path / "tmp-emacs")
+    os.makedirs(other, mode=0o700)
+    s = sockets.socket(sockets.AF_UNIX)
+    s.bind(os.path.join(other, "doom"))
+    s.close()
+    monkeypatch.setattr(t, "emacs_socket_dirs", lambda: [desk.socket_dir, other])
+    desk.sockets("doom")
+    desk.paths = {os.path.join(desk.socket_dir, "doom"): OTHER_PID}
+    desk.servers = {"doom": FRAME_PID}
+    assert t.write_text(" Hallo") == "emacs"
+    assert t.emacs_socket_used == os.path.join(other, "doom")
+
+
+def test_no_emacs_found_leaves_no_socket_of_the_last_one(desk):
+    desk.sockets("doom")
+    desk.servers = {"doom": FRAME_PID}
+    t.write_text(" Hallo")
+    desk.servers = {}
+    with pytest.raises(t.EmacsNotWritten):
+        t.write_text(" Hallo")
+    assert t.emacs_socket_used is None and t.emacs_frame is None
 
 
 def test_emacs_nw_in_kitty_is_its_own_server(desk):
@@ -314,6 +381,48 @@ def test_the_final_text_goes_into_an_emacs_frame_through_emacsclient(desk):
     assert desk.calls() == [
         (doom, "talktype-begin"), (doom, "talktype-append"), (doom, "talktype-end"),
     ]
+    assert desk.keys == []
+
+
+def test_a_frame_emacs_does_not_know_is_said(desk, capsys):
+    """No frame has the window as its outer-window-id: the text goes to the
+    selected frame, and the log says so (Claude review)."""
+    desk.sockets("doom")
+    desk.servers = {"doom": FRAME_PID}
+    desk.begin = b"selected"
+    assert t.write_text(" Hallo") == "emacs"
+    assert "writing in the selected one" in capsys.readouterr().out
+    desk.begin = b"frame"
+    t.write_text(" Hallo")
+    assert "selected one" not in capsys.readouterr().out
+
+
+def test_a_region_left_open_is_retried_and_said(desk, capsys, monkeypatch):
+    """talktype-end failing once is tried again; failing always, the text
+    still counts as written and the open region is said (CodeRabbit)."""
+    monkeypatch.setattr(t, "EMACS_END_RETRY_S", 0)
+    desk.sockets("doom")
+    desk.servers = {"doom": FRAME_PID}
+    run = desk.run
+    ends = []
+
+    def flaky(cmd, **kw):
+        if "talktype-end" in cmd[-1]:
+            ends.append(1)
+            if len(ends) == 1:
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"")
+        return run(cmd, **kw)
+
+    monkeypatch.setattr(t.subprocess, "run", flaky)
+    assert t.write_text(" Hallo") == "emacs"
+    assert len(ends) == 2 and "did not close" not in capsys.readouterr().out
+    desk.refuse = {"talktype-end"}
+    monkeypatch.setattr(t.subprocess, "run", desk.run)
+    assert t.write_text(" Hallo") == "emacs"
+    assert [c for c in desk.calls() if c[1] == "talktype-end"][-3:] == [
+        (os.path.join(desk.socket_dir, "doom"), "talktype-end")
+    ] * 3
+    assert "did not close the dictation region" in capsys.readouterr().out
     assert desk.keys == []
 
 
