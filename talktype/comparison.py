@@ -144,10 +144,19 @@ def row(entry: capabilities.Capability) -> list[str]:
         HINT[entry.vocabulary_hint],
         price(entry),
         "yes" if entry.balance else "no",
-        f"`{engines.ENGINE_EXTRA[entry.name]}`"
-        if entry.name in engines.ENGINE_EXTRA
-        else "none",
+        extras(entry),
     ]
+
+
+def extras(entry: capabilities.Capability) -> str:
+    """The extras an engine needs, as engines.extras names them: Whisper's
+    `local` too, except for a cloud engine with final_engine api."""
+    if entry.name not in engines.ENGINE_EXTRA:
+        return "none"
+    cloud = entry.name in engines.CLOUD
+    needed = engines.extras([entry.name], installed=lambda extra: False, local=not cloud)
+    cell = ", ".join(f"`{extra}`" for extra in needed)
+    return cell + " (`local` too without `final_engine: api`)" if cloud else cell
 
 
 def table() -> str:

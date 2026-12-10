@@ -8,7 +8,9 @@ one place (output, languages, vocabulary hint, price, balance, extra),
 generated from `talktype/capabilities.py`. Prices and observations are
 as of 2026-12.
 
-Every sample profile goes into `~/.config/talktype/profiles/` and is
+A profile inherits what it doesn't set from `config.yaml`, so the local
+ones set `final_engine: null`: an API `final_engine` there would
+otherwise send recordings to the API. Every sample profile goes into `~/.config/talktype/profiles/` and is
 chosen with `talktype-profile use NAME` (see
 [Profiles](../README.md#profiles)). The key commands are examples:
 `gopass show -o api/openai` stands for any command that prints the key
@@ -28,7 +30,7 @@ NVIDIA's cache-aware streaming model: each 560 ms chunk is decoded once
 and its words are typed at once, never revised. The first word appears
 about 1.6-2.7 s after you start and nothing is left to wait for after
 you stop. It takes 27 languages (`language: de`, or none to detect),
-writes fillers such as "uh" and always punctuates. Extra `nemotron`
+writes fillers such as "uh" and always punctuates. Extras `local` and `nemotron`
 (model about 790 MB, downloaded on first use).
 
 ```yaml
@@ -38,6 +40,7 @@ transcription:
   mode: local
   streaming: true
   stream_engine: nemotron
+  final_engine: null       # no API final_engine from config.yaml
 ```
 
 Caveats: no corrections, so a misheard word stays. `nemotron_threads` matters: more threads than fast cores
@@ -50,7 +53,7 @@ number ("twenty" may become "twenty two").
 NVIDIA Parakeet TDT 0.6B v3, an offline model: TalkType transcribes the
 growing recording again every `stream_interval` and types a word once
 two passes agree, about 1-2 s behind (more on a slow CPU); in Emacs the
-unsettled words show dimmed. Extra `parakeet` (model about 640 MB).
+unsettled words show dimmed. Extras `local` and `parakeet` (model about 640 MB).
 
 ```yaml
 # ~/.config/talktype/profiles/local/parakeet.yaml: correcting passes, the
@@ -59,6 +62,7 @@ transcription:
   mode: local
   streaming: true
   stream_engine: parakeet
+  final_engine: null       # no API final_engine from config.yaml
 ```
 
 Caveats: **Parakeet ignores the language.** It detects it itself among

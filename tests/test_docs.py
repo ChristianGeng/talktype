@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from talktype import capabilities, comparison
+from talktype import capabilities, comparison, profiles
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -84,6 +84,18 @@ SAMPLE_PROFILES = {
 }
 
 
+API_CONFIG = {
+    "transcription": {
+        "mode": "local",
+        "streaming": True,
+        "stream_engine": "whisper",
+        "final_engine": "api",
+        "api_url": "https://api.groq.com/openai/v1/audio/transcriptions",
+        "api_key_command": "echo key",
+    }
+}
+
+
 def profile_blocks(text):
     return {m.group(1): m.group(0) for m in PROFILE_BLOCK.finditer(text)}
 
@@ -108,11 +120,14 @@ def test_providers_md_shows_the_readme_profiles_as_they_are():
 def test_each_sample_profile_runs_the_engines_its_name_says(name):
     block = profile_blocks(README)[name]
     profile = yaml.safe_load(block.removeprefix("```yaml\n").removesuffix("```"))
-    setup = capabilities.capabilities_for(profile)
     stream, final, retry = SAMPLE_PROFILES[name]
-    assert (setup.stream.name if setup.stream else None) == stream
-    assert (setup.final.name if setup.final else None) == final
-    assert setup.retry.name == retry
+    # Alone, and on top of a config.yaml that sends to an API after the stop:
+    # a profile inherits what it doesn't set.
+    for config in (profile, profiles.merge(API_CONFIG, profile)):
+        setup = capabilities.capabilities_for(config)
+        assert (setup.stream.name if setup.stream else None) == stream
+        assert (setup.final.name if setup.final else None) == final
+        assert setup.retry.name == retry
 
 
 def test_key_commands_in_the_docs_are_generic_examples():

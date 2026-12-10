@@ -76,7 +76,12 @@ def test_vocabulary_balance_and_extra():
     assert cell("Deepgram API", "Balance") == "yes"
     assert cell("OpenAI API", "Balance") == "no"
     assert cell("Whisper", "Extra") == "`local`"
-    assert cell("Mistral Voxtral Realtime", "Extra") == "`realtime`"
+    # Whisper loads beside a local engine; not for a cloud one with final_engine api.
+    assert cell("Parakeet", "Extra") == "`local`, `parakeet`"
+    assert cell("Nemotron", "Extra") == "`local`, `nemotron`"
+    assert cell("Mistral Voxtral Realtime", "Extra") == (
+        "`realtime` (`local` too without `final_engine: api`)"
+    )
     assert cell("OpenRouter API", "Extra") == "none"
 
 

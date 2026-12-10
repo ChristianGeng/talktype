@@ -673,6 +673,7 @@ transcription:
   mode: local
   streaming: true
   stream_engine: nemotron
+  final_engine: null       # no API final_engine from config.yaml
 ```
 
 ```yaml
@@ -682,6 +683,7 @@ transcription:
   mode: local
   streaming: true
   stream_engine: parakeet
+  final_engine: null       # no API final_engine from config.yaml
 ```
 
 ```yaml
@@ -940,8 +942,11 @@ providers looked at but not built.
   priced higher.
 - **Balance**: whether `talktype-usage` can ask the provider for the
   credit left.
-- **Extra**: what `uv tool install 'talktype[…]'` needs for it; the APIs
-  need none. Every cloud row needs the provider's [API key](#api-key).
+- **Extra**: what `uv tool install 'talktype[…]'` needs for it. The
+  local engines need `local` too (faster-whisper does the retry); a
+  cloud engine with `final_engine: api` needs no local model. The APIs
+  need no extra in mode api; as `final_engine: api` the streaming
+  engine's. Every cloud row needs the provider's [API key](#api-key).
 
 The table is generated from `talktype/capabilities.py`, so it says what
 the code does; a test fails when the two differ.
@@ -951,11 +956,11 @@ the code does; a test fails when the two differ.
 | Engine | Chosen by | Output | Audio | Languages | Vocabulary hint | USD per minute (2026-12) | Balance | Extra |
 |---|---|---|---|---|---|---|---|---|
 | Whisper | `stream_engine` or `final_engine`: `whisper` | correcting | local | any code; detects without one | `hotwords` | free | no | `local` |
-| Parakeet | `stream_engine` or `final_engine`: `parakeet` | correcting | local | can't be set; detects | none | free | no | `parakeet` |
-| Nemotron | `stream_engine` or `final_engine`: `nemotron` | word | local | 27 codes; detects without one | none | free | no | `nemotron` |
-| OpenAI Realtime | `stream_engine: openai-realtime` | phrase | cloud | any code; detects without one | `prompt` | $0.003 (`gpt-4o-mini-transcribe`); `gpt-4o-transcribe` $0.006, `gpt-live-transcribe` $0.017, `gpt-realtime-whisper` $0.017 | no | `realtime` |
-| Mistral Voxtral Realtime | `stream_engine: mistral-realtime` | word | cloud | any code; detects without one | `context_bias` | $0.008 (`voxtral-mini-transcribe-realtime-3`) | no | `realtime` |
-| Deepgram Nova-3 | `stream_engine: deepgram-realtime` | phrase | cloud | any code; `multi` without one | `keyterm` | $0.0048 (`nova-3`), $0.0058 with `multi` | yes | `realtime` |
+| Parakeet | `stream_engine` or `final_engine`: `parakeet` | correcting | local | can't be set; detects | none | free | no | `local`, `parakeet` |
+| Nemotron | `stream_engine` or `final_engine`: `nemotron` | word | local | 27 codes; detects without one | none | free | no | `local`, `nemotron` |
+| OpenAI Realtime | `stream_engine: openai-realtime` | phrase | cloud | any code; detects without one | `prompt` | $0.003 (`gpt-4o-mini-transcribe`); `gpt-4o-transcribe` $0.006, `gpt-live-transcribe` $0.017, `gpt-realtime-whisper` $0.017 | no | `realtime` (`local` too without `final_engine: api`) |
+| Mistral Voxtral Realtime | `stream_engine: mistral-realtime` | word | cloud | any code; detects without one | `context_bias` | $0.008 (`voxtral-mini-transcribe-realtime-3`) | no | `realtime` (`local` too without `final_engine: api`) |
+| Deepgram Nova-3 | `stream_engine: deepgram-realtime` | phrase | cloud | any code; `multi` without one | `keyterm` | $0.0048 (`nova-3`), $0.0058 with `multi` | yes | `realtime` (`local` too without `final_engine: api`) |
 | OpenAI API | `api_url` at api.openai.com | after stop | cloud | any code; detects without one | `prompt` | $0.006 (`whisper-1`); `gpt-4o-transcribe` $0.006, `gpt-4o-mini-transcribe` $0.003 | no | none |
 | Mistral API | `api_url` at api.mistral.ai | after stop | cloud | any code; detects without one | `context_bias` | by model: `voxtral-mini-transcribe-3` $0.0035, `voxtral-small-transcribe-3` $0.004 | no | none |
 | Deepgram API | `api_url` at api.deepgram.com | after stop | cloud | any code; `multi` without one | `keyterm` | $0.0043 (`nova-3`), $0.0052 with `multi` | yes | none |
