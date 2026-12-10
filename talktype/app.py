@@ -3578,7 +3578,7 @@ def create_retry_handler(retry_key):
     """
 
     def retry():
-        global target_window, state
+        global state
         try:
             if not history:
                 beep_error()
