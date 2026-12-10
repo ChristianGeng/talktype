@@ -376,15 +376,22 @@ engine's own under `raw`, to find more candidates for the list.
 Nemotron writes numbers as they are spoken ("we need ninety nine samples"),
 and the other engines do now and then. TalkType writes them as digits, for
 every engine, before the replacements: "ninety nine" becomes 99, "three
-point five" 3.5, "twenty first" 21st, "neunundneunzig" 99. Small numbers
+point five" 3.5, "twenty first" 21st, "neunundneunzig" 99, "treinta y
+dos" 32, "quatre-vingt-dix-neuf" 99. Small numbers
 on their own stay words in running text ("one of the models", "two
 hours"). It uses [text2num](https://github.com/allo-media/text2num) and
-needs `transcription.language` set to `en` or `de`; with the language
-unset (auto-detect) or another one, numbers stay as the engine wrote them.
-(text2num knows more languages, but streaming needs each one's number
-words listed, so that a number split across chunks is not written in
-halves.) Switch it off with `numbers: false`
+needs `transcription.language` set to `en`, `de`, `fr`, `es`, `pt`, `it`
+or `nl`; with the language unset (auto-detect) or another one, numbers
+stay as the engine wrote them. (Streaming needs each language's number
+words and connectors listed, so that a number split across chunks is not
+written in halves: "treinta y" + "dos" is 32, not "30 y dos".) Switch it off with `numbers: false`
 under `text:` (or `--no-numbers`).
+
+text2num 3.0 or newer is needed for Italian and Dutch; with an older one
+those two stay words, with a line in the log. With `pt-PT`, numbers with
+European Portuguese's long-scale words (bilião, biliões, trilião,
+triliões: 10^12 there, 10^9 for text2num) stay words; Brazilian bilhão
+and bilhões, and `pt`, are converted.
 
 ```yaml
 text:
@@ -928,7 +935,7 @@ with is refused:
 - **`auto`** leaves the language unset; Deepgram then gets `multi`, its
   multilingual mode (priced higher, see [Usage and cost](#usage-and-cost)).
 
-[Numbers as digits](#numbers) need en or de: with `auto` or another
+[Numbers as digits](#numbers) need en, de, fr, es, pt, it or nl: with `auto` or another
 language they stay as the engine wrote them, and `talktype-profile` and
 the start-up line say so. The listing (`talktype-profile`) shows the
 language below the active profile, the JSON as `language`, and TalkType's
@@ -936,7 +943,7 @@ start-up lines show it too:
 
 ```
 Language: de (set by talktype-profile language)
-Language: auto-detect (set by talktype-profile language; Deepgram Nova-3 gets multi; numbers as digits off: they need en or de set)
+Language: auto-detect (set by talktype-profile language; Deepgram Nova-3 gets multi; numbers as digits off: they need en, de, fr, es, pt, it or nl set)
 ```
 
 The language stays when you switch profiles. If the new profile's engine

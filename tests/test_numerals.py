@@ -38,7 +38,7 @@ def test_german(spoken, written):
     assert numerals.Numerals("de").apply(spoken) == written
 
 
-@pytest.mark.parametrize("language", [None, "", "ja", "xx", "es", "fr", "pt", "it", "nl"])
+@pytest.mark.parametrize("language", [None, "", "ja", "xx", "da", "ru"])
 def test_unknown_or_unset_language_leaves_text_alone(language):
     off = numerals.Numerals(language)
     assert not off
@@ -179,12 +179,194 @@ def test_german_every_split_gives_the_whole_text():
         stream = de.stream()
         out = stream.feed(sentence[:i]) + stream.feed(sentence[i:]) + stream.flush()
         assert out == whole, (sentence[:i], sentence[i:])
-def test_languages_without_word_lists_stay_off():
+
+def test_only_languages_with_both_word_lists_are_converted():
     # "treinta y dos" would stream as "30 y dos" without Spanish connectors
     # (Devin Review on #73): only languages with both lists are converted.
-    assert numerals.LANGUAGES == ("en", "de")
+    assert numerals.LANGUAGES == ("en", "de", "fr", "es", "pt", "it", "nl")
     assert set(numerals.ATOMS) == set(numerals.LANGUAGES)
-    assert numerals.Numerals("es").apply("treinta y dos") == "treinta y dos"
+    assert numerals.Numerals("da").apply("treogtredive") == "treogtredive"
+
+
+# More languages (#76): whole texts, then every split.
+
+OTHER = {
+    "fr": [
+        ("quatre-vingt-dix-neuf", "99"),
+        ("vingt et un", "21"),
+        ("mille deux cent trente-quatre", "1234"),
+        ("trois virgule cinq", "3,5"),
+        ("il y a quatre-vingt-dix-neuf bouteilles", "il y a 99 bouteilles"),
+    ],
+    "es": [
+        ("treinta y dos", "32"),
+        ("ciento veintitrés", "123"),
+        ("tres coma cinco", "3,5"),
+        ("hay cuarenta y cinco libros", "hay 45 libros"),
+    ],
+    "pt": [
+        ("trinta e dois", "32"),
+        ("cento e vinte e três", "123"),
+        ("três vírgula cinco", "3,5"),
+        ("temos quarenta e cinco livros", "temos 45 livros"),
+    ],
+    "it": [
+        ("trentadue", "32"),
+        ("trentotto", "38"),
+        ("centottanta", "180"),
+        ("tre virgola cinque", "3,5"),
+        ("abbiamo quarantacinque libri", "abbiamo 45 libri"),
+    ],
+    "nl": [
+        ("negenennegentig", "99"),
+        ("tweeëntwintig", "22"),
+        ("honderd en vijf", "105"),
+        ("drie komma vijf", "3,5"),
+        ("we hebben vijfenveertig boeken", "we hebben 45 boeken"),
+    ],
+}
+
+PAIRS = [(lang, s, w) for lang, cases in OTHER.items() for s, w in cases]
+
+
+@pytest.mark.parametrize("language, spoken, written", PAIRS)
+def test_other_languages_write_digits(language, spoken, written):
+    assert numerals.Numerals(language).apply(spoken) == written
+
+
+def test_dictating_treinta_y_dos_in_spanish_streams_as_32():
+    stream = numerals.Numerals("es").stream()
+    pieces = ["treinta", " y", " dos", " libros"]
+    out = "".join(stream.feed(p, word_end=True) for p in pieces) + stream.flush()
+    assert out == "32 libros"
+    stream = numerals.Numerals("es").stream()
+    out = stream.feed("treinta y") + stream.feed(" dos libros") + stream.flush()
+    assert out == "32 libros"
+
+
+def test_every_language_has_connectors_and_atoms():
+    for language in numerals.LANGUAGES:
+        assert numerals.CONNECTORS[language]
+        assert numerals.ATOMS[language]
+        assert numerals.Numerals(language)
+
+
+def _sentences(language):
+    cases = [s for s, _ in OTHER[language]]
+    return [" ".join(cases), " und ".join(cases[::-1]), cases[-1] + "."]
+
+
+@pytest.mark.parametrize("language", list(OTHER))
+def test_other_languages_every_split_gives_the_whole_text(language):
+    n = numerals.Numerals(language)
+    for sentence in _sentences(language):
+        whole = n.apply(sentence)
+        for i in range(len(sentence) + 1):
+            stream = n.stream()
+            out = stream.feed(sentence[:i]) + stream.feed(sentence[i:]) + stream.flush()
+            assert out == whole, (language, sentence[:i], sentence[i:])
+
+
+@pytest.mark.parametrize("language", list(OTHER))
+def test_other_languages_word_by_word_gives_the_whole_text(language):
+    n = numerals.Numerals(language)
+    for sentence in _sentences(language):
+        stream = n.stream()
+        out = "".join(stream.feed(" " + w, word_end=True) for w in sentence.split())
+        assert (out + stream.flush()).strip() == n.apply(sentence)
+
+
+ORDINALS_AND_COMPOUNDS = [
+    ("fr", "le vingt et unième jour et le cinquième étage"),
+    ("fr", "soixante-dix-sept et quatre-vingt-onze, cent vingt et un virgule cinq"),
+    ("es", "el vigésimo primero día y el tercero, veintiún libros y veintiuno"),
+    ("es", "ciento cincuenta y tres coma dos y dos mil veinticuatro"),
+    ("pt", "o vigésimo primeiro dia e o terceiro, dois mil e vinte e quatro"),
+    ("pt", "cento e cinquenta e três vírgula dois"),
+    ("it", "il ventesimo giorno e il terzo, duemilaventiquattro anni"),
+    ("it", "centocinquantatré virgola due, ventuno libri e ventotto"),
+    ("nl", "de eenentwintigste dag en de derde, tweeduizend vierentwintig"),
+    ("nl", "honderd drieënvijftig komma twee en eenentwintig boeken"),
+]
+
+
+@pytest.mark.parametrize("language, sentence", ORDINALS_AND_COMPOUNDS)
+def test_ordinals_and_long_compounds_split_anywhere(language, sentence):
+    n = numerals.Numerals(language)
+    whole = n.apply(sentence)
+    for i in range(len(sentence) + 1):
+        stream = n.stream()
+        out = stream.feed(sentence[:i]) + stream.feed(sentence[i:]) + stream.flush()
+        assert out == whole, (sentence[:i], sentence[i:])
+    stream = n.stream()
+    out = "".join(stream.feed(" " + w, word_end=True) for w in sentence.split())
+    assert (out + stream.flush()).strip() == whole
+
+
+def test_two_ordinals_in_a_row_are_one_number():
+    # "vigésimo" alone is "20º"; with "primero" it is "21º".
+    es = numerals.Numerals("es")
+    assert es.apply("el vigésimo primero día") == "el 21º día"
+    stream = es.stream()
+    assert stream.feed("el vigésimo", word_end=True) == "el"
+    assert stream.feed(" primero día", word_end=True) == " 21º día"
+
+
+@pytest.mark.parametrize("language", list(OTHER))
+def test_other_languages_every_split_into_three_pieces(language):
+    n = numerals.Numerals(language)
+    sentence = " ".join(s for s, _ in OTHER[language][:3])
+    whole = n.apply(sentence)
+    for i in range(len(sentence) + 1):
+        for j in range(i, len(sentence) + 1):
+            stream = n.stream()
+            pieces = (sentence[:i], sentence[i:j], sentence[j:])
+            out = "".join(stream.feed(p) for p in pieces) + stream.flush()
+            assert out == whole, (language, pieces)
+
+
+@pytest.mark.parametrize(
+    "language, word",
+    [
+        ("fr", "quatre-vingt-"),
+        ("fr", "quatre-vingt-di"),
+        ("es", "trein"),
+        ("es", "veinti"),
+        ("pt", "trin"),
+        ("it", "trent"),
+        ("it", "centottan"),
+        ("nl", "negenen"),
+        ("nl", "tweeën"),
+    ],
+)
+def test_other_languages_compounds_cut_off_are_held(language, word):
+    assert numerals.Numerals(language).may_continue(word)
+
+
+@pytest.mark.parametrize(
+    "language, word",
+    [("fr", "bouteil"), ("es", "libr"), ("pt", "livr"), ("it", "libr"), ("nl", "boek")],
+)
+def test_other_languages_cut_off_words_that_are_no_numbers_are_not_held(language, word):
+    assert not numerals.Numerals(language).may_continue(word)
+
+
+@pytest.mark.parametrize(
+    "language, connector, number",
+    [
+        ("fr", "et", "vingt"),
+        ("es", "y", "treinta"),
+        ("pt", "e", "trinta"),
+        ("it", "e", "mille"),
+        ("nl", "en", "honderd"),
+    ],
+)
+def test_a_connector_after_a_number_is_held_but_not_without_one(language, connector, number):
+    n = numerals.Numerals(language)
+    text = f"{number} {connector}"
+    assert text[n.hold_from(text, word_end=True) :] == text
+    text = f"xyz {connector}"
+    assert text[n.hold_from(text, word_end=True) :] == ""
 
 
 @pytest.mark.parametrize(

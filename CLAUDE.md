@@ -222,7 +222,7 @@ loads neither pynput, sounddevice nor X11
   `tests/test_language.py` replaces), `check` (Nemotron's codes
   only), `choices` (what Emacs offers), `notes` (Parakeet ignores it,
   Nemotron has no slot for a stale code, Deepgram's `multi`, numbers off
-  without en/de) and `line`, the
+  without one of `numerals.LANGUAGES`) and `line`, the
   `Language:` start-up line (`language_line()` in the app). The app's
   global `language_override` holds what the file said. `stale` names the
   engines that lack the language (the listing JSON, the switch output);
@@ -296,7 +296,14 @@ loads neither pynput, sounddevice nor X11
   `StreamingSession` moves its offset to the open sentence for either.
 - **`talktype/numerals.py`** — `text.numbers`: spoken numbers as digits through
   text2num's `alpha2digit`, in `transcription.language` (`LANGUAGES`: en,
-  de, the ones whose `CONNECTORS` and `ATOMS` are listed; off otherwise).
+  de, fr, es, pt, it, nl, the ones whose `CONNECTORS` and `ATOMS` are
+  listed; off otherwise, also where the installed text2num rejects the
+  language: said once on stderr; `SUFFIXES` are atoms that are only parts
+  of words, Italian's elided "trent|otto"; `may_continue` tries every way
+  of taking a cut-off word apart; an ordinal alone ("vigésimo", "first")
+  and a whole scale word ("milioni") are held like a number word;
+  `LONG_SCALE`: under `pt-PT` a number with bilião/biliões/trilião/
+  triliões stays words, `apply` converting the text around it).
   `Stream` holds back the number words and
   connectors at the end of a piece, and a cut-off word that may still
   become one, so streamed output equals converting the whole text;

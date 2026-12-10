@@ -231,7 +231,9 @@ def notes(
     if numbers and numerals.Numerals(value).language is None:
         said.append(
             "numbers as digits off: they need "
-            + " or ".join(numerals.LANGUAGES)
+            + ", ".join(numerals.LANGUAGES[:-1])
+            + " or "
+            + numerals.LANGUAGES[-1]
             + ("" if value else " set")
         )
     return said

@@ -539,7 +539,7 @@ Examples:
         action=argparse.BooleanOptionalAction,
         default=text.get("numbers", True),
         help='Write spoken numbers as digits ("ninety nine" as 99); needs --language '
-             "set to en or de (default: on)"
+             "set to en, de, fr, es, pt, it or nl (default: on)"
     )
     parser.add_argument(
         "--hotwords",
