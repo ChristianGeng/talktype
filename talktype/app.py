@@ -26,7 +26,6 @@ import platform
 import queue
 import re
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -52,6 +51,7 @@ from talktype import capabilities
 from talktype import deepgram
 from talktype import elevenlabs
 from talktype import emacssocket
+from talktype import emacstext
 from talktype import engines
 from talktype import language as languages
 from talktype import mistral_realtime
@@ -2382,62 +2382,22 @@ def emacsclient(
     if socket:
         cmd += ["-s", socket]
     cmd += ["--eval", expr]
+    keep = False
     try:
         pipe = subprocess.PIPE if capture else subprocess.DEVNULL
         return subprocess.run(cmd, stdout=pipe, stderr=pipe, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        # Emacs may only be busy and run the request later, which then
+        # reads the files: the old argv text would have been inserted then
+        # too. talktype-read-file deletes them; emacstext.prune() removes
+        # the ones Emacs never reads, with the next write.
+        keep = True
+        return None
+    except OSError:
         return None
     finally:
-        # Also after a timeout: Emacs may still be busy and run the request
-        # later. Without the file that request fails (file missing) instead
-        # of inserting text the user has stopped waiting for.
-        remove_files(files)
-
-
-def remove_files(paths):
-    for path in paths:
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
-
-
-def _private(directory: Path) -> bool:
-    info = directory.lstat()
-    return stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077
-
-
-_fallback_dir: Path | None = None  # this process's own, when the fixed name is taken
-
-
-def emacs_text_dir() -> Path:
-    """A directory only the user can use, for the text sent to Emacs (#158):
-    talktype in $XDG_RUNTIME_DIR (an absolute path), else talktype-<uid> in
-    the temporary directory; if that name is taken by something that is not
-    the user's private directory (another user can reserve it in a shared
-    /tmp), a fresh mkdtemp directory for this process. Raises OSError where
-    there are no user IDs to check (Windows), or if the runtime directory's
-    is not private."""
-    global _fallback_dir
-    if not hasattr(os, "getuid"):
-        raise OSError("the emacs route's private files are not supported on this platform")
-    runtime = os.environ.get("XDG_RUNTIME_DIR")
-    if runtime and Path(runtime).is_absolute():
-        directory = Path(runtime) / "talktype"
-        directory.mkdir(mode=0o700, exist_ok=True)
-        if not _private(directory):
-            raise OSError(f"{directory} is not a private directory of the user")
-        return directory
-    directory = Path(tempfile.gettempdir()) / f"talktype-{os.getuid()}"
-    try:
-        directory.mkdir(mode=0o700, exist_ok=True)
-        if _private(directory):
-            return directory
-    except FileExistsError:  # a file or a dangling link in the name
-        pass
-    if _fallback_dir is None or not _fallback_dir.is_dir() or not _private(_fallback_dir):
-        _fallback_dir = Path(tempfile.mkdtemp(prefix="talktype-"))  # mode 0700
-    return _fallback_dir
+        if not keep:
+            emacstext.remove_files(files)
 
 
 def emacs_text(text: str, files: list) -> str:
@@ -2446,10 +2406,8 @@ def emacs_text(text: str, files: list) -> str:
     text goes into a file only the user can read, as UTF-8, which
     talktype-read-file reads and deletes. The path is added to files, for
     emacsclient() to remove if Emacs does not. Raises OSError."""
-    fd, path = tempfile.mkstemp(prefix="text-", dir=emacs_text_dir())  # mode 0600
+    path = emacstext.write(text)
     files.append(path)
-    with os.fdopen(fd, "wb") as out:
-        out.write(text.encode("utf-8", errors="replace"))
     return f"(talktype-read-file {lisp_string(path)})"
 
 
@@ -2460,7 +2418,7 @@ def emacs_texts(build, *texts: str):
     try:
         return build(*(emacs_text(text, files) for text in texts)), files
     except OSError as error:
-        remove_files(files)
+        emacstext.remove_files(files)
         log_stream(f"no private file to give Emacs the text: {error}")
         return None, []
 

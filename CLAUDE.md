@@ -156,7 +156,7 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
   Keep logic that can be tested without audio or X11 in its own module in
   `talktype/`, as
   `apikey.py`, `engines.py`, `capabilities.py`, `comparison.py`, `balance.py`, `usage.py`, `profiles.py`, `profile_cli.py`, `language.py`, `streaming.py`, `numerals.py`,
-  `replacements.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py`, `elevenlabs.py`, `emacssocket.py`,
+  `replacements.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py`, `elevenlabs.py`, `emacssocket.py`, `emacstext.py`,
   `modifiers.py` and `wizard_config.py` do.
 - `requirements.txt` is the older all-in-one list: the core dependencies
   from `[project] dependencies` (platform markers included) plus the
@@ -364,6 +364,17 @@ loads neither pynput, sounddevice nor X11
   whose server it doesn't find, clearing both. Otherwise both stay until
   the next Emacs is found (the undo key needs them). `write_text()` closes
   the region with `emacs_end()`, retried like a session's `end()`.
+- **`talktype/emacstext.py`** — the filesystem part of keeping dictated
+  text out of emacsclient's argv (#158; behaviour in the README's
+  [Emacs section](README.md#emacs)): `emacs_text_dir` (the private
+  directory, its parent checked by `safe_parent` / `parent_ok`, the
+  `mkdtemp` `fallback_dir` removed at exit by `clean_up`), `write` (a
+  0600 file, after `prune` of the files older than `MAX_AGE_S`) and
+  `remove_files`. No pynput, X11 or sounddevice, so `tests/test_emacstext.py`
+  runs headless. `emacs_text()` in `talktype/app.py` turns a path into the
+  `(talktype-read-file …)` expression; `emacsclient()` removes the files
+  after an answer, not after a timeout; `tests/conftest.py`'s
+  `readable_emacs_text` shows the text in the expression again for tests.
 - **`talktype/modifiers.py`** — parses `xinput --query-state`,
   `xinput --list --short` and `xmodmap -pm` (`keys_down`,
   `other_keyboards`, `modifier_keys`, `stuck`, `FALLBACK` keycodes).
@@ -466,11 +477,7 @@ In the repository root:
   overlay at the end of the dictation overlay; append and replace work
   before it, and `talktype-end` deletes it inside the change group before
   remembering the text for `talktype-undo-last`. `talktype-read-file`
-  returns a file's UTF-8 text and deletes it: `emacs_text()` in
-  `talktype/app.py` gives every dictated text (chunk, tail, final, undo's
-  check) to emacsclient that way, from a 0600 file in `emacs_text_dir()`,
-  so it is never in argv (#158); `tests/conftest.py`'s
-  `readable_emacs_text` shows the text in the expression again for tests.
+  returns a file's UTF-8 text and deletes it (`talktype/emacstext.py`).
 - **`install.sh`** — Linux installer: system packages per distro
   (apt/dnf/pacman/zypper), uv via the official installer if missing, then
   `uv tool install --force --managed-python --python 3.13 'talktype[<extras>] @ git+…'`
