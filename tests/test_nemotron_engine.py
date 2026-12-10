@@ -365,3 +365,60 @@ def test_transcribe_is_feed_and_flush_stripped(engine):
     assert nemotron.transcribe(loaded, np.ones(CHUNK + 1), "en") == "Good morning."
     assert log.runtime == {"lang_id": "0"}
     assert log.flushed == 1
+
+
+# --- what a broken model tells the user (#118) ------------------------------
+
+
+def test_a_broken_model_says_which_directory_to_remove(engine, model_dir):
+    with pytest.raises(engines.ModelError) as stopped:
+        engine(fail="Error opening genai_config.json")
+    message = str(stopped.value)
+    assert message == (
+        f"Could not load the Nemotron model in {model_dir}: "
+        f"Error opening genai_config.json. Remove {model_dir} to download it again."
+    )
+    assert "uv tool install" not in message
+
+
+def test_a_multi_line_error_keeps_the_advice_on_the_first_line(engine):
+    # load_engines() shows only the first line of the reason.
+    with pytest.raises(engines.ModelError) as stopped:
+        engine(fail="Load model failed:\n  details on line two")
+    assert len(str(stopped.value).splitlines()) == 1
+    assert "to download it again." in str(stopped.value)
+
+
+@pytest.mark.parametrize(
+    "model_dir, cache",
+    [
+        (
+            "/home/u/.cache/huggingface/hub/models--org--nemo/snapshots/0123abc",
+            "/home/u/.cache/huggingface/hub/models--org--nemo",
+        ),
+        ("/opt/models/nemotron", "/opt/models/nemotron"),  # not from the cache
+    ],
+)
+def test_the_whole_cached_repository_is_removed(model_dir, cache):
+    """The snapshot only links to the blobs; the next download would link
+    the same broken ones again."""
+    assert nemotron.cache_dir(model_dir) == cache
+
+
+def test_an_incomplete_onnxruntime_genai_is_an_install_problem(monkeypatch, model_dir):
+    monkeypatch.setitem(sys.modules, "onnxruntime_genai", types.ModuleType("onnxruntime_genai"))
+    with pytest.raises(SystemExit) as stopped:
+        nemotron.Engine(model_dir, 4)
+    assert not isinstance(stopped.value, engines.ModelError)
+
+
+def test_a_failed_download_is_a_model_problem(monkeypatch):
+    hub = types.ModuleType("huggingface_hub")
+
+    def snapshot_download(repo, allow_patterns):
+        raise OSError("Cannot reach huggingface.co")
+
+    hub.snapshot_download = snapshot_download
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    with pytest.raises(engines.ModelError):
+        nemotron.load("someone/model")
