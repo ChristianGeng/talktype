@@ -30,6 +30,8 @@ ENGINE = (
     "talktype.mistral_realtime",
     "talktype.deepgram",
     "talktype.capabilities",
+    # The README table generator (#140).
+    "talktype.comparison",
     # talktype-profile runs beside a running TalkType (#125).
     "talktype.profile_cli",
     # talktype-usage too (#138).

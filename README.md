@@ -660,19 +660,60 @@ point `~/.config/talktype/profile.yaml` at one of them. TalkType reads it
 after `config.yaml` and merges it on top: mappings key by key, any other
 value (lists included) replaced. Everything else stays in `config.yaml`.
 
+The examples below are the sample profiles of
+[docs/providers.md](docs/providers.md), grouped in folders by where the
+audio goes (see [Choosing an engine](#choosing-an-engine) for what each
+engine does). The key commands are examples: use your own password
+store entry, or `api_key_env`.
+
 ```yaml
-# ~/.config/talktype/profiles/api.yaml
+# ~/.config/talktype/profiles/local/nemotron.yaml: types word by word while
+# you speak, nothing leaves the machine
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: nemotron
+  final_engine: null       # no API final_engine from config.yaml
+```
+
+```yaml
+# ~/.config/talktype/profiles/local/parakeet.yaml: correcting passes, the
+# unsettled words dimmed in Emacs; nothing leaves the machine
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: parakeet
+  final_engine: null       # no API final_engine from config.yaml
+```
+
+```yaml
+# ~/.config/talktype/profiles/mixed/nemotron-openai.yaml: Nemotron types
+# while you speak; the retry, and a recording it heard no words in, go to
+# OpenAI (see Local streaming, the API after you stop)
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: nemotron
+  final_engine: api
+  api_url: https://api.openai.com/v1/audio/transcriptions
+  api_model: gpt-4o-transcribe
+  api_key_command: gopass show -o api/openai
+```
+
+```yaml
+# ~/.config/talktype/profiles/api/openai-after-stop.yaml: every recording
+# to OpenAI, the text after you stop
 transcription:
   mode: api
   api_url: https://api.openai.com/v1/audio/transcriptions
   api_model: gpt-4o-transcribe
-  api_key_command: gopass show -o work/openai_api_key
+  api_key_command: gopass show -o api/openai
   streaming: false
 ```
 
 ```yaml
-# ~/.config/talktype/profiles/cloud.yaml: typing while you speak, no local
-# model (see OpenAI Realtime: streaming from the cloud)
+# ~/.config/talktype/profiles/api/openai-phrases.yaml: typing per phrase
+# while you speak, no local model (see OpenAI Realtime: streaming from the cloud)
 transcription:
   mode: local
   streaming: true
@@ -680,7 +721,18 @@ transcription:
   final_engine: api
   api_url: https://api.openai.com/v1/audio/transcriptions
   api_model: gpt-4o-mini-transcribe
-  api_key_command: gopass show -o work/openai_api_key
+  api_key_command: gopass show -o api/openai
+```
+
+```yaml
+# ~/.config/talktype/profiles/api/mistral-after-stop.yaml: every recording
+# to Mistral Voxtral, the text after you stop
+transcription:
+  mode: api
+  api_url: https://api.mistral.ai/v1/audio/transcriptions
+  api_model: voxtral-mini-transcribe-3
+  api_key_command: gopass show -o api/mistral
+  streaming: false
 ```
 
 ```yaml
@@ -693,7 +745,7 @@ transcription:
   final_engine: api
   api_url: https://api.mistral.ai/v1/audio/transcriptions
   api_model: voxtral-mini-transcribe-3
-  api_key_command: gopass show -o personal/api/mistral/mistral_api_key
+  api_key_command: gopass show -o api/mistral
 ```
 
 ```yaml
@@ -706,7 +758,7 @@ transcription:
   final_engine: api
   api_url: https://api.deepgram.com/v1/listen
   api_model: nova-3
-  api_key_command: gopass show -o personal/api/deepgram/deepgram_api_key
+  api_key_command: gopass show -o api/deepgram
 ```
 
 A profile inherits the keys it doesn't set. If `config.yaml` sets
@@ -720,10 +772,10 @@ to the provider's variable in the profile, or keep the key settings out of
 switches between them:
 
 ```bash
-talktype-profile               # list profiles/*.yaml, the active one marked with *
-talktype-profile use api       # switch to profiles/api.yaml (or just: talktype-profile api)
-talktype-profile none          # back to config.yaml alone (also: off, use none)
-talktype-profile --json        # the list as JSON: {"active": ..., "state": ..., "profiles": [...], "groups": {...}}
+talktype-profile                      # list the profiles, the active one marked with *
+talktype-profile use local/nemotron   # switch to profiles/local/nemotron.yaml (or just: talktype-profile local/nemotron)
+talktype-profile none                 # back to config.yaml alone (also: off, use none)
+talktype-profile --json               # the list as JSON: {"active": ..., "state": ..., "profiles": [...], "groups": {...}, "language": {...}}
 ```
 
 With many profiles, group them in folders below `profiles/`. A profile's
@@ -732,22 +784,27 @@ name is then its path there without `.yaml`; profiles directly in
 
 ```
 ~/.config/talktype/profiles/
-├── local.yaml               → local
+├── work.yaml                    → work
 ├── api/
-│   ├── openai.yaml          → api/openai
-│   └── mistral.yaml         → api/mistral
-└── local/
-    ├── nemotron.yaml        → local/nemotron
-    └── parakeet.yaml        → local/parakeet
+│   ├── deepgram-live.yaml       → api/deepgram-live
+│   ├── mistral-after-stop.yaml  → api/mistral-after-stop
+│   ├── mistral-live.yaml        → api/mistral-live
+│   ├── openai-after-stop.yaml   → api/openai-after-stop
+│   └── openai-phrases.yaml      → api/openai-phrases
+├── local/
+│   ├── nemotron.yaml            → local/nemotron
+│   └── parakeet.yaml            → local/parakeet
+└── mixed/
+    └── nemotron-openai.yaml     → mixed/nemotron-openai
 ```
 
 ```bash
-talktype-profile use api/mistral   # links profile.yaml to profiles/api/mistral.yaml
+talktype-profile use api/mistral-live   # links profile.yaml to profiles/api/mistral-live.yaml
 ```
 
 The listing shows each folder as a heading with its profiles below, the
 JSON's `groups` maps each folder (`""` for `profiles/` itself) to its
-names, and the start-up line says `Profile: api/mistral`. Folders may
+names, and the start-up line says `Profile: api/mistral-live`. Folders may
 nest (`a/b/name`) and may be links to folders elsewhere (a dotfiles
 repository, say; a link to a folder holding `profiles/`, such as `..` or
 `~`, is skipped). A name can't leave `profiles/`: an absolute path, an
@@ -776,16 +833,16 @@ listed (`api/none` can). In Emacs, `M-x talktype-switch-profile` does the same (
 By hand, that is:
 
 ```bash
-ln -sfn profiles/api.yaml ~/.config/talktype/profile.yaml   # switch
+ln -sfn profiles/api/mistral-live.yaml ~/.config/talktype/profile.yaml   # switch
 systemctl --user restart talktype                           # as a service
 rm ~/.config/talktype/profile.yaml                          # back to config.yaml alone,
 systemctl --user restart talktype                           # again with a restart
 ```
 
 The start-up lines name the active profile as `talktype-profile` lists
-it (`Profile: api`, `Profile: api/openai`).
+it (`Profile: work`, `Profile: api/openai-after-stop`).
 `--profile PATH` or `TALKTYPE_PROFILE=PATH` use another file for one run
-(a path, not a name: `--profile ~/.config/talktype/profiles/api/openai.yaml`), and `none`
+(a path, not a name: `--profile ~/.config/talktype/profiles/api/openai-after-stop.yaml`), and `none`
 ignores the profile. A profile that can't be read, isn't a mapping, or was
 named with `--profile` but doesn't exist stops TalkType with a config
 error.
@@ -855,6 +912,91 @@ chosen with `talktype-profile use language`.
 Emacs, `M-x talktype-set-language` and `talktype-toggle-language` do the
 same (see [Emacs](#emacs)). Switching without a restart is not possible
 yet.
+
+## Choosing an engine
+
+TalkType has three local engines, three cloud engines that type while
+you speak, and the APIs it sends a recording to after you stop (mode
+api, or `final_engine: api`). They differ in how the text arrives, where
+the audio goes and what it costs; [docs/providers.md](docs/providers.md)
+has the setup and caveats of each, sample profiles for the common
+setups, and the providers looked at but not built.
+
+- **Output** is how the text arrives while streaming. *word*: each word
+  typed once, as it is decoded, never revised. *phrase*: typed per
+  stretch of speech, after a pause. *correcting*: passes over the
+  growing recording; a word is typed once two passes agree, the rest
+  shows as the dimmed tail in Emacs and may change. *after stop*: all at
+  once when you stop. Without streaming every engine writes after you stop.
+- **Audio** *cloud* means every recording that engine gets leaves the
+  machine. *local at localhost*: the same API or stream URL with the
+  host `localhost`, `127.0.0.1` or `::1` (a server you run) counts as
+  local, and as free.
+- **Chosen by**: the config value that picks it. An `api_url` alone
+  sends nothing: the API rows apply with `mode: api` or
+  `final_engine: api`.
+- **Languages**: the codes `transcription.language` (or
+  [`talktype-profile language`](#dictation-language)) may set, and what
+  happens without one.
+- **Vocabulary hint**: how the [vocabulary](#vocabulary) reaches the
+  engine (`text.hotwords` for Whisper, `text.api_vocabulary` for the rest).
+- **USD per minute**: list prices of the default model at that date (then
+  the other priced models), as [`talktype-usage`](#usage-and-cost)
+  estimates them; `cost_per_min` overrides them. Deepgram's streaming
+  price is promotional, and without a language TalkType sends `multi`,
+  priced higher.
+- **Balance**: whether `talktype-usage` can ask the provider for the
+  credit left.
+- **Extra**: what `uv tool install 'talktype[…]'` needs for it. The
+  local engines need `local` too (faster-whisper does the retry); a
+  cloud engine with `final_engine: api` needs no local model. The APIs
+  need no extra in mode api; as `final_engine: api` the streaming
+  engine's. Every cloud row needs the provider's [API key](#api-key).
+
+The table is generated from `talktype/capabilities.py`, so it says what
+the code does; a test fails when the two differ.
+
+<!-- comparison table: generated by `uv run python -m talktype.comparison README.md` -->
+
+| Engine | Chosen by | Output | Audio | Languages | Vocabulary hint | USD per minute (2026-12) | Balance | Extra |
+|---|---|---|---|---|---|---|---|---|
+| Whisper | `stream_engine` or `final_engine`: `whisper` | correcting | local | any code; detects without one | `hotwords` | free | no | `local` |
+| Parakeet | `stream_engine` or `final_engine`: `parakeet` | correcting | local | can't be set; detects | none | free | no | `local`, `parakeet` |
+| Nemotron | `stream_engine` or `final_engine`: `nemotron` | word | local | 27 codes; detects without one | none | free | no | `local`, `nemotron` |
+| OpenAI Realtime | `stream_engine: openai-realtime` | phrase | cloud; local at localhost | any code; detects without one | `prompt` | $0.003 (`gpt-4o-mini-transcribe`); `gpt-4o-transcribe` $0.006, `gpt-live-transcribe` $0.017, `gpt-realtime-whisper` $0.017; free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
+| Mistral Voxtral Realtime | `stream_engine: mistral-realtime` | word | cloud; local at localhost | any code; detects without one | `context_bias` | $0.008 (`voxtral-mini-transcribe-realtime-3`); free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
+| Deepgram Nova-3 | `stream_engine: deepgram-realtime` | phrase | cloud; local at localhost | any code; `multi` without one | `keyterm` | $0.0048 (`nova-3`), $0.0058 with `multi`; free at localhost | yes | `realtime` (`local` too without `final_engine: api`) |
+| OpenAI API | `api_url` at api.openai.com | after stop | cloud | any code; detects without one | `prompt` | $0.006 (`whisper-1`); `gpt-4o-transcribe` $0.006, `gpt-4o-mini-transcribe` $0.003 | no | none |
+| Mistral API | `api_url` at api.mistral.ai | after stop | cloud | any code; detects without one | `context_bias` | by model: `voxtral-mini-transcribe-3` $0.0035, `voxtral-small-transcribe-3` $0.004 | no | none |
+| Deepgram API | `api_url` at api.deepgram.com | after stop | cloud | any code; `multi` without one | `keyterm` | $0.0043 (`nova-3`), $0.0052 with `multi` | yes | none |
+| OpenRouter API | `api_url` at openrouter.ai | after stop | cloud | any code; detects without one | `prompt` | unknown | no | none |
+| OpenAI-compatible API | `api_url` of another OpenAI-compatible API | after stop | cloud; local at localhost | any code; detects without one | `prompt` | unknown; free at localhost | no | none |
+| Whisper API server | `api_url` of another server (`talktype.whisper_server`) | after stop | cloud; local at localhost | any code; detects without one | none | unknown; free at localhost | no | none |
+
+Nemotron's 27 codes: en, es, zh, hi, ar, fr, de, ja, ru, pt, ko, it, nl, pl, tr, uk, ro, el, cs, hu, sv, da, fi, sk, hr, bg, vi.
+
+<!-- end of comparison table -->
+
+How it feels, measured in 2026-12 on short dictations:
+
+- **Nemotron** types the first word about 1.6-2.7 s after you start, and
+  after you stop only the last chunk is left (up to about 0.3 s) (numbers in
+  [Nemotron](#nemotron-native-streaming)).
+- **Mistral Voxtral Realtime** types the first word about 1.9 s after
+  the start and finishes 1.4-2.3 s after the stop.
+- **OpenAI Realtime** transcribes a turn only after a pause of about
+  0.5 s, so a dictation without a pause arrives after you stop.
+- **Deepgram Nova-3** types final text per phrase, at each short pause
+  (300 ms) or during long speech; in Emacs the words still being
+  recognised show as the dimmed tail.
+- **Whisper and Parakeet** trail your speech by a few seconds on a CPU
+  (numbers in [Parakeet](#parakeet)).
+- **An API after you stop** answers in about 1-3 s.
+
+In short: Nemotron for private and fast, Parakeet or Whisper for
+corrected text that stays local, Mistral for word by word from the
+cloud, Deepgram for final text per phrase with the tail in Emacs, an API
+after you stop for the most accurate text at the cost of waiting.
 
 ## Streaming: type while you speak
 
@@ -1027,7 +1169,7 @@ transcription:
   final_engine: api              # retry by the API; without it, local Whisper
   api_url: https://api.openai.com/v1/audio/transcriptions
   api_model: gpt-4o-mini-transcribe
-  api_key_command: gopass show -o work/openai_api_key
+  api_key_command: gopass show -o api/openai
   language: en                   # optional; also for numbers
 ```
 
@@ -1097,7 +1239,7 @@ transcription:
   final_engine: api              # retry by the API; without it, local Whisper
   api_url: https://api.mistral.ai/v1/audio/transcriptions
   api_model: voxtral-mini-transcribe-3
-  api_key_command: gopass show -o personal/api/mistral/mistral_api_key
+  api_key_command: gopass show -o api/mistral
   language: en                   # optional; also for numbers
 ```
 
@@ -1165,7 +1307,7 @@ transcription:
   final_engine: api              # retry by Deepgram; without it, local Whisper
   api_url: https://api.deepgram.com/v1/listen
   api_model: nova-3
-  api_key_command: gopass show -o personal/api/deepgram/deepgram_api_key
+  api_key_command: gopass show -o api/deepgram
   language: en                   # optional; without it Nova-3's multilingual mode
 ```
 
@@ -1403,9 +1545,9 @@ Emacs (`doom/reload` does not add a newly installed package to the
 `M-x talktype-switch-profile` switches [profiles](#profiles): it offers
 the profiles `talktype-profile --json` lists and `none`, the active one
 marked and the default, those in folders grouped by folder (Emacs 30 and
-later; the names, such as `api/openai`, are complete in any), then runs `talktype-profile use NAME` in the
+later; the names, such as `api/mistral-live`, are complete in any), then runs `talktype-profile use NAME` in the
 background, so Emacs does not wait for TalkType's restart, and shows its
-answer in the echo area (`TalkType: Profile: api. TalkType restarted.`).
+answer in the echo area (`TalkType: Profile: api/mistral-live. TalkType restarted.`).
 `talktype-profile-command` names the command; set it to the full path
 (`~/.local/bin/talktype-profile`) if Emacs's `exec-path` does not have it.
 
@@ -1480,7 +1622,7 @@ transcription:
   mode: api
   api_url: https://api.mistral.ai/v1/audio/transcriptions
   api_model: voxtral-mini-latest
-  api_key_command: gopass show -o personal/api/mistral/mistral_api_key
+  api_key_command: gopass show -o api/mistral
   # or: api_key_env: MISTRAL_API_KEY
 ```
 
@@ -1519,7 +1661,7 @@ transcription:
   final_engine: api
   api_url: https://api.openai.com/v1/audio/transcriptions
   api_model: gpt-4o-transcribe
-  api_key_command: gopass show -o work/openai_api_key
+  api_key_command: gopass show -o api/openai
 ```
 
 Then:

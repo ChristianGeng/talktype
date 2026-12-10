@@ -142,7 +142,7 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
 - New behaviour comes with tests (pytest, and ERT for `talktype.el`).
   Keep logic that can be tested without audio or X11 in its own module in
   `talktype/`, as
-  `apikey.py`, `engines.py`, `capabilities.py`, `balance.py`, `usage.py`, `profiles.py`, `profile_cli.py`, `language.py`, `streaming.py`, `numerals.py`,
+  `apikey.py`, `engines.py`, `capabilities.py`, `comparison.py`, `balance.py`, `usage.py`, `profiles.py`, `profile_cli.py`, `language.py`, `streaming.py`, `numerals.py`,
   `replacements.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py` and
   `wizard_config.py` do.
 - `requirements.txt` is the older all-in-one list: the core dependencies
@@ -237,6 +237,14 @@ loads neither pynput, sounddevice nor X11
   `balance.deepgram` for the Deepgram entries. `tests/test_capabilities.py`
   checks the entries against the
   modules that build the requests, and `capabilities_for` against the app.
+- **`talktype/comparison.py`** — the README's engine comparison table
+  ([Choosing an engine](README.md#choosing-an-engine), #140), generated
+  from `capabilities.ENTRIES` (plus `engines.ENGINE_EXTRA` and
+  Nemotron's codes) between the `BEGIN` and `END` markers. After changing
+  an entry, `uv run python -m talktype.comparison README.md` rewrites it;
+  `tests/test_docs.py` fails while the README differs, and checks that
+  `docs/providers.md` shows the README's sample profiles unchanged and
+  that each runs the engines its name says.
 - **`talktype/usage.py`** — the [usage and cost](README.md#usage-and-cost)
   (#138): `record` and `append` write one line per engine use to
   `~/.cache/talktype/usage.jsonl` (0600 in the 0700 directory; kind

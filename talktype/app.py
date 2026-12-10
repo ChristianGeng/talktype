@@ -438,7 +438,7 @@ Examples:
         "--api-key-command",
         default=trans.get("api_key_command"),
         help="Command that prints the API key, run on the first request "
-             "(e.g. 'gopass show -o personal/api/mistral/mistral_api_key')"
+             "(e.g. 'gopass show -o api/mistral')"
     )
     parser.add_argument(
         "--model", "-m",
