@@ -1899,6 +1899,17 @@ TalkType only listens for the hotkey once the model has loaded; the first
 start downloads it. Watch `journalctl --user -u talktype -f` for
 "Ready!".
 
+### Linux: "No answer from X; the text is in the history"
+Every `xdotool` and `xprop` call gets 2 seconds (`xdotool type` a little
+more per character). When one gets no answer (an X server that hangs, or
+a window manager that never confirms the focus change, for example
+because of focus-stealing prevention or a window on another desktop),
+TalkType doesn't guess which window has the focus or what it is: the
+final paste is skipped, a streaming recording stops writing (the route
+is not chosen at all if the window can't be identified), and the status
+says `⚠️ NOT WRITTEN` or `⚠️ X11`. The text is in the history, so the
+recovery key pastes it once X answers again.
+
 ### Linux: Held hotkey starts and stops recording repeatedly
 Fixed in this fork: auto-repeat of a held key is ignored. If you see it,
 update with `uv tool install --force 'talktype[local] @ git+https://github.com/ChristianGeng/talktype'`.

@@ -1069,6 +1069,46 @@ def show_status(status: str, detail: str = ""):
 
 
 # === Window Management (OS-specific) ===
+# Seconds an xdotool or xprop call may take (#117). An X server that stops
+# answering, or a window manager that never confirms windowactivate --sync
+# (focus-stealing prevention, a window on another desktop), must not block
+# the key listener, the paste or the stream for good. xdotool type gets
+# X_TYPE_S per character on top: it types 4 ms apart.
+X_TIMEOUT_S = 2
+X_TYPE_S = 0.01
+
+
+class XTimeout(Exception):
+    """An xdotool or xprop call got no answer within its timeout.
+
+    Not a harmless answer: the window may be anything, and the focus may
+    be anywhere. Whoever would write takes it as "write nothing": the
+    route becomes "none", a final paste is skipped, and the text stays in
+    the history for the re-paste key.
+    """
+
+
+def x_call(argv: list) -> str:
+    """An X call as the log names it: "xdotool key", "xprop WM_CLASS"."""
+    return f"{argv[0]} {argv[-1] if argv[0] == 'xprop' else argv[1]}"
+
+
+def x_output(argv: list) -> bytes:
+    """check_output for xdotool and xprop, with X_TIMEOUT_S; XTimeout if it ran out."""
+    try:
+        return subprocess.check_output(argv, stderr=subprocess.DEVNULL, timeout=X_TIMEOUT_S)
+    except subprocess.TimeoutExpired as error:
+        raise XTimeout(f"{x_call(argv)}: no answer in {X_TIMEOUT_S} s") from error
+
+
+def x_run(argv: list, timeout: float = X_TIMEOUT_S):
+    """subprocess.run for xdotool, with a timeout; XTimeout if it ran out."""
+    try:
+        subprocess.run(argv, stderr=subprocess.DEVNULL, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired as error:
+        raise XTimeout(f"{x_call(argv)}: no answer in {timeout:g} s") from error
+
+
 def refocus(live, pinning: bool = False):
     """Give the recording's window the focus back before a late write.
 
@@ -1089,14 +1129,23 @@ def refocus(live, pinning: bool = False):
 
 
 def get_active_window():
-    """Get the currently focused window identifier."""
+    """Get the currently focused window identifier.
+
+    None if it is unknown: no window has the focus, xdotool is missing or
+    fails (no EWMH window manager), or it doesn't answer (XTimeout).
+    """
     try:
-        if SYSTEM == "Linux":
-            return subprocess.check_output(
-                ["xdotool", "getactivewindow"],
-                stderr=subprocess.DEVNULL
-            ).strip()
-        elif SYSTEM == "Windows":
+        return active_window()
+    except Exception:
+        return None
+
+
+def active_window():
+    """get_active_window(), but XTimeout and xdotool's errors raise."""
+    if SYSTEM == "Linux":
+        return x_output(["xdotool", "getactivewindow"]).strip()
+    try:
+        if SYSTEM == "Windows":
             import ctypes
             return ctypes.windll.user32.GetForegroundWindow()
         elif SYSTEM == "Darwin":
@@ -1109,21 +1158,34 @@ def get_active_window():
 
 
 def focus_left(window_id) -> bool:
-    """True if a window other than window_id has the focus (False if unknown)."""
-    focused = get_active_window()
+    """True if a window other than window_id has the focus.
+
+    False if no window has the focus or xdotool can't tell (no EWMH window
+    manager), but True if xdotool doesn't answer: the keys would then go
+    out blind, to an X server that may deliver them anywhere later.
+    """
+    try:
+        focused = active_window()
+    except XTimeout:
+        return True
+    except Exception:
+        return False
     return focused is not None and focused != window_id
 
 
 def focus_window(window_id):
-    """Focus a specific window."""
+    """Focus a specific window.
+
+    A failure is ignored (without an EWMH window manager windowactivate
+    fails at once, and the window that has the focus is the right one),
+    but XTimeout raises: the window manager never confirmed, so the focus
+    may be on another application.
+    """
     if not window_id:
         return
     try:
         if SYSTEM == "Linux":
-            subprocess.run(
-                ["xdotool", "windowactivate", "--sync", window_id],
-                stderr=subprocess.DEVNULL
-            )
+            x_run(["xdotool", "windowactivate", "--sync", window_id])
         elif SYSTEM == "Windows":
             import ctypes
             ctypes.windll.user32.SetForegroundWindow(window_id)
@@ -1131,6 +1193,8 @@ def focus_window(window_id):
             # macOS: window_id is app name
             script = f'tell application "{window_id.decode()}" to activate'
             subprocess.run(["osascript", "-e", script], stderr=subprocess.DEVNULL)
+    except XTimeout:
+        raise
     except:
         pass
 
@@ -1170,6 +1234,8 @@ def is_terminal_window(window_id) -> bool:
             # window_id is app name on macOS
             app_name = window_id.decode() if isinstance(window_id, bytes) else str(window_id)
             return any(t.lower() in app_name.lower() for t in TERMINALS.get("Darwin", []))
+    except XTimeout:
+        raise  # Ctrl+V or Ctrl+Shift+V would be a guess
     except:
         pass
     return False
@@ -1660,7 +1726,7 @@ def paste_now(text: str, restore_clipboard: bool):
             print(f"[DEBUG] xdotool sending: {key} (is_terminal={is_terminal})")
         # Use --clearmodifiers to prevent interference from held modifier keys
         # Use --delay to ensure clean key release
-        subprocess.run(["xdotool", "key", "--clearmodifiers", "--delay", "50", key], stderr=subprocess.DEVNULL)
+        x_run(["xdotool", "key", "--clearmodifiers", "--delay", "50", key])
         if DEBUG_PASTE:
             print(f"[DEBUG] xdotool completed")
 
@@ -1709,9 +1775,9 @@ def window_classes(window_id) -> tuple[str, ...]:
     if SYSTEM != "Linux" or not window_id:
         return ()
     try:
-        wm_class = subprocess.check_output(
-            ["xprop", "-id", window_id, "WM_CLASS"], stderr=subprocess.DEVNULL
-        ).decode()
+        wm_class = x_output(["xprop", "-id", window_id, "WM_CLASS"]).decode()
+    except XTimeout:
+        raise
     except Exception:
         return ()
     return tuple(name.lower() for name in re.findall(r'"([^"]*)"', wm_class))
@@ -1722,9 +1788,9 @@ def window_class_has(window_id, names) -> bool:
     if SYSTEM != "Linux" or not window_id:
         return False
     try:
-        wm_class = subprocess.check_output(
-            ["xprop", "-id", window_id, "WM_CLASS"], stderr=subprocess.DEVNULL
-        ).decode().lower()
+        wm_class = x_output(["xprop", "-id", window_id, "WM_CLASS"]).decode().lower()
+    except XTimeout:
+        raise
     except Exception:
         return False
     return any(name in wm_class for name in names)
@@ -1736,14 +1802,18 @@ def window_is_kitty(window_id) -> bool:
 
 
 def window_pid(window_id) -> int | None:
-    """The process ID behind a window (_NET_WM_PID), if the window has one."""
+    """The process ID behind a window (_NET_WM_PID), if the window has one.
+
+    XTimeout raises: None means "no PID", which emacs_targeted() takes as
+    the server's own frame.
+    """
     if not window_id:
         return None
     try:
-        out = subprocess.check_output(
-            ["xprop", "-id", window_id, "_NET_WM_PID"], stderr=subprocess.DEVNULL
-        ).decode()
+        out = x_output(["xprop", "-id", window_id, "_NET_WM_PID"]).decode()
         return int(out.rsplit("=", 1)[1])
+    except XTimeout:
+        raise
     except Exception:
         return None
 
@@ -1764,8 +1834,9 @@ def kitty_socket() -> str:
 
 def kitty_reachable() -> bool:
     """True if kitty answers on its remote-control socket."""
+    socket = kitty_socket()  # XTimeout raises, as in window_pid()
     try:
-        done = subprocess.run([config.kitten, "@", "--to", kitty_socket(), "ls"],
+        done = subprocess.run([config.kitten, "@", "--to", socket, "ls"],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
     except Exception:
         return False
@@ -1777,9 +1848,9 @@ def window_is_emacs(window_id) -> bool:
     if SYSTEM != "Linux" or not window_id:
         return False
     try:
-        wm_class = subprocess.check_output(
-            ["xprop", "-id", window_id, "WM_CLASS"], stderr=subprocess.DEVNULL
-        ).decode().lower()
+        wm_class = x_output(["xprop", "-id", window_id, "WM_CLASS"]).decode().lower()
+    except XTimeout:
+        raise
     except Exception:
         return False
     return "emacs" in wm_class
@@ -1862,11 +1933,12 @@ def emacs_server_pid() -> int | None:
 
 def kitty_focused_window(socket: str | None = None, timeout: float = 2) -> dict:
     """The focused kitty window as `kitten @ ls` describes it, {} if none."""
+    socket = socket or kitty_socket()  # XTimeout raises, as in window_pid()
     try:
         # List argv, no shell: kitten and the socket come from the user's own
         # config, "ls" is constant, and nothing of the transcript is passed.
         # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
-        done = subprocess.run([config.kitten, "@", "--to", socket or kitty_socket(), "ls"],
+        done = subprocess.run([config.kitten, "@", "--to", socket, "ls"],
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout)
         os_windows = json.loads(done.stdout)
     except Exception:
@@ -1977,7 +2049,17 @@ def choose_route() -> str:
         minibuffer, isearch). auto picks it for the server's GUI frames and
         for kitty windows running it; emacs picks it whenever a server answers.
     """
-    mode = config.stream_output
+    try:
+        return route_for(config.stream_output)
+    except XTimeout as error:
+        # The window is unknown: keys could be commands in Emacs, Ctrl+V a
+        # literal ^V in a terminal. Nothing is written; the history has it.
+        log_stream(f"{error}; writing nothing")
+        return "none"
+
+
+def route_for(mode: str) -> str:
+    """choose_route() for a stream_output mode; XTimeout raises."""
     if mode in ("type", "paste"):
         return mode
     if mode == "emacs":
@@ -2072,8 +2154,8 @@ def stream_write(
     if route == "type-or-paste":
         route = "type" if text.isascii() else "paste"
     if route == "type" and SYSTEM == "Linux":
-        subprocess.run(["xdotool", "type", "--clearmodifiers", "--delay", "4", "--", text],
-                       stderr=subprocess.DEVNULL)
+        x_run(["xdotool", "type", "--clearmodifiers", "--delay", "4", "--", text],
+              timeout=X_TIMEOUT_S + X_TYPE_S * len(text))
     else:
         # In paste mode the session restores the clipboard once at the end;
         # an occasional fallback paste restores it itself.
@@ -2104,8 +2186,7 @@ def paste_into_terminal(text: str):
     time.sleep(0.05)  # let xclip take the selection
     if focus_left(target_window):  # checked last, just before the keys
         raise FocusLeft
-    subprocess.run(["xdotool", "key", "--clearmodifiers", "--delay", "50", "ctrl+shift+v"],
-                   stderr=subprocess.DEVNULL, check=False)
+    x_run(["xdotool", "key", "--clearmodifiers", "--delay", "50", "ctrl+shift+v"])
 
 
 CLIPBOARD_ROUTES = ("paste", "terminal-paste")
@@ -2284,7 +2365,19 @@ class StreamingSession:
         tail replaces the unsettled words Emacs shows after them (None
         leaves them); other routes ignore it. Once re-transcribing has
         stopped, the first write removes the tail along with it.
+
+        An X call without an answer (XTimeout) ends the writing like the
+        focus leaving the terminal: a chunk may be half typed, and the
+        window is not known. The history keeps the text.
         """
+        try:
+            StreamingSession._write(self, text, tail, route)
+        except XTimeout as error:
+            log_stream(f"{error}; stopped writing")
+            self.route = "none"
+            show_status("⚠️ X11", "No answer from X; the text is in the history")
+
+    def _write(self, text: str, tail: str | None, route: str | None):
         # After the final pass: back to the recording's window, once, and
         # only if something is written (#92).
         late = bool(text) and getattr(self, "late", False)
@@ -3024,6 +3117,13 @@ def report_done(live, text: str):
     show_status("✅ DONE", text[:50])
 
 
+def report_unpasted():
+    """Tell the user a paste was skipped because X didn't answer (XTimeout)."""
+    beep_error()
+    set_terminal_title("TalkType ⚠️")
+    show_status("⚠️ NOT WRITTEN", "No answer from X; the text is in the history")
+
+
 def transcribe_and_paste(
     audio: np.ndarray, live: StreamingSession | NemotronSession | RealtimeSession | None = None
 ):
@@ -3119,6 +3219,7 @@ def transcribe_and_paste(
         if live:
             live.stop()
         on_screen = live.typed if live else []
+        unpasted = False
         start, typed = streaming.final_pass(
             "api" if config.api else config.final_engine,
             live.offset if live else 0,
@@ -3143,8 +3244,15 @@ def transcribe_and_paste(
             elif rest:
                 # Space to separate from previous
                 pasted = " " + written_form(" ".join(rest))
-                paste_text(pasted)
-                last_dictation.wrote("paste", pasted)
+                try:
+                    paste_text(pasted)
+                except XTimeout as error:
+                    # Not pasted, or not where it belongs: the history
+                    # below keeps it for the re-paste key.
+                    print(f"[paste] {error}; not pasted", flush=True)
+                    unpasted = True
+                else:
+                    last_dictation.wrote("paste", pasted)
             if live:
                 text = " ".join(on_screen + rest)  # what the window shows, for F11
             raw, text = text, written_form(text)
@@ -3154,7 +3262,10 @@ def transcribe_and_paste(
                 # words: retrying the pending audio would type them again.
                 history.clear_pending_audio()
                 history.add(text, raw=raw)
-            report_done(live, text)
+            if unpasted:
+                report_unpasted()
+            else:
+                report_done(live, text)
         else:
             beep_error()
             set_terminal_title("TalkType")
@@ -3407,7 +3518,12 @@ def create_recovery_handler(recovery_key):
 
         # Re-paste the last transcription
         last_dictation.begin()
-        paste_text(" " + last_text)
+        try:
+            paste_text(" " + last_text)
+        except XTimeout as error:
+            print(f"[paste] {error}; not pasted", flush=True)
+            report_unpasted()
+            return
         last_dictation.wrote("paste", " " + last_text)
         beep_success()
         set_terminal_title("TalkType ↩️")
@@ -3467,7 +3583,16 @@ def create_retry_handler(retry_key):
                 if text and (api or not is_hallucination(text)):
                     raw, text = text, written_form(text)
                     last_dictation.begin()
-                    paste_text(" " + text)
+                    try:
+                        paste_text(" " + text)
+                    except XTimeout as error:
+                        # The text goes to the history for the re-paste key.
+                        print(f"[paste] {error}; not pasted", flush=True)
+                        if history:
+                            history.add(text, raw=raw)
+                            history.clear_pending_audio()
+                        report_unpasted()
+                        return
                     last_dictation.wrote("paste", " " + text)
                     if history:
                         history.add(text, raw=raw)

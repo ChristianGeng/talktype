@@ -347,3 +347,142 @@ def test_helpers_given_no_window(calls):
     assert t.window_is_kitty(None) is False
     assert t.window_pid(None) is None
     assert calls == []
+
+
+# === an X server that doesn't answer (#117) ===
+
+
+@pytest.mark.parametrize(
+    "helper",
+    [
+        t.get_active_window,
+        lambda: t.focus_window(WINDOW),
+        lambda: t.is_terminal_window(WINDOW),
+        lambda: t.window_classes(WINDOW),
+        lambda: t.window_is_kitty(WINDOW),
+        lambda: t.window_is_emacs(WINDOW),
+        lambda: t.window_pid(WINDOW),
+        lambda: t.focus_left(WINDOW),
+    ],
+    ids=[
+        "get_active_window",
+        "focus_window",
+        "is_terminal_window",
+        "window_classes",
+        "window_is_kitty",
+        "window_is_emacs",
+        "window_pid",
+        "focus_left",
+    ],
+)
+def test_every_x_call_has_a_timeout(calls, helper):
+    """A hung X server or a window manager that never confirms
+    windowactivate --sync must not block the caller for good."""
+    helper()
+    assert calls
+    assert all(kw.get("timeout") == t.X_TIMEOUT_S for _, kw in calls)
+
+
+@pytest.mark.parametrize(
+    "helper",
+    [
+        t.is_terminal_window,
+        t.window_classes,
+        t.window_is_kitty,
+        t.window_is_emacs,
+        t.window_pid,
+    ],
+    ids=[
+        "is_terminal_window",
+        "window_classes",
+        "window_is_kitty",
+        "window_is_emacs",
+        "window_pid",
+    ],
+)
+def test_a_hung_xprop_is_no_harmless_answer(monkeypatch, linux, helper):
+    """Not "no terminal", "no PID" or "no Emacs": the caller must not guess."""
+    xprop(monkeypatch, hanging)
+    with pytest.raises(t.XTimeout):
+        helper(WINDOW)
+
+
+def test_kitty_socket_raises_when_xprop_hangs(monkeypatch, linux):
+    xprop(monkeypatch, hanging)
+    monkeypatch.setattr(t, "target_window", WINDOW)
+    monkeypatch.setattr(
+        t,
+        "config",
+        argparse.Namespace(kitty_socket="unix:/run/kitty-{kitty_pid}.sock"),
+        raising=False,
+    )
+    with pytest.raises(t.XTimeout):
+        t.kitty_socket()  # not kitty-None.sock
+
+
+def test_no_active_window_when_xdotool_hangs(monkeypatch, linux):
+    xprop(monkeypatch, hanging)
+    assert t.get_active_window() is None
+
+
+def test_focus_counts_as_left_when_xdotool_hangs(monkeypatch, linux):
+    """Unknown because xdotool can't tell (no EWMH) is not left; unknown
+    because it doesn't answer is: the keys would go out blind."""
+    xprop(monkeypatch, hanging)
+    assert t.focus_left(WINDOW)
+
+
+def test_focus_window_raises_when_the_window_manager_never_confirms(
+    monkeypatch, linux
+):
+    monkeypatch.setattr(t.subprocess, "run", hanging)
+    with pytest.raises(t.XTimeout):
+        t.focus_window(WINDOW)
+
+
+@pytest.fixture
+def auto_route(monkeypatch, linux):
+    monkeypatch.setattr(t, "target_window", WINDOW)
+    monkeypatch.setattr(
+        t,
+        "config",
+        argparse.Namespace(
+            stream_output="auto",
+            kitten="kitten",
+            kitty_socket="unix:@kitty",
+            emacs_socket=None,
+        ),
+        raising=False,
+    )
+    monkeypatch.setattr(t, "emacs_server_pid", lambda: 1980726)
+    monkeypatch.setattr(t, "kitty_reachable", lambda: True)
+
+
+def test_no_route_when_xprop_hangs(auto_route, monkeypatch, capsys):
+    xprop(monkeypatch, hanging)
+    assert t.choose_route() == "none"
+    assert "[stream] xprop WM_CLASS: no answer in 2 s; writing nothing" in capsys.readouterr().out
+
+
+def test_an_emacs_frame_without_its_pid_in_time_gets_no_route(
+    auto_route, monkeypatch
+):
+    """Not the emacs route, which takes a missing PID as the server's own
+    frame (it may be another Emacs), and not keys, which are commands there."""
+
+    def answer(cmd, **kw):
+        if cmd[-1] == "_NET_WM_PID":
+            hanging(cmd, **kw)
+        return EMACS
+
+    xprop(monkeypatch, answer)
+    assert t.choose_route() == "none"
+
+
+@pytest.mark.parametrize(
+    "output, route",
+    [(EMACS, "emacs"), (GNOME_TERMINAL, "terminal-paste"), (XTERM, "type-or-paste")],
+)
+def test_routes_with_xprop_answering(auto_route, monkeypatch, output, route):
+    xprop(monkeypatch, lambda cmd, **kw: PID if cmd[-1] == "_NET_WM_PID" else output)
+    assert t.choose_route() == route

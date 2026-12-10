@@ -458,6 +458,14 @@ The final (non-streamed) text is pasted through the clipboard, with
 Ctrl+Shift+V in terminals and Ctrl+V elsewhere (`is_terminal_window()`).
 Linux uses xdotool / xclip; Windows and macOS use pyautogui.
 
+Every xdotool and xprop call goes through `x_output()` / `x_run()`, with
+`X_TIMEOUT_S` (#117). Running out raises `XTimeout`, which the window
+helpers pass on instead of a harmless-looking answer (no PID, no
+terminal, focus unknown): `choose_route()` then picks "none",
+`focus_left()` is true, `write()` stops the recording like `FocusLeft`,
+and the final, re-paste and retry pastes keep the text in the history
+(`report_unpasted()`). Other failures keep their defaults.
+
 ## Configuration
 
 `~/.config/talktype/config.yaml`, written by the setup wizard. Command-line
