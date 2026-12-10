@@ -117,8 +117,10 @@ class Engine:
             ) from error
         except Exception as error:
             # onnxruntime-genai raises RuntimeError for a missing or broken
-            # model file. Reinstalling the extra leaves the Hugging Face
-            # cache alone (#118): the message says what to remove instead.
+            # model file; the ValueError above and a genai_config.json that
+            # can't be read or parsed are the model's too. Reinstalling the
+            # extra leaves the Hugging Face cache alone (#118): the message
+            # says what to remove instead.
             raise engines.ModelError(
                 f"Could not load the Nemotron model in {model_dir}: {first_line(error)}."
                 f" Remove {cache_dir(model_dir)} to download it again."
@@ -126,8 +128,11 @@ class Engine:
 
 
 def first_line(error: Exception) -> str:
-    """The first line of an error's message, or its type's name."""
-    return str(error).splitlines()[0] if str(error).strip() else type(error).__name__
+    """The first line of an error's message, or its type's name, without a
+    final period (the message adds its own)."""
+    if not str(error).strip():
+        return type(error).__name__
+    return str(error).splitlines()[0].rstrip(".")
 
 
 def cache_dir(model_dir: str) -> str:

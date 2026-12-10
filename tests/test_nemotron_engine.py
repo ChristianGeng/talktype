@@ -422,3 +422,10 @@ def test_a_failed_download_is_a_model_problem(monkeypatch):
     monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
     with pytest.raises(engines.ModelError):
         nemotron.load("someone/model")
+
+
+def test_an_error_ending_in_a_period_gets_no_second_one(engine):
+    with pytest.raises(engines.ModelError) as stopped:
+        engine(fail="Protobuf parsing failed.")
+    assert "Protobuf parsing failed. Remove " in str(stopped.value)
+    assert ".." not in str(stopped.value)

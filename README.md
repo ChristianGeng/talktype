@@ -1027,10 +1027,11 @@ after an interrupted install, or a Nemotron model that fails to download
 or is broken) falls back the same way, and so do openai-realtime,
 mistral-realtime and deepgram-realtime without an API key. A reinstall
 leaves the Hugging Face cache alone, so for a Nemotron model that can't
-be downloaded or loaded the warning gives no install command; it names
-the model's cache directory instead (for example
+be downloaded or loaded the warning gives no install command. A model
+that fails to load names its cache directory instead (for example
 `~/.cache/huggingface/hub/models--onnx-community--nemotron-…`), whose
-removal makes the next start download the model again. Only without
+removal makes the next start download it again; a failed download says
+why it failed (offline, say). Only without
 faster-whisper (the `local` extra) does TalkType stop, unless one of these
 cloud engines streams with `final_engine: api`, which needs no local model.
 

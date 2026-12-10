@@ -120,8 +120,8 @@ def choose(
     whose extra imports but that failed to load to the reason; they fall
     back like a missing extra. The warning names the install command for
     missing extras and failed engines, but not for a reason that is a
-    ModelFailure (a broken or missing model). final_engine `api` needs `api_url` and no
-    extra; without one it falls back to whisper. The CLOUD stream engines
+    ModelFailure (a broken or missing model). final_engine `api` needs
+    `api_url` and no extra; without one it falls back to whisper. The CLOUD stream engines
     need `api_key` (api_key_env or api_key_command set).
     """
     failed = failed or {}
