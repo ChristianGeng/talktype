@@ -114,6 +114,20 @@ def real_sound():
     return REAL_SOUND
 
 
+def lisp_literal(literal: str) -> str:
+    """The text of a Lisp string literal as lisp_string() writes it, decoded
+    in one pass: \\\\, \\", \\n, \\uXXXX and \\UXXXXXXXX."""
+    import re
+
+    def decode(match):
+        escaped = match.group(1)
+        if len(escaped) > 1:  # uXXXX or UXXXXXXXX
+            return chr(int(escaped[1:], 16))
+        return "\n" if escaped == "n" else escaped  # \n; \\ and \" as they are
+
+    return re.sub(r"\\(u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|.)", decode, literal[1:-1])
+
+
 @pytest.fixture(autouse=True)
 def readable_emacs_text(monkeypatch):
     """Tests that look at the expression emacsclient is given see the text
@@ -129,7 +143,7 @@ def readable_emacs_text(monkeypatch):
     reading = re.compile(r'\(talktype-read-file ("(?:[^"\\]|\\.)*")\)')
 
     def inline(match):
-        path = match.group(1)[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+        path = lisp_literal(match.group(1))
         with open(path, encoding="utf-8") as f:
             return app.lisp_string(f.read())
 

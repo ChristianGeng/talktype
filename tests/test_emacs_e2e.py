@@ -564,8 +564,8 @@ def test_an_older_talktype_el_opens_nothing_and_the_text_stays_in_history(monkey
     assert "update talktype.el" in capsys.readouterr().out
     assert buffer_text(server, tmp_path) == "x"
     assert not [a for a in argvs if "eins" in " ".join(a)]
-    done = eval_in(server, "(and (boundp 'talktype--overlay) talktype--overlay t)")
-    assert done.stdout.strip() in (b"t", b"nil"), done.stderr
+    done = eval_in(server, "talktype--overlay")  # no region was opened
+    assert done.stdout.strip() == b"nil", done.stderr
 
 
 @pytest.fixture(autouse=True)
