@@ -183,6 +183,9 @@ def test_without_a_path_the_lock_is_lock_file(tmp_path, monkeypatch):
 
 # === without a usable ~/.cache/talktype (#120) ===
 
+# The real one: the holder process's PulseAudio finds its server there.
+RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR")
+
 
 @pytest.fixture
 def broken_cache(tmp_path, monkeypatch):
@@ -211,6 +214,8 @@ def test_the_runtime_lock_still_keeps_a_second_instance_out(broken_cache, capsys
     proc = subprocess.Popen(
         [sys.executable, "-c", HOLDER, str(broken_cache)],
         cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        env={k: v for k, v in os.environ.items() if k != "XDG_RUNTIME_DIR"}
+        | ({"XDG_RUNTIME_DIR": RUNTIME_DIR} if RUNTIME_DIR else {}),
     )
     try:
         ready, _, _ = select.select([proc.stdout], [], [], STARTUP_TIMEOUT_S)
