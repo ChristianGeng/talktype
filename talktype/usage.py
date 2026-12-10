@@ -548,6 +548,47 @@ def providers_in_use(config: Mapping) -> set[str]:
     return {provider(e) for e in entries if e is not None}
 
 
+def unused_providers(
+    data: Mapping,
+    shown: list[tuple[str, str]] | None,
+    directory: Path | None = None,
+) -> dict[str, list[str]]:
+    """The providers the profiles in `directory`/profiles use that have no
+    usage in the listed days and no balance line, each with its profiles
+    (sorted). A profile that can't be read or names an unknown engine is
+    skipped; no config.yaml problem or profiles folder means none."""
+    # Imported here: profile_cli imports this module.
+    from talktype import profile_cli
+
+    directory = directory or config_dir()
+    try:
+        # Deliberately without the active profile and language file: each
+        # profile is merged on top of config.yaml alone, as when it is used.
+        base = load_config(directory, profile="none")
+    except ValueError:
+        return {}
+    # local is free and always at hand: naming it would only be noise.
+    skip = {"local"}
+    skip |= {provider for totals in data["days"].values() for provider in totals}
+    labels = {label for label, _ in shown or ()}
+    # Any balance line counts, "console only" (OpenAI, Mistral) included.
+    skip |= {name for name, label in balance.LABELS.items() if label in labels}
+    found: dict[str, list[str]] = {}
+    for name in profile_cli.available(directory):
+        try:
+            profile = profiles.read(
+                directory / "profiles" / f"{name}.yaml", directory / "profiles"
+            )
+            if profile is None:
+                continue
+            used = providers_in_use(profiles.merge(base, profile.data))
+        except Exception:  # one odd profile must not end the report
+            continue
+        for provider_name in used - skip:
+            found.setdefault(provider_name, []).append(name)
+    return {p: sorted(found[p]) for p in sorted(found)}
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="talktype-usage",
@@ -591,13 +632,18 @@ def main(argv=None, today: dt.date | None = None, queries=balance.QUERIES) -> in
         else:
             used = set(data["total"]) | providers_in_use(config)
             shown = balances(checked, used, queries)
+    unused = unused_providers(data, shown)
     if args.json:
         data["balances"] = None if shown is None else dict(shown)
+        data["unused"] = unused
         if problem:
             data["error"] = problem
         print(json.dumps(data))
     else:
         print(render(data, shown, args.days))
+        if unused:
+            named = "; ".join(f"{p} ({', '.join(n)})" for p, n in unused.items())
+            print(f"\nNot used in this period: {named}")
         if problem:
             print(f"\nBalances not read: {problem}")
     return 1 if problem else 0

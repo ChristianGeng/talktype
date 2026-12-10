@@ -519,6 +519,92 @@ def test_json_output(home, capsys):
     assert data["balances"] is None
 
 
+# === Providers the profiles use, unused in the period ===
+
+MISTRAL = (
+    "transcription:\n  mode: api\n"
+    "  api_url: https://api.mistral.ai/v1/audio/transcriptions\n"
+)
+OPENAI = (
+    "transcription:\n  mode: api\n"
+    "  api_url: https://api.openai.com/v1/audio/transcriptions\n"
+)
+
+
+def write_profile(home, name, text):
+    path = home / "profiles" / (name + ".yaml")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def test_unused_providers_are_named_with_their_sorted_profiles(
+    home, usage_file_of_the_test, capsys
+):
+    write_profile(home, "api/mistral-live", MISTRAL)
+    write_profile(home, "api/mistral-after-stop", MISTRAL)
+    usage.main(["--no-balance"], today=TODAY)
+    out = capsys.readouterr().out
+    assert out.rstrip().endswith(
+        "Not used in this period: mistral (api/mistral-after-stop, api/mistral-live)"
+    )
+
+
+def test_used_providers_are_not_named(home, usage_file_of_the_test, capsys):
+    write_profile(home, "mistral", MISTRAL)
+    write_profile(home, "openai", OPENAI)
+    usage.append(rec(provider="mistral"))
+    usage.main(["--no-balance"], today=TODAY)
+    out = capsys.readouterr().out
+    assert "Not used in this period: openai (openai)" in out
+    assert out.rstrip().endswith("Not used in this period: openai (openai)")
+
+
+def test_a_provider_with_a_balance_line_is_not_named(home, capsys):
+    write_config(home, OPENAI)
+    write_profile(home, "openai", OPENAI)
+    usage.main([], today=TODAY, queries={})
+    out = capsys.readouterr().out
+    assert "OpenAI       console only" in out
+    assert "Not used" not in out
+
+
+def test_an_unparsable_profile_is_skipped(home, capsys):
+    write_profile(home, "broken", "a: [unclosed\n")
+    write_profile(home, "unknown", "transcription:\n  stream_engine: nonesuch\n")
+    write_profile(home, "mistral", MISTRAL)
+    assert usage.main(["--no-balance"], today=TODAY) == 0
+    out = capsys.readouterr().out
+    assert "Not used in this period: mistral (mistral)" in out
+    assert "broken" not in out
+
+
+def test_usage_before_the_listed_days_counts_as_unused(home, usage_file_of_the_test, capsys):
+    write_profile(home, "mistral", MISTRAL)
+    usage.append(rec(provider="mistral", time="2026-11-01T10:00:00+01:00"))
+    usage.main(["--no-balance", "--days", "1"], today=TODAY)
+    assert "Not used in this period: mistral (mistral)" in capsys.readouterr().out
+
+
+def test_local_engines_are_never_named(home, capsys):
+    # Free and always at hand: a local profile is no provider to remind of.
+    write_profile(home, "local/nemotron", "transcription:\n  mode: local\n")
+    usage.main(["--no-balance"], today=TODAY)
+    assert "Not used" not in capsys.readouterr().out
+
+
+def test_no_profiles_directory_is_no_line(home, capsys):
+    usage.main(["--no-balance"], today=TODAY)
+    assert "Not used" not in capsys.readouterr().out
+
+
+def test_json_has_the_unused_providers(home, capsys):
+    usage.main(["--json", "--no-balance"], today=TODAY)
+    assert json.loads(capsys.readouterr().out)["unused"] == {}
+    write_profile(home, "mistral", MISTRAL)
+    usage.main(["--json", "--no-balance"], today=TODAY)
+    assert json.loads(capsys.readouterr().out)["unused"] == {"mistral": ["mistral"]}
+
+
 def test_a_bad_config_still_shows_the_usage_and_fails(home, capsys):
     write_config(home, "usage:\n  low_balance: lots\n")
     usage.append(rec())
