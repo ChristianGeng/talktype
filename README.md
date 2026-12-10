@@ -932,6 +932,9 @@ setups, and the providers looked at but not built.
   machine. *local at localhost*: the same API or stream URL with the
   host `localhost`, `127.0.0.1` or `::1` (a server you run) counts as
   local, and as free.
+- **Chosen by**: the config value that picks it. An `api_url` alone
+  sends nothing: the API rows apply with `mode: api` or
+  `final_engine: api`.
 - **Languages**: the codes `transcription.language` (or
   [`talktype-profile language`](#dictation-language)) may set, and what
   happens without one.

@@ -7,7 +7,15 @@ from pathlib import Path
 import pytest
 import yaml
 
-from talktype import capabilities, comparison, profiles
+from talktype import (
+    capabilities,
+    comparison,
+    deepgram,
+    mistral_realtime,
+    nemotron,
+    profiles,
+    realtime,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -136,6 +144,22 @@ def test_key_commands_in_the_docs_are_generic_examples():
         assert commands
         for command in commands:
             assert re.fullmatch(r"api/[\w/-]+", command.strip("`'\")")), command
+
+
+def test_providers_md_states_what_the_code_sets():
+    """The numbers and defaults providers.md names, from the code."""
+    facts = [
+        f"{len(nemotron.LANG_IDS)}\ncodes",
+        f"after about {realtime.VAD['silence_duration_ms'] / 1000:g} s of silence",
+        f"`{realtime.DEFAULT_MODEL}`",
+        f"`mistral_realtime_delay_ms` (default {mistral_realtime.DEFAULT_DELAY_MS})",
+        f"of {deepgram.DEFAULTS['endpointing']} ms",
+        f"`{deepgram.DEFAULT_MODEL}` by default",
+        "Without\na language TalkType sends `multi`",
+    ]
+    for fact in facts:
+        assert fact in PROVIDERS, fact
+    assert deepgram.language(None) == "multi"
 
 
 def slug(heading):

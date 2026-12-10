@@ -29,7 +29,8 @@ key.
 NVIDIA's cache-aware streaming model: each 560 ms chunk is decoded once
 and its words are typed at once, never revised. The first word appears
 about 1.6-2.7 s after you start; after you stop only the last chunk
-is left (up to about 0.3 s). It takes 27 languages (`language: de`, or none to detect),
+is left (up to about 0.3 s). It detects among 40 locales; `language:` pins one of 27
+codes (`language: de`; another code, or none, detects),
 writes fillers such as "uh" and always punctuates. Extras `local` and `nemotron`
 (model about 790 MB, downloaded on first use).
 
@@ -248,8 +249,8 @@ the minutes at an unknown price unless `cost_per_min` sets one.
 
 ### Other OpenAI-compatible APIs and the bundled server
 
-Any other URL with `/v1/audio/` (or `openai` or `groq`) in it gets
-OpenAI's form (Groq, faster-whisper-server, whisper.cpp); any other
+Any other URL with `/v1/audio/` (or `openai`, `groq` or `deepgram`)
+in it gets OpenAI's form (Groq, faster-whisper-server, whisper.cpp); any other
 URL gets the plain form of `talktype.whisper_server`. Either one on `localhost` counts as local
 and free; elsewhere its price is unknown unless `cost_per_min` gives it.
 
