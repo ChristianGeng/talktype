@@ -29,6 +29,7 @@ ENGINE = (
     "talktype.realtime",
     "talktype.mistral_realtime",
     "talktype.deepgram",
+    "talktype.elevenlabs",
     "talktype.capabilities",
     # The README table generator (#140).
     "talktype.comparison",

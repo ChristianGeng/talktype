@@ -42,7 +42,7 @@ Built for developers who want:
 - **Push-to-talk**: press F9 to start, speak, press F9 to stop
 - **Streaming**: optionally type while you speak (Whisper, Parakeet,
   Nemotron, or from the cloud: OpenAI Realtime, Mistral Voxtral Realtime,
-  Deepgram Nova-3)
+  Deepgram Nova-3, ElevenLabs Scribe Realtime)
 - **Works everywhere**: browsers, IDEs, terminals, and kitty directly
 - **Cross-platform**: Linux, Windows, macOS
 - **Local models**: faster-whisper, Parakeet and Nemotron run on your machine
@@ -81,7 +81,7 @@ Optional engines for streaming (see [Streaming](#streaming-type-while-you-speak)
 ```bash
 uv tool install --force 'talktype[local,parakeet] @ git+https://github.com/ChristianGeng/talktype'
 uv tool install --force 'talktype[local,nemotron] @ git+https://github.com/ChristianGeng/talktype'
-uv tool install --force 'talktype[realtime] @ git+https://github.com/ChristianGeng/talktype'   # OpenAI, Mistral or Deepgram, no local model
+uv tool install --force 'talktype[realtime] @ git+https://github.com/ChristianGeng/talktype'   # OpenAI, Mistral, Deepgram or ElevenLabs, no local model
 ```
 
 The `nemotron` extra needs Python 3.11 or newer (onnxruntime-genai has no
@@ -529,10 +529,10 @@ transcription:
   # cpu_threads: 8         # default: min(8, CPU count); local model
 
   streaming: false         # true: type while you speak (mode local)
-  stream_engine: whisper   # whisper | parakeet | nemotron | openai-realtime | mistral-realtime | deepgram-realtime
+  stream_engine: whisper   # whisper | parakeet | nemotron | openai-realtime | mistral-realtime | deepgram-realtime | elevenlabs-realtime
   # final_engine: whisper  # engine after you stop (or api); default: the streaming engine
   stream_interval: 1.0     # seconds between passes (whisper, parakeet)
-  stream_tail: true        # Emacs: show unsettled words dimmed (whisper, parakeet, deepgram-realtime)
+  stream_tail: true        # Emacs: show unsettled words dimmed (whisper, parakeet, deepgram-realtime, elevenlabs-realtime)
   parakeet_model: nemo-parakeet-tdt-0.6b-v3
   nemotron_model: onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4
   nemotron_threads: 4
@@ -543,6 +543,8 @@ transcription:
   mistral_realtime_delay_ms: 480   # lower: words sooner; higher: more accurate
   deepgram_realtime_model: nova-3   # deepgram-realtime; see Deepgram Nova-3
   deepgram_realtime_url: wss://api.deepgram.com/v1/listen   # its query may set Deepgram options
+  elevenlabs_realtime_model: scribe_v2_realtime   # elevenlabs-realtime; see ElevenLabs Scribe Realtime
+  elevenlabs_realtime_url: wss://api.elevenlabs.io/v1/speech-to-text/realtime   # its query may set VAD options
 
   stream_output: auto      # auto | emacs | kitty | type | paste
   kitty_socket: unix:@kitty   # may contain {kitty_pid}
@@ -622,8 +624,9 @@ Balances
   engine, over the list price; records written from then on use it,
   and the summary says "your cost_per_min". The names are
   `whisper`, `parakeet`, `nemotron`, `openai-realtime`,
-  `mistral-realtime`, `deepgram-realtime`, `openai-api`, `mistral-api`,
-  `deepgram-api`, `openrouter-api`, `compatible-api` and `server-api`
+  `mistral-realtime`, `deepgram-realtime`, `elevenlabs-realtime`,
+  `openai-api`, `mistral-api`, `deepgram-api`, `elevenlabs-api`,
+  `openrouter-api`, `compatible-api` and `server-api`
   (the API is named by `api_url`'s provider):
 
   ```yaml
@@ -771,10 +774,23 @@ transcription:
   api_key_command: gopass show -o api/deepgram
 ```
 
+```yaml
+# ~/.config/talktype/profiles/api/elevenlabs-live.yaml: ElevenLabs Scribe
+# while you speak, no local model (see ElevenLabs Scribe Realtime)
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: elevenlabs-realtime
+  final_engine: api
+  api_url: https://api.elevenlabs.io/v1/speech-to-text
+  api_model: scribe_v2
+  api_key_command: gopass show -o api/elevenlabs
+```
+
 A profile inherits the keys it doesn't set. If `config.yaml` sets
 `api_key_env` for another provider and that variable holds a value (not
 unset or blank), it wins over the profile's `api_key_command` (see
-[API key](#api-key)), and its key would go to OpenAI (or Mistral, or Deepgram): set `api_key_env`
+[API key](#api-key)), and its key would go to OpenAI (or Mistral, Deepgram or ElevenLabs): set `api_key_env`
 to the provider's variable in the profile, or keep the key settings out of
 `config.yaml`.
 
@@ -797,6 +813,7 @@ name is then its path there without `.yaml`; profiles directly in
 ├── work.yaml                    → work
 ├── api/
 │   ├── deepgram-live.yaml       → api/deepgram-live
+│   ├── elevenlabs-live.yaml     → api/elevenlabs-live
 │   ├── mistral-after-stop.yaml  → api/mistral-after-stop
 │   ├── mistral-live.yaml        → api/mistral-live
 │   ├── openai-after-stop.yaml   → api/openai-after-stop
@@ -895,7 +912,8 @@ with is refused:
   the bundled Whisper API server.
 - **The cloud engines and APIs** take any code and pass it on as
   written. Deepgram takes regional codes (`en-GB`); OpenAI and Mistral
-  document bare codes (`en`), so use those there.
+  document bare codes (`en`), so use those there. ElevenLabs gets the
+  language part (`en` for `en-GB`).
 - **`auto`** leaves the language unset; Deepgram then gets `multi`, its
   multilingual mode (priced higher, see [Usage and cost](#usage-and-cost)).
 
@@ -976,9 +994,11 @@ the code does; a test fails when the two differ.
 | OpenAI Realtime | `stream_engine: openai-realtime` | phrase | cloud; local at localhost | any code; detects without one | `prompt` | $0.003 (`gpt-4o-mini-transcribe`); `gpt-4o-transcribe` $0.006, `gpt-live-transcribe` $0.017, `gpt-realtime-whisper` $0.017; free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
 | Mistral Voxtral Realtime | `stream_engine: mistral-realtime` | word | cloud; local at localhost | any code; detects without one | `context_bias` | $0.008 (`voxtral-mini-transcribe-realtime-3`); free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
 | Deepgram Nova-3 | `stream_engine: deepgram-realtime` | phrase | cloud; local at localhost | any code; `multi` without one | `keyterm` | $0.0048 (`nova-3`), $0.0058 with `multi`; free at localhost | yes | `realtime` (`local` too without `final_engine: api`) |
+| ElevenLabs Scribe Realtime | `stream_engine: elevenlabs-realtime` | phrase | cloud; local at localhost | any code; detects without one | `keyterms` | $0.00367 (`scribe_v2_realtime`); `scribe_v3_live` $0.00367; free at localhost | yes | `realtime` (`local` too without `final_engine: api`) |
 | OpenAI API | `api_url` at api.openai.com | after stop | cloud | any code; detects without one | `prompt` | $0.006 (`whisper-1`); `gpt-4o-transcribe` $0.006, `gpt-4o-mini-transcribe` $0.003 | no | none |
 | Mistral API | `api_url` at api.mistral.ai | after stop | cloud | any code; detects without one | `context_bias` | by model: `voxtral-mini-transcribe-3` $0.0035, `voxtral-small-transcribe-3` $0.004 | no | none |
 | Deepgram API | `api_url` at api.deepgram.com | after stop | cloud | any code; `multi` without one | `keyterm` | $0.0043 (`nova-3`), $0.0052 with `multi` | yes | none |
+| ElevenLabs API | `api_url` at api.elevenlabs.io | after stop | cloud | any code; detects without one | `keyterms` | $0.00333 (`scribe_v2`); `scribe_v3` $0.00333 | yes | none |
 | OpenRouter API | `api_url` at openrouter.ai | after stop | cloud | any code; detects without one | `prompt` | unknown | no | none |
 | OpenAI-compatible API | `api_url` of another OpenAI-compatible API | after stop | cloud; local at localhost | any code; detects without one | `prompt` | unknown; free at localhost | no | none |
 | Whisper API server | `api_url` of another server (`talktype.whisper_server`) | after stop | cloud; local at localhost | any code; detects without one | none | unknown; free at localhost | no | none |
@@ -999,23 +1019,29 @@ How it feels, measured in 2026-12 on short dictations:
 - **Deepgram Nova-3** types final text per phrase, at each short pause
   (300 ms) or during long speech; in Emacs the words still being
   recognised show as the dimmed tail.
+- **ElevenLabs Scribe Realtime** types text per phrase, after each pause
+  of a second (about 1.4 s after the phrase ends), else after you stop
+  (0.2-0.7 s); in Emacs the partial transcript shows as the dimmed tail,
+  its first words about 1.3-1.4 s after the start.
 - **Whisper and Parakeet** trail your speech by a few seconds on a CPU
   (numbers in [Parakeet](#parakeet)).
 - **An API after you stop** answers in about 1-3 s.
 
 In short: Nemotron for private and fast, Parakeet or Whisper for
 corrected text that stays local, Mistral for word by word from the
-cloud, Deepgram for final text per phrase with the tail in Emacs, an API
+cloud, Deepgram or ElevenLabs for final text per phrase with the tail in
+Emacs (ElevenLabs' free plan for non-commercial use), an API
 after you stop for the most accurate text at the cost of waiting.
 
 ## Streaming: type while you speak
 
 With `--stream` (or `streaming: true` under `transcription:`), words appear
 while you are still talking instead of all at once when you stop. Streaming
-runs in mode local (not `--api`). Six engines are available: three local
+runs in mode local (not `--api`). Seven engines are available: three local
 models, [OpenAI's Realtime API](#openai-realtime-streaming-from-the-cloud),
-[Mistral's Voxtral Realtime](#mistral-voxtral-realtime-word-by-word-from-the-cloud)
-and [Deepgram Nova-3](#deepgram-nova-3-final-text-with-a-live-tail-in-emacs),
+[Mistral's Voxtral Realtime](#mistral-voxtral-realtime-word-by-word-from-the-cloud),
+[Deepgram Nova-3](#deepgram-nova-3-final-text-with-a-live-tail-in-emacs)
+and [ElevenLabs Scribe Realtime](#elevenlabs-scribe-realtime-text-per-phrase-a-live-tail-in-emacs),
 which need no local model when `final_engine` is `api` with an `api_url`
 (otherwise the retry key uses local Whisper, which needs the `local` extra).
 
@@ -1035,7 +1061,7 @@ for example
 An engine whose extra is there but fails to load (a dependency missing
 after an interrupted install, or a Nemotron model that fails to download
 or is broken) falls back the same way, and so do openai-realtime,
-mistral-realtime and deepgram-realtime without an API key. A reinstall
+mistral-realtime, deepgram-realtime and elevenlabs-realtime without an API key. A reinstall
 leaves the Hugging Face cache alone, so for a Nemotron model that can't
 be downloaded or loaded the warning gives no install command. A model
 that fails to load names its cache directory instead (for example
@@ -1391,6 +1417,99 @@ you stop if nothing was typed yet and `final_engine` is `api`.
 
 Every recording goes to Deepgram, live, while you speak.
 
+### ElevenLabs Scribe Realtime: text per phrase, a live tail in Emacs
+
+`--stream-engine elevenlabs-realtime` sends the recording to
+[ElevenLabs' realtime Speech to Text](https://elevenlabs.io/docs/api-reference/speech-to-text/v-1-speech-to-text-realtime)
+(Scribe v2 Realtime) while you speak. ElevenLabs answers with partial
+transcripts, which later ones revise, and committed ones, which it never
+changes; TalkType types only the committed ones, so nothing it typed is
+ever rewritten, and in Emacs it shows the latest partial transcript as the
+dimmed tail. Like the other cloud engines it needs only the `realtime`
+extra, and with `final_engine: api` no local model at all:
+
+```bash
+uv tool install --force 'talktype[realtime] @ git+https://github.com/ChristianGeng/talktype'
+```
+
+```yaml
+transcription:
+  mode: local                    # mode api turns streaming off
+  streaming: true
+  stream_engine: elevenlabs-realtime
+  elevenlabs_realtime_model: scribe_v2_realtime   # the default; or scribe_v3_live
+  final_engine: api              # retry by ElevenLabs; without it, local Whisper
+  api_url: https://api.elevenlabs.io/v1/speech-to-text
+  api_model: scribe_v2
+  api_key_command: gopass show -o api/elevenlabs
+  language: en                   # optional; without it ElevenLabs detects the language
+```
+
+- **Connection.** Each recording opens
+  `wss://api.elevenlabs.io/v1/speech-to-text/realtime?model_id=scribe_v2_realtime&…`
+  (`elevenlabs_realtime_url`) with the [API key](#api-key) as the
+  `xi-api-key` header, as ElevenLabs asks, under the same rules as the
+  other cloud engines: only over `wss` (or `ws` to this machine), never
+  printed, read again after a refusal (HTTP 401 or 403, or an
+  `auth_error`), and a fallback to a local engine with a warning without
+  a key or the `realtime` extra. The settings go in the query: the model
+  (`elevenlabs_realtime_model`), the language (`language`, its language
+  part: `en` for `en-GB`; without one ElevenLabs detects it), the audio
+  format (`pcm_16000`, as recorded, every 50 ms as base64 in JSON, at most
+  a second per message), commits by the server's voice activity detection
+  (`commit_strategy=vad`), no word timestamps (`include_timestamps=false`), and `vad_silence_threshold_secs=1.0`, which a
+  query in `elevenlabs_realtime_url` may set otherwise
+  (`wss://api.elevenlabs.io/v1/speech-to-text/realtime?vad_silence_threshold_secs=0.5`,
+  say). `entity_redaction` and `transcript_edit` there are a config
+  error: TalkType types the committed transcript as it is. When you
+  stop, TalkType commits what is left and waits for its transcript.
+- **Text.** A committed transcript comes after each pause of a second,
+  so text appears phrase by phrase, about 1.4 s after the phrase ends; a
+  dictation without such a pause arrives after you stop (0.2 s after the
+  stop in a test, and then up to 0.5 s more: a commit by the voice
+  activity detection just before the stop can cross the last one, so
+  TalkType waits that long for words after it). A dictation that ended
+  by this wait rather than by an empty answer keeps its recording for the
+  retry key, in case words came later still; the next recording replaces
+  it. Partial transcripts come
+  about once a second while you speak, the first about 1.3-1.4 s after
+  you start (measured with synthetic speech in 2026-12). A commit ends a
+  pause, so a number held back ("twenty" may become "twenty two") is
+  written then. Numbers, replacements and the vocabulary apply as with
+  the other engines; with `text.api_vocabulary` the vocabulary goes along
+  as `keyterms` (whole terms, up to 100 and 1000 characters, ElevenLabs'
+  limits; keyterms cost extra). Routes, undo, history and the re-paste
+  key work as with Nemotron; line breaks in the answer become spaces.
+- **Tail.** With `stream_tail` (default on) and the emacs route, the
+  latest partial transcript (after any held number or phrase) shows as
+  the dictation's dimmed tail, which the next committed transcript
+  replaces; a word still being spoken ends in `-` there. Other routes get
+  only the committed text.
+- **Retry.** With `final_engine: api` and an `api_url` at elevenlabs.io,
+  the retry key (and a recording the stream wrote nothing for) goes to
+  ElevenLabs'
+  [batch Speech to Text](https://elevenlabs.io/docs/api-reference/speech-to-text/convert):
+  the WAV as `file`, `model_id` (`api_model`, default `scribe_v2`),
+  `language_code` and the vocabulary as `keyterms` (up to 1000 terms of
+  at most 50 characters and 5 words) as form fields, the key as
+  `xi-api-key`; a refused request names ElevenLabs' reason in the log.
+  This works in mode api too.
+- **Free plan.** ElevenLabs' free plan is for non-commercial use only;
+  `talktype-usage` reads the credits left (`usage.elevenlabs_key_command`,
+  see [Usage and cost](#usage-and-cost)). When the credits are used up,
+  ElevenLabs answers `quota_exceeded`, which fails the stream like any
+  other error.
+
+A failed stream (no network, the key refused, an error message such as
+`quota_exceeded`, the connection closed by ElevenLabs before the last
+transcript, or the rest not through within 15 s after you stop) is
+handled as for [openai-realtime](#openai-realtime-streaming-from-the-cloud):
+the error beep and `STREAM FAILED` at once, the words typed so far stay,
+and the whole recording is kept for the retry key, or goes to the API
+right after you stop if nothing was typed yet and `final_engine` is `api`.
+
+Every recording goes to ElevenLabs, live, while you speak.
+
 ### How streamed words reach the window
 
 `--stream-output` (config `stream_output`) picks the route, once per
@@ -1639,7 +1758,8 @@ servers, it uses a simpler format that works with most Whisper APIs.
 ### API key
 
 Hosted APIs need a key, sent as `Authorization: Bearer <key>` (to
-Deepgram as `Authorization: Token <key>`). Give
+Deepgram as `Authorization: Token <key>`, to ElevenLabs as
+`xi-api-key: <key>`). Give
 TalkType either the name of an environment variable that holds it, or a
 command that prints it:
 
@@ -1670,6 +1790,9 @@ Mistral's Voxtral (`voxtral-mini-latest`) and OpenRouter
 as the request body instead, as its
 [pre-recorded endpoint](https://developers.deepgram.com/reference/speech-to-text/listen-pre-recorded)
 wants; see [Deepgram Nova-3](#deepgram-nova-3-final-text-with-a-live-tail-in-emacs).
+ElevenLabs (`https://api.elevenlabs.io/v1/speech-to-text`, `--api-model
+scribe_v2`) gets its own form (`file`, `model_id`, `language_code`); see
+[ElevenLabs Scribe Realtime](#elevenlabs-scribe-realtime-text-per-phrase-a-live-tail-in-emacs).
 
 Note that in API mode every recording goes to that provider.
 

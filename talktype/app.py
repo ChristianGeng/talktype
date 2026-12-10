@@ -49,6 +49,7 @@ from talktype import apiprompt
 from talktype import autostop
 from talktype import capabilities
 from talktype import deepgram
+from talktype import elevenlabs
 from talktype import engines
 from talktype import language as languages
 from talktype import mistral_realtime
@@ -429,14 +430,15 @@ Examples:
     parser.add_argument(
         "--api-model",
         default=trans.get("api_model"),
-        help="Model name for OpenAI-compatible APIs and Deepgram "
-             f"(default: {trans.get('api_model') or 'whisper-1'}; Deepgram: {deepgram.DEFAULT_MODEL})"
+        help="Model name for OpenAI-compatible APIs, Deepgram and ElevenLabs "
+             f"(default: {trans.get('api_model') or 'whisper-1'}; Deepgram: {deepgram.DEFAULT_MODEL}; "
+             f"ElevenLabs: {elevenlabs.BATCH_MODEL})"
     )
     parser.add_argument(
         "--api-key-env",
         default=trans.get("api_key_env"),
         help="Environment variable with the API key, sent as 'Authorization: Bearer' "
-             "('Token' to Deepgram) (e.g. MISTRAL_API_KEY)"
+             "('Token' to Deepgram, 'xi-api-key' to ElevenLabs) (e.g. MISTRAL_API_KEY)"
     )
     parser.add_argument(
         "--api-key-command",
@@ -504,10 +506,11 @@ Examples:
         choices=engines.ENGINES,
         default=trans.get("stream_engine", "whisper"),
         help="Engine for streaming (default: whisper). parakeet, nemotron, openai-realtime, "
-             "mistral-realtime and deepgram-realtime need their extras; nemotron streams "
-             "natively, each chunk decoded once; openai-realtime, mistral-realtime and "
-             "deepgram-realtime send the audio to OpenAI's Realtime API, Mistral's Voxtral "
-             "Realtime or Deepgram while you speak"
+             "mistral-realtime, deepgram-realtime and elevenlabs-realtime need their extras; "
+             "nemotron streams natively, each chunk decoded once; openai-realtime, "
+             "mistral-realtime, deepgram-realtime and elevenlabs-realtime send the audio to "
+             "OpenAI's Realtime API, Mistral's Voxtral Realtime, Deepgram or ElevenLabs "
+             "Scribe Realtime while you speak"
     )
     parser.add_argument(
         "--stream-output",
@@ -525,7 +528,8 @@ Examples:
         action=argparse.BooleanOptionalAction,
         default=trans.get("stream_tail", True),
         help="In Emacs, show the words a whisper or parakeet pass has not settled "
-             "on yet, or deepgram-realtime's interim result, dimmed after the settled "
+             "on yet, or deepgram-realtime's interim result or elevenlabs-realtime's "
+             "partial transcript, dimmed after the settled "
              "text, rewritten every pass (default: on)"
     )
     parser.add_argument(
@@ -660,6 +664,26 @@ Examples:
              f"Deepgram options such as endpointing (default: {deepgram.DEFAULT_URL})"
     )
     parser.add_argument(
+        "--elevenlabs-realtime-model",
+        default=(
+            elevenlabs.DEFAULT_MODEL
+            if trans.get("elevenlabs_realtime_model") is None
+            else trans.get("elevenlabs_realtime_model")
+        ),
+        help=f"Model for --stream-engine elevenlabs-realtime (default: {elevenlabs.DEFAULT_MODEL})"
+    )
+    parser.add_argument(
+        "--elevenlabs-realtime-url",
+        default=(
+            elevenlabs.DEFAULT_URL
+            if trans.get("elevenlabs_realtime_url") is None
+            else trans.get("elevenlabs_realtime_url")
+        ),
+        help="WebSocket URL for --stream-engine elevenlabs-realtime; its query may set "
+             "ElevenLabs options such as vad_silence_threshold_secs "
+             f"(default: {elevenlabs.DEFAULT_URL})"
+    )
+    parser.add_argument(
         "--stream-interval",
         type=float,
         default=trans.get("stream_interval", 1.0),
@@ -742,6 +766,7 @@ Examples:
     for key in (
         "realtime_model", "realtime_url", "mistral_realtime_model", "mistral_realtime_url",
         "deepgram_realtime_model", "deepgram_realtime_url",
+        "elevenlabs_realtime_model", "elevenlabs_realtime_url",
     ):
         value = getattr(args, key)
         if not (isinstance(value, str) and value.strip()):
@@ -750,6 +775,7 @@ Examples:
         "openai-realtime": "realtime_url",
         "mistral-realtime": "mistral_realtime_url",
         "deepgram-realtime": "deepgram_realtime_url",
+        "elevenlabs-realtime": "elevenlabs_realtime_url",
     }
     if args.stream_engine in url_key:
         key = url_key[args.stream_engine]
@@ -770,6 +796,17 @@ Examples:
         parser.error(
             "transcription.mistral_realtime_delay_ms must be 80 to 1200 in steps of 80, "
             f"or 2400, got {args.mistral_realtime_delay_ms!r}"
+        )
+    if (
+        args.stream
+        and not args.api
+        and args.stream_engine == "elevenlabs-realtime"
+        and elevenlabs.unsupported(args.elevenlabs_realtime_url)
+    ):
+        given = ", ".join(elevenlabs.unsupported(args.elevenlabs_realtime_url))
+        parser.error(
+            f"transcription.elevenlabs_realtime_url: {given} is not supported; "
+            "TalkType types the committed transcript as it is"
         )
     if not isinstance(args.numbers, bool):
         parser.error(f"text.numbers must be true or false, got {args.numbers!r}")
@@ -898,9 +935,9 @@ def check_realtime():
 
 def needs_local_model() -> bool:
     """Whether Whisper loads (with mode local): not if a cloud engine
-    (engines.CLOUD: openai-realtime, mistral-realtime, deepgram-realtime)
-    streams and final_engine is api, as then nothing transcribes locally
-    (#126, #132, #135)."""
+    (engines.CLOUD: openai-realtime, mistral-realtime, deepgram-realtime,
+    elevenlabs-realtime) streams and final_engine is api, as then nothing
+    transcribes locally (#126, #132, #135, #134)."""
     return not (
         config.stream and config.stream_engine in engines.CLOUD and config.final_engine == "api"
     )
@@ -1312,6 +1349,7 @@ def start_recording():
             "openai-realtime": RealtimeSession,
             "mistral-realtime": MistralRealtimeSession,
             "deepgram-realtime": DeepgramRealtimeSession,
+            "elevenlabs-realtime": ElevenLabsRealtimeSession,
         }.get(config.stream_engine, StreamingSession)()
     beep_start()
     set_terminal_title("🎤 RECORDING...")
@@ -1435,6 +1473,8 @@ def transcribe_api(wav_buffer: io.BytesIO, kind: str = "final") -> str:
     url = api_endpoint()
     if deepgram.is_deepgram(url):
         return transcribe_deepgram(url, wav_buffer, kind)
+    if elevenlabs.is_elevenlabs(url):
+        return transcribe_elevenlabs(url, wav_buffer, kind)
 
     if is_openai_api(url):
         # OpenAI-compatible API format
@@ -1507,6 +1547,42 @@ def transcribe_deepgram(url: str, wav_buffer: io.BytesIO, kind: str = "final") -
         raise RuntimeError(f"API at {redacted(url)}: {e}") from None
 
 
+def transcribe_elevenlabs(url: str, wav_buffer: io.BytesIO, kind: str = "final") -> str:
+    """Transcribe with ElevenLabs' batch Speech to Text API (#134): the WAV
+    as `file`, the model, language and keyterms as form fields, the key as
+    `xi-api-key`."""
+    if not api_key:
+        raise RuntimeError("ElevenLabs needs an API key (transcription.api_key_env or api_key_command)")
+    if not safe_for_key(url):
+        raise RuntimeError(f"refusing to send the API key over plain http to {redacted(url)}; use https")
+    try:
+        auth = api_key.auth(header="xi-api-key")  # as auth, not a header: see ApiKey.auth
+        key = api_key.get()  # for redacting the answer, below
+    except apikey.ApiKeyError as e:
+        raise RuntimeError(f"API key: {e}") from None
+    files = {"file": ("audio.wav", wav_buffer, "audio/wav")}
+    data = elevenlabs.form(config.api_model, config.language, api_vocabulary_terms())
+    try:
+        # No redirects: requests would carry xi-api-key to any host.
+        resp = requests.post(url, files=files, data=data, auth=auth, timeout=240, allow_redirects=False)
+    except requests.RequestException as e:
+        raise RuntimeError(f"API request to {redacted(url)} failed: {type(e).__name__}") from None
+    if resp.status_code in (401, 403):
+        api_key.forget()  # read it again next time
+        raise RuntimeError(f"API refused the key (HTTP {resp.status_code}) from {api_key.describe()}")
+    if resp.status_code >= 300:
+        # ElevenLabs says why (quota, a refused setting) in `detail`.
+        reason = elevenlabs.error_message(resp.text.replace(key, "[redacted]") if key else resp.text)
+        raise RuntimeError(
+            f"API at {redacted(url)} answered HTTP {resp.status_code}" + (f": {reason}" if reason else "")
+        )
+    record_usage(kind, capabilities.for_api(url), wav_seconds(wav_buffer))
+    try:
+        return elevenlabs.transcript(resp.text)
+    except ValueError as e:
+        raise RuntimeError(f"API at {redacted(url)}: {e}") from None
+
+
 def api_vocabulary_terms() -> list[str]:
     """The terms that go with each API request: none unless text.api_vocabulary."""
     if not getattr(config, "api_vocabulary", False):
@@ -1518,6 +1594,8 @@ def api_vocabulary_line(url: str, terms: list[str]) -> str:
     """The start-up line for text.api_vocabulary: what goes, or why nothing."""
     if deepgram.is_deepgram(url):
         return deepgram_vocabulary_line("API vocabulary", terms)
+    if elevenlabs.is_elevenlabs(url):
+        return elevenlabs_vocabulary_line("API vocabulary", terms, elevenlabs.batch_keyterms(terms))
     if not is_openai_api(url):
         return "API vocabulary: none sent, the custom server takes no hint"
     sent, fit = apiprompt.fields(url, terms)
@@ -1567,6 +1645,17 @@ def deepgram_vocabulary_line(label: str, terms: list[str]) -> str:
     return f"{label}: {fit} terms as keyterm{rest}"
 
 
+def elevenlabs_vocabulary_line(label: str, terms: list[str], sent: list[str]) -> str:
+    """The start-up line for text.api_vocabulary with ElevenLabs: the terms
+    sent as keyterms, live (keyterms_that_fit) or in batch (batch_keyterms)."""
+    if not terms:
+        return f"{label}: none sent, text.vocabulary is empty"
+    if not sent:
+        return f"{label}: none sent, no term fits ElevenLabs' limits"
+    rest = f"; the other {len(terms) - len(sent)} don't fit" if len(sent) < len(terms) else ""
+    return f"{label}: {len(sent)} terms as keyterms{rest}"
+
+
 def wav_seconds(wav_buffer: io.BytesIO) -> float:
     """The length of the WAV in `wav_buffer`, 0 if it doesn't read as one."""
     position = wav_buffer.tell()
@@ -1588,7 +1677,13 @@ def model_of(entry: capabilities.Capability) -> str | None:
 
 def stream_entry() -> capabilities.Capability:
     """The capabilities entry of the engine that streams."""
-    keys = ("realtime_model", "realtime_url", "mistral_realtime_url", "deepgram_realtime_url")
+    keys = (
+        "realtime_model",
+        "realtime_url",
+        "mistral_realtime_url",
+        "deepgram_realtime_url",
+        "elevenlabs_realtime_url",
+    )
     settings = {key: getattr(config, key, None) for key in keys}
     return capabilities.entry(config.stream_engine, settings)
 
@@ -2918,6 +3013,11 @@ class RealtimeSession:
     def _ready(self, conn):
         """Wait, if the API wants it, until the session may be set up."""
 
+    def _closed_complete(self) -> bool:
+        """The server closed the connection cleanly: whether everything
+        arrived (under self._changed)."""
+        return self._transcript.done()
+
     def _sent(self, seconds: float):
         """`seconds` more audio went out (in the sending thread)."""
 
@@ -2956,7 +3056,7 @@ class RealtimeSession:
                 return
             if event is None:
                 with self._changed:
-                    if not (self._closing or self._transcript.done()):
+                    if not (self._closing or self._closed_complete()):
                         self._fail("the server closed the connection")
                 return
             try:
@@ -3288,6 +3388,79 @@ class DeepgramRealtimeSession(RealtimeSession):
                     show_status("📝 TYPING", text.strip()[:50])
 
 
+# After the stop, a committed transcript may answer a VAD commit that
+# crossed the last one: what came after it follows within this time.
+ELEVENLABS_FINAL_GRACE_S = 0.5
+
+
+class ElevenLabsRealtimeSession(DeepgramRealtimeSession):
+    """Types what ElevenLabs Scribe Realtime transcribes while you speak (#134).
+
+    DeepgramRealtimeSession (the interim text as the Emacs tail) with
+    ElevenLabs' protocol: the settings in the URL's query, the key as
+    `xi-api-key`, 16 kHz PCM16 base64 in JSON, the server's VAD committing
+    a segment after a second without speech, and a last commit at the
+    stop, answered by a committed transcript. Committed transcripts are
+    typed, each ending a turn (a held number is released); the latest
+    partial one is the tail. A non-empty committed transcript after the
+    stop may be a crossed VAD commit's, so finish() waits
+    ELEVENLABS_FINAL_GRACE_S for more (elevenlabs.Transcript).
+    """
+
+    ENGINE = "elevenlabs-realtime"
+    RATE = elevenlabs.RATE
+
+    def _url(self) -> str:
+        return elevenlabs.stream_url(
+            config.elevenlabs_realtime_url, config.elevenlabs_realtime_model, config.language, self._prompt()
+        )
+
+    def _connect(self, url: str, key: str):
+        return realtime.connect(url, key, header="xi-api-key")
+
+    def _new_transcript(self):
+        return elevenlabs.Transcript(grace=ELEVENLABS_FINAL_GRACE_S, now=time.monotonic)
+
+    def _appends(self, pcm: bytes) -> list[dict]:
+        return elevenlabs.chunks(pcm)
+
+    def _last(self) -> dict:
+        return elevenlabs.commit()
+
+    def _prompt(self) -> list[str]:
+        """The vocabulary as keyterms, with text.api_vocabulary."""
+        return elevenlabs.keyterms_that_fit(api_vocabulary_terms())
+
+    def _handle(self, event: dict):
+        with self._changed:
+            super()._handle(event)
+            transcript = self._transcript
+            if transcript.refused:
+                api_key.forget()  # auth_error: read the key again next time
+            if transcript.final_commit == "settling" and event.get("message_type") == "committed_transcript":
+                # finish() waits on the condition: wake it once the grace is over.
+                timer = threading.Timer(transcript.grace, self._wake)
+                timer.daemon = True
+                timer.start()
+
+    def _wake(self):
+        with self._changed:
+            self._changed.notify_all()
+
+    @property
+    def uncertain_end(self) -> bool:
+        """The grace ended the stream, not an answer: words may be missing,
+        so transcribe_and_paste keeps the recording for the retry key."""
+        return self._transcript.uncertain
+
+    def _closed_complete(self) -> bool:
+        # Closed cleanly while the last words settle: nothing more can come.
+        if self._transcript.final_commit == "settling":
+            self._transcript.final_commit = "answered"
+            self._changed.notify_all()
+        return self._transcript.done()
+
+
 # === Main Logic ===
 def report_done(live, text: str):
     """Tell the user the dictation is in, or that it went to the history only.
@@ -3395,7 +3568,15 @@ def transcribe_and_paste(
             if text:
                 if history:
                     history.add(text, raw=live.raw.strip())
-                    history.clear_pending_audio()
+                    if getattr(live, "uncertain_end", False):
+                        # A transcript the VAD committed may have crossed
+                        # the last commit, and its answer never came. Kept
+                        # also when quiet: ElevenLabs heard words in it.
+                        if not kept and len(audio):
+                            history.save_pending_audio(to_wav(audio))
+                        log_stream(f"{live.ENGINE}: ended by the wait after the last words; recording kept for the retry key")
+                    else:
+                        history.clear_pending_audio()
                 report_done(live, text)
             else:
                 beep_error()
@@ -4185,6 +4366,8 @@ def print_banner(engine_warning: str | None = None):
         model = f"{getattr(config, 'api_model', None) or 'whisper-1'} " if is_openai_api(url) else ""
         if deepgram.is_deepgram(url):
             model = f"{getattr(config, 'api_model', None) or deepgram.DEFAULT_MODEL} "
+        if elevenlabs.is_elevenlabs(url):
+            model = f"{getattr(config, 'api_model', None) or elevenlabs.BATCH_MODEL} "
         where = f"API {model}({redacted(url)})"
         if config.stream and config.stream_engine == "nemotron":
             # Nemotron's finish stays the final pass; the API doesn't correct it.
@@ -4199,6 +4382,9 @@ def print_banner(engine_warning: str | None = None):
             print(mistral_vocabulary_line(api_vocabulary_terms()))
         elif realtime_streams and config.stream_engine == "deepgram-realtime":
             print(deepgram_vocabulary_line("Realtime vocabulary", api_vocabulary_terms()))
+        elif realtime_streams and config.stream_engine == "elevenlabs-realtime":
+            terms = api_vocabulary_terms()
+            print(elevenlabs_vocabulary_line("Realtime vocabulary", terms, elevenlabs.keyterms_that_fit(terms)))
         elif realtime_streams:
             print(realtime_vocabulary_line(api_vocabulary_terms()))
         if uses_api_after_stop():
@@ -4221,6 +4407,11 @@ def print_banner(engine_warning: str | None = None):
         print(
             f"Streaming: types while you speak (deepgram-realtime, {config.deepgram_realtime_model} "
             f"at {redacted(config.deepgram_realtime_url)})"
+        )
+    elif config.stream and config.stream_engine == "elevenlabs-realtime":
+        print(
+            f"Streaming: types while you speak (elevenlabs-realtime, {config.elevenlabs_realtime_model} "
+            f"at {redacted(config.elevenlabs_realtime_url)})"
         )
     elif config.stream:
         print(f"Streaming: types while you speak, every {config.stream_interval:g} s ({config.stream_engine})")

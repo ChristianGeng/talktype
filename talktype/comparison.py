@@ -24,6 +24,7 @@ API_URLS = {
     "openai-api": "https://api.openai.com/v1/audio/transcriptions",
     "mistral-api": "https://api.mistral.ai/v1/audio/transcriptions",
     "deepgram-api": "https://api.deepgram.com/v1/listen",
+    "elevenlabs-api": "https://api.elevenlabs.io/v1/speech-to-text",
     "openrouter-api": "https://openrouter.ai/api/v1/audio/transcriptions",
     "compatible-api": "https://api.groq.com/openai/v1/audio/transcriptions",
     "server-api": "http://localhost:8002/transcribe",
@@ -44,6 +45,7 @@ HINT = {
     "prompt": "`prompt`",
     "context_bias": "`context_bias`",
     "keyterm": "`keyterm`",
+    "keyterms": "`keyterms`",
     None: "none",
 }
 COLUMNS = (

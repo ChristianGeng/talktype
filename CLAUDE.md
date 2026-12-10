@@ -143,7 +143,7 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
   Keep logic that can be tested without audio or X11 in its own module in
   `talktype/`, as
   `apikey.py`, `engines.py`, `capabilities.py`, `comparison.py`, `balance.py`, `usage.py`, `profiles.py`, `profile_cli.py`, `language.py`, `streaming.py`, `numerals.py`,
-  `replacements.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py` and
+  `replacements.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py`, `elevenlabs.py` and
   `wizard_config.py` do.
 - `requirements.txt` is the older all-in-one list: the core dependencies
   from `[project] dependencies` (platform markers included) plus the
@@ -238,7 +238,8 @@ loads neither pynput, sounddevice nor X11
   `engines.choose`); `entry()` is one engine's entry for the app's
   settings. `cost_per_min()` reads the config's `cost_per_min:`
   overrides, which price the usage records (#138); `balance` is
-  `balance.deepgram` for the Deepgram entries. `tests/test_capabilities.py`
+  `balance.deepgram` for the Deepgram entries and `balance.elevenlabs`
+  for the ElevenLabs ones. `tests/test_capabilities.py`
   checks the entries against the
   modules that build the requests, and `capabilities_for` against the app.
 - **`talktype/comparison.py`** — the README's engine comparison table
@@ -364,6 +365,34 @@ loads neither pynput, sounddevice nor X11
   these hooks plus `_connect` (`realtime.connect(..., scheme="Token")`);
   `_setup` returns None (nothing to send). `transcribe_deepgram` posts the
   WAV as the body with `ApiKey.auth(scheme="Token")`.
+- **`talktype/elevenlabs.py`** — ElevenLabs Scribe v2 Realtime for
+  `stream_engine: elevenlabs-realtime` (same extra, #134) and its batch
+  API for the retry: `stream_url` (the settings in the query: `model_id`,
+  `pcm_16000`, `commit_strategy=vad`, `language_code` as the language
+  part of the code, the `vad_silence_threshold_secs` default a URL may
+  change, `keyterms` within `keyterms_that_fit`: 100 terms, 1000
+  characters), `chunks` (base64 in JSON, at most one second), `commit`
+  (an empty chunk with `commit: true`), `Transcript` (committed
+  transcripts are written, each ending a turn; `interim` keeps the latest
+  partial one; the error message types in `ERRORS` end the stream,
+  `auth_error` sets `refused`; after the last commit an empty committed
+  transcript is the answer, a non-empty one only `settling` for `grace`
+  seconds by the `now` clock, since a VAD commit may cross the last one),
+  `is_elevenlabs`, `form`, `batch_keyterms`, `error_message` and
+  `transcript` (the batch answer). `ElevenLabsRealtimeSession` in
+  `talktype/app.py` is `DeepgramRealtimeSession` (the partial transcript
+  as the Emacs tail) with these hooks plus `_connect`
+  (`realtime.connect(..., header="xi-api-key")`); a `threading.Timer`
+  wakes `finish()` when `ELEVENLABS_FINAL_GRACE_S` is over, and
+  `_closed_complete` takes a clean close (not a receive error) while
+  settling as the end. An end by the grace sets `Transcript.uncertain`
+  (`uncertain_end` on the session), and `transcribe_and_paste` then keeps
+  the recording for the retry key. `elevenlabs.UNSUPPORTED` URL
+  parameters (`entity_redaction`, `transcript_edit`) are a config error:
+  TalkType types the committed text as it is.
+  `transcribe_elevenlabs` posts the multipart form with
+  `ApiKey.auth(header="xi-api-key")` and no redirects (requests would
+  carry the header to another host).
 - **`talktype/setup_wizard.py`** — first-run wizard (mode, hotkey by key press,
   model, language, optional systemd user service); writes the config.
   `wizard_config.py` (`updated`, `clashes`, `shown`) is its config logic
@@ -455,7 +484,8 @@ interim result (with held words, through `Stream.preview`) the same way:
 thread, which writes what queued up in one call with the last tail; a
 tail-only update before the route is known chooses it only if it is emacs
 (else no kitty window is pinned before the refocus after the stop), and
-`_fail` clears the tail. `NemotronSession`, the other
+`_fail` clears the tail. `ElevenLabsRealtimeSession` inherits this for
+ElevenLabs' partial transcripts. `NemotronSession`, the other
 cloud sessions and the other routes never get one.
 
 The final (non-streamed) text is pasted through the clipboard, with

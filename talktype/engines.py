@@ -8,8 +8,9 @@ nemotron, as it runs no final pass of another engine) and words the install comm
 pynput, X11 or audio dependencies; the engines' modules are not imported.
 
 openai-realtime (#126) streams through OpenAI's Realtime API,
-mistral-realtime (#132) through Mistral's Voxtral Realtime and
-deepgram-realtime (#135) through Deepgram: the CLOUD engines. They need the `realtime` extra and an API key, and like nemotron
+mistral-realtime (#132) through Mistral's Voxtral Realtime,
+deepgram-realtime (#135) through Deepgram and elevenlabs-realtime (#134)
+through ElevenLabs Scribe v2 Realtime: the CLOUD engines. They need the `realtime` extra and an API key, and like nemotron
 their session finishes without a final pass. With final_engine api they
 are the setups that need no local model, so no faster-whisper either.
 """
@@ -35,15 +36,22 @@ ENGINE_EXTRA = {
     "openai-realtime": "realtime",
     "mistral-realtime": "realtime",
     "deepgram-realtime": "realtime",
+    "elevenlabs-realtime": "realtime",
 }
 LOCAL_ENGINES = ("whisper", "parakeet", "nemotron")
 ENGINES = tuple(ENGINE_EXTRA)  # stream_engine
 # The final pass, retry and Nemotron's rescue can also go to the API (#91).
 FINAL_ENGINES = LOCAL_ENGINES + ("api",)
 # Their session's finish is the final pass: no final pass of another engine.
-NATIVE = ("nemotron", "openai-realtime", "mistral-realtime", "deepgram-realtime")
+NATIVE = (
+    "nemotron",
+    "openai-realtime",
+    "mistral-realtime",
+    "deepgram-realtime",
+    "elevenlabs-realtime",
+)
 # Streaming from an API over a WebSocket: an API key, no local model.
-CLOUD = ("openai-realtime", "mistral-realtime", "deepgram-realtime")
+CLOUD = ("openai-realtime", "mistral-realtime", "deepgram-realtime", "elevenlabs-realtime")
 STREAM_FALLBACK = ("nemotron", "parakeet", "whisper")
 
 

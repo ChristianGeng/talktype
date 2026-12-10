@@ -48,9 +48,10 @@ class ApiKey:
         self._key = value
         return value
 
-    def auth(self, scheme: str = "Bearer"):
+    def auth(self, scheme: str = "Bearer", header: str | None = None):
         """The key as a requests `auth=`, None when off: the header
-        `Authorization: <scheme> <key>` (Deepgram wants Token).
+        `Authorization: <scheme> <key>` (Deepgram wants Token), or, given
+        `header`, that header with the key alone (ElevenLabs' xi-api-key).
 
         As auth rather than a header: requests replaces an Authorization
         header with matching ~/.netrc credentials, but not its own auth.
@@ -60,7 +61,10 @@ class ApiKey:
         key = self.get()
 
         def bearer(request):
-            request.headers["Authorization"] = f"{scheme} {key}"
+            if header:
+                request.headers[header] = key
+            else:
+                request.headers["Authorization"] = f"{scheme} {key}"
             return request
 
         return bearer

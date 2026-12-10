@@ -1,8 +1,8 @@
 """What each engine and API provider can do, in one place (#137).
 
-TalkType has seven engine paths: Whisper, Parakeet and Nemotron run
-locally; openai-realtime, mistral-realtime and deepgram-realtime stream
-from the cloud; and an API transcribes after you stop (mode api, or
+TalkType has eight engine paths: Whisper, Parakeet and Nemotron run
+locally; openai-realtime, mistral-realtime, deepgram-realtime and
+elevenlabs-realtime stream from the cloud; and an API transcribes after you stop (mode api, or
 final_engine api), its provider told by its URL. They differ in how text
 arrives, where the audio goes, which languages they take, what they cost
 and whether they take the vocabulary as a hint. Features that depend on
@@ -33,7 +33,16 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
-from talktype import apiprompt, balance, deepgram, engines, mistral_realtime, nemotron, realtime
+from talktype import (
+    apiprompt,
+    balance,
+    deepgram,
+    elevenlabs,
+    engines,
+    mistral_realtime,
+    nemotron,
+    realtime,
+)
 
 # How text arrives:
 # word: each piece typed once, as it is decoded, never revised;
@@ -46,8 +55,8 @@ OUTPUTS = ("word", "phrase", "correcting", "after-stop")
 LOCATIONS = ("local", "cloud")
 # The vocabulary as a hint (text.hotwords for Whisper, text.api_vocabulary
 # for the rest): Whisper's hotwords, OpenAI's prompt, Mistral's
-# context_bias, Deepgram's keyterm; None: no hint.
-HINTS = ("hotwords", "prompt", "context_bias", "keyterm")
+# context_bias, Deepgram's keyterm, ElevenLabs' keyterms; None: no hint.
+HINTS = ("hotwords", "prompt", "context_bias", "keyterm", "keyterms")
 
 # The list prices below, in USD per minute of audio, as of this month.
 PRICE_DATE = "2026-12"
@@ -104,7 +113,9 @@ OPENAI_FORM_MODEL = "whisper-1"
 # https://docs.mistral.ai/inference/pricing (Voxtral Mini Transcribe
 # Realtime 3, Voxtral Mini Transcribe 3), https://deepgram.com/pricing
 # (Nova-3 pay as you go; streaming at a promotional price, monolingual,
-# multilingual for `multi`).
+# multilingual for `multi`), https://elevenlabs.io/pricing/api (Scribe v2
+# Realtime and v3 Live $0.22 an hour, Scribe v2 and v3 $0.20 an hour;
+# keyterms cost extra, which these prices leave out).
 ENTRIES: dict[str, Capability] = {
     c.name: c
     for c in (
@@ -168,6 +179,23 @@ ENTRIES: dict[str, Capability] = {
             balance=balance.deepgram,
             vocabulary_hint="keyterm",
         ),
+        # Committed transcripts per stretch of speech (VAD); partial ones
+        # only to the Emacs tail.
+        Capability(
+            "elevenlabs-realtime",
+            "ElevenLabs Scribe Realtime",
+            "phrase",
+            "cloud",
+            None,
+            True,
+            None,
+            0.00367,
+            model_prices={"scribe_v2_realtime": 0.00367, "scribe_v3_live": 0.00367},
+            default_model=elevenlabs.DEFAULT_MODEL,
+            model_key="elevenlabs_realtime_model",
+            balance=balance.elevenlabs,
+            vocabulary_hint="keyterms",
+        ),
         Capability(
             "openai-api",
             "OpenAI API",
@@ -222,6 +250,21 @@ ENTRIES: dict[str, Capability] = {
             balance=balance.deepgram,
             vocabulary_hint="keyterm",
         ),
+        Capability(
+            "elevenlabs-api",
+            "ElevenLabs API",
+            "after-stop",
+            "cloud",
+            None,
+            True,
+            None,
+            0.00333,
+            model_prices={"scribe_v2": 0.00333, "scribe_v3": 0.00333},
+            default_model=elevenlabs.BATCH_MODEL,
+            model_key="api_model",
+            balance=balance.elevenlabs,
+            vocabulary_hint="keyterms",
+        ),
         # The price depends on the model routed to.
         Capability(
             "openrouter-api",
@@ -272,6 +315,7 @@ STREAM_URLS = {
     "openai-realtime": ("realtime_url", realtime.DEFAULT_URL),
     "mistral-realtime": ("mistral_realtime_url", mistral_realtime.DEFAULT_URL),
     "deepgram-realtime": ("deepgram_realtime_url", deepgram.DEFAULT_URL),
+    "elevenlabs-realtime": ("elevenlabs_realtime_url", elevenlabs.DEFAULT_URL),
 }
 
 
@@ -295,11 +339,13 @@ def _at(host: str, domain: str) -> bool:
 
 def api_provider(url: str | None) -> str:
     """The entry name for an API URL, in the order app.transcribe_api
-    picks the request's form: Deepgram's, else the OpenAI form (by
-    provider), else the custom server's."""
+    picks the request's form: Deepgram's, ElevenLabs', else the OpenAI
+    form (by provider), else the custom server's."""
     host = _host(url)
     if deepgram.is_deepgram(url):
         return "deepgram-api"
+    if elevenlabs.is_elevenlabs(url):
+        return "elevenlabs-api"
     if not apiprompt.is_openai(url or ""):
         return "server-api"
     if apiprompt.is_mistral(url or ""):
