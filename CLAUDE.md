@@ -340,22 +340,30 @@ loads neither pynput, sounddevice nor X11
   key without importing the app.
 - **`talktype/emacssocket.py`** — which Emacs server sockets to try
   (#151): `socket_dirs` (`$XDG_RUNTIME_DIR/emacs`, `$TMPDIR/emacs<uid>`),
-  `sockets_in` ("server" first), `candidates` (the config's
-  `emacs_socket` alone, else `EMACS_SOCKET_NAME`, then the sockets found;
-  `[None]`, emacsclient's default, if none), `name` (compared by last
-  part) and `client_socket` (an emacsclient's `-s`, else its own
-  `EMACS_SOCKET_NAME`). In `talktype/app.py`, `emacs_route()` takes the
-  first candidate whose `(emacs-pid)` is the frame's `_NET_WM_PID` (or, in
-  kitty, the `emacs -nw` or the emacsclient's server), sets
-  `emacs_socket_used`, which every later `emacsclient()` call uses, and
+  `sockets_in` ("server" first; only the user's sockets in a directory
+  that is the user's and closed to others, as emacsclient checks),
+  `candidates` (the config's `emacs_socket` alone, else
+  `EMACS_SOCKET_NAME`, then the sockets found; `[None]`, emacsclient's
+  default, if none), `name` (for logs), `client_socket` (an
+  emacsclient's `-s`, else its own `EMACS_SOCKET_NAME`, as given) and
+  `resolve` (the socket file a name or path means, for comparing). In
+  `talktype/app.py`, `emacs_route()` takes the first candidate whose
+  `(emacs-pid)` is the frame's `_NET_WM_PID` (or, in kitty, the
+  `emacs -nw` or the emacsclient's server), sets `emacs_socket_used`,
+  which every later `emacsclient()` call uses, and `emacs_frame` (the
+  recorded GUI frame, where `emacs_begin()` opens the dictation), and
   raises `EmacsNotWritten` for an Emacs whose server it doesn't find.
-- **`talktype/modifiers.py`** — parses `xinput --query-state` and
-  `xmodmap -pm` (`keys_down`, `modifier_keys`, `stuck`, `FALLBACK`
-  keycodes). `release_stuck_modifiers()` in `talktype/app.py` runs after
-  every `xdotool type` and `key` (`x_keys()`, also after a timeout) and
+  Both stay until the next Emacs is found (the undo key needs them).
+- **`talktype/modifiers.py`** — parses `xinput --query-state`,
+  `xinput --list --short` and `xmodmap -pm` (`keys_down`,
+  `other_keyboards`, `modifier_keys`, `stuck`, `FALLBACK` keycodes).
+  `release_stuck_modifiers()` in `talktype/app.py` runs after every
+  `xdotool type` and `key` (`x_keys()`, also after a timeout) and
   releases modifiers left down on "Virtual core XTEST keyboard" with
-  `xdotool keyup <keycode>`; only that device, so keys the user holds
-  stay. xinput and xmodmap are optional (`XINPUT`, `XMODMAP`).
+  `xdotool keyup <keycode>`, except those another keyboard has down too
+  (`held_keys()`: the user still holds them; `--clearmodifiers` pressed
+  them back on XTEST). xinput and xmodmap are optional (`XINPUT`,
+  `XMODMAP`).
 - **`talktype/parakeet.py`** — NVIDIA Parakeet TDT through onnx-asr (extra
   `parakeet`); re-transcribes the recording on each streaming pass.
 - **`talktype/nemotron.py`** — NVIDIA Nemotron streaming through onnxruntime-genai

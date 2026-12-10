@@ -509,6 +509,7 @@ def test_the_rescue_decides_the_focus_by_the_window(
     monkeypatch.setattr(t, "kitty_socket", lambda: "unix:@kitty")
     monkeypatch.setattr(t, "kitty_focused_window", kitty_focused_window)
     monkeypatch.setattr(t, "emacs_call", lambda *a, **k: True)
+    monkeypatch.setattr(t, "emacs_begin", lambda: True)
     monkeypatch.setattr(
         t,
         "stream_write",

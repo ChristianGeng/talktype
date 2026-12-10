@@ -9,7 +9,8 @@ TalkType tries EMACS_SOCKET_NAME and then every socket in the directories
 Emacs puts them in, and the caller keeps the one whose server is the Emacs
 the window shows.
 
-No subprocess, X11 or Emacs here; `sockets_in` only lists a directory.
+No subprocess, X11 or Emacs here; `sockets_in` and `resolve` only look at
+the file system.
 """
 
 import os
@@ -29,38 +30,60 @@ def socket_dirs(environ, uid: int) -> list[str]:
     return dirs
 
 
-def sockets_in(directory: str) -> list[str]:
-    """The Unix sockets in directory, as paths: "server" first, then by name.
+def sockets_in(directory: str, uid: int) -> list[str]:
+    """The user's Unix sockets in directory, as paths: "server" first, then
+    by name.
 
-    A missing or unreadable directory has none.
+    As emacsclient checks for a socket name: a directory that isn't the
+    user's (uid), or that others may enter, has none. Anyone can create
+    /tmp/emacs<uid> before the user does, and a socket there would get
+    every dictation. Nor does a socket of another user count. A missing or
+    unreadable directory has none.
     """
     try:
+        info = os.stat(directory)
         entries = list(os.scandir(directory))
     except OSError:
+        return []
+    if info.st_uid != uid or info.st_mode & 0o077:
         return []
     found = []
     for entry in entries:
         try:
-            if stat.S_ISSOCK(entry.stat().st_mode):
-                found.append(entry.name)
+            socket = entry.stat()
         except OSError:
             continue
+        if stat.S_ISSOCK(socket.st_mode) and socket.st_uid == uid:
+            found.append(entry.name)
     found.sort(key=lambda n: (n != DEFAULT, n))
     return [os.path.join(directory, n) for n in found]
 
 
 def name(socket: str | None) -> str:
-    """A socket as TalkType compares and names it: its last part.
+    """A socket as TalkType names it in logs: its last part.
 
-    None, emacsclient without -s, is "server". A name and a path with the
-    same last part count as the same socket, as emacsclient -s takes both.
+    None, emacsclient without -s, is "server".
     """
     return os.path.basename(socket) if socket else DEFAULT
 
 
-def candidates(
-    configured: str | None, env_name: str | None, found: list[str]
-) -> list[str | None]:
+def resolve(socket: str | None, dirs: list[str]) -> str:
+    """The socket file `emacsclient -s socket` connects to.
+
+    A path (with "/") is that file. A name is looked up in dirs, the first
+    that has it; else it would be in the first. None is "server".
+    """
+    socket = socket or DEFAULT
+    if "/" in socket:
+        return os.path.realpath(socket)
+    for directory in dirs:
+        path = os.path.join(directory, socket)
+        if os.path.exists(path):
+            return os.path.realpath(path)
+    return os.path.realpath(os.path.join(dirs[0], socket)) if dirs else socket
+
+
+def candidates(configured: str | None, env_name: str | None, found: list[str]) -> list[str | None]:
     """The sockets to try, in order, each name once.
 
     The configured socket alone, if there is one: the user said which.
@@ -79,26 +102,26 @@ def candidates(
 
 
 def client_socket(cmdline: list[str], environ=None) -> str:
-    """The socket name an emacsclient command line connects to.
+    """The socket an emacsclient command line connects to, as given there.
 
     -s / --socket-name win; without them the process's own
-    EMACS_SOCKET_NAME (environ, from /proc), else "server". Names and paths
-    compare by their last part, and a TCP server file (-f, or
-    EMACS_SERVER_FILE without -s) never matches a socket: "".
+    EMACS_SOCKET_NAME (environ, from /proc), else "server". A TCP server
+    file (-f, or EMACS_SERVER_FILE without -s) never matches a socket: "".
+    Compare it with resolve().
     """
     args = iter(cmdline[1:])
     for arg in args:
         if arg in ("-s", "--socket-name"):
-            return name(next(args, None))
+            return next(args, None) or DEFAULT
         if arg.startswith("--socket-name="):
-            return name(arg.split("=", 1)[1])
+            return arg.split("=", 1)[1] or DEFAULT
         if arg.startswith("-s"):
-            return name(arg[2:])
+            return arg[2:] or DEFAULT
         if arg == "--server-file" or arg.startswith(("-f", "--server-file=")):
             return ""
     environ = environ or {}
     if environ.get("EMACS_SOCKET_NAME"):
-        return name(environ["EMACS_SOCKET_NAME"])
+        return environ["EMACS_SOCKET_NAME"]
     if environ.get("EMACS_SERVER_FILE"):
         return ""
     return DEFAULT

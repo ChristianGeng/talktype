@@ -49,3 +49,18 @@ def test_stuck_is_the_modifiers_among_the_keys_down():
 
 def test_the_fallback_has_the_alt_of_the_incident():
     assert modifiers.FALLBACK[64] == "Alt_L"
+
+
+LISTING = """\u23a1 Virtual core pointer                    \tid=2\t[master pointer  (3)]
+\u239c   \u21b3 Virtual core XTEST pointer              \tid=4\t[slave  pointer  (2)]
+\u23a3 Virtual core keyboard                   \tid=3\t[master keyboard (2)]
+    \u21b3 Virtual core XTEST keyboard             \tid=5\t[slave  keyboard (3)]
+    \u21b3 Power Button                            \tid=6\t[slave  keyboard (3)]
+    \u21b3 AT Translated Set 2 keyboard            \tid=13\t[slave  keyboard (3)]
+\u223c Floating keyboard                         \tid=20\t[floating slave]
+"""
+
+
+def test_other_keyboards_are_the_slave_keyboards_but_xtest():
+    assert modifiers.other_keyboards(LISTING) == ["6", "13"]
+    assert modifiers.other_keyboards("") == []

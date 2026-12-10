@@ -1736,21 +1736,31 @@ Without `emacs_socket`, TalkType finds the server itself: it tries
 `TMPDIR`), `server` first, and takes the one whose Emacs process is the
 frame's (`_NET_WM_PID`). An Emacs started as `emacs --daemon=doom` (or
 `--fg-daemon=doom`) is found that way, also from a systemd service that
-has no `EMACS_SOCKET_NAME`. All `emacsclient` calls of the dictation (and
-the undo key's) go to the socket found. With `emacs_socket` set, only that
-socket is tried, as before.
+has no `EMACS_SOCKET_NAME`. Like emacsclient, it skips a directory that
+isn't yours or that other users may enter, and sockets of other users.
+In kitty, an `emacsclient` given a socket path matches only that path.
+All `emacsclient` calls of the dictation (and the undo key's) go to the
+socket found, and the dictation opens in the frame you recorded in, even
+if another frame of that Emacs was selected since. The journal's
+`[stream] route emacs (socket doom) …` line names it. With `emacs_socket`
+set, only that socket is tried, as before. `stream_output: emacs` takes
+the first server that answers, in the same order.
 
-An Emacs never gets keys or Ctrl+V: they are commands there. A frame, or a
-kitty window running Emacs, whose server TalkType doesn't find gets
-nothing: the status says `⚠️ NO EMACS SERVER` with the sockets tried
-(`tried server; set emacs_socket`), the journal has the same line with the
-fix, and the text is in the history for the re-paste key. The same holds
-for `stream_output: kitty` when the focused window is an Emacs frame (it
-would have pasted), and for the text written after you stop without
-streaming, the re-paste key and the retry key: into an Emacs they go
-through `emacsclient` and `talktype.el`, never by Ctrl+V.
-`stream_output: type` and `paste` are your own choice and type or paste
-anywhere, Emacs included.
+An Emacs never gets keys or Ctrl+V by a fallback: they are commands
+there. A frame, or a kitty window running Emacs, whose server TalkType
+doesn't find gets nothing: the status says `⚠️ NO EMACS SERVER` with the
+sockets tried (`tried server; set emacs_socket`), the journal has the same
+line with the fix, and the text is in the history for the re-paste key.
+That includes an Emacs with no server at all: run `M-x server-start` (or
+`(server-start)` in your init file), or choose keys yourself with
+`stream_output: type`. The same holds for `stream_output: kitty` when the
+focused window is an Emacs frame (it would have pasted), and for the text
+written after you stop without streaming, the re-paste key and the retry
+key: into an Emacs they go through `emacsclient` and `talktype.el` (which
+must be loaded), never by Ctrl+V. Your own choices still apply:
+`stream_output: type` and `paste` type or paste anywhere, and
+`stream_output: kitty` sends the text into any kitty window, `emacs -nw`
+included.
 
 ## OpenAI-Compatible APIs
 
@@ -2117,8 +2127,11 @@ A modifier is stuck down on the "Virtual core XTEST keyboard", the device
 `xdotool` types with; the desktop looks frozen, and Emacs takes every key
 as Meta. After each `xdotool type` or `key` TalkType checks that device
 with `xinput --query-state` and releases any modifier still down there
-(journal: `[keys] released stuck modifier Alt_L (keycode 64)`). Keys you
-hold yourself are on the physical keyboard's device and stay down. This
+(journal: `[keys] released stuck modifier Alt_L (keycode 64)`).
+`xdotool --clearmodifiers` presses a modifier you held when it started
+back on that device when it ends, and one you let go of meanwhile stays
+down there. A modifier you still hold is down on your keyboard's own
+device too (`xinput --list --short` names it), and TalkType leaves it. This
 needs `xinput` (Ubuntu: package `xinput`); without it nothing is checked.
 By hand: `xinput --query-state "Virtual core XTEST keyboard" | grep down`,
 then `xdotool keyup Alt_L`.

@@ -501,3 +501,21 @@ def test_without_the_named_socket_the_frame_gets_nothing(
         t.write_text(" eins")
     assert buffer_text(doom, tmp_path) == "Diktat:"
     assert "set transcription.emacs_socket" in capsys.readouterr().out
+
+
+def test_the_dictation_opens_in_the_frame_with_the_recordings_window(
+    monkeypatch, doom, runtime, tmp_path
+):
+    # A frame whose outer-window-id is the recorded window: talktype-begin
+    # runs there (Devin Review); a daemon has no GUI frame, so the test
+    # gives its frame the id.
+    use(monkeypatch, None, output="auto")
+    runtime_dirs(monkeypatch, runtime)
+    frame_of(monkeypatch, doom)
+    no_keys(monkeypatch)
+    open_buffer(doom, "Diktat:")
+    done = eval_in(doom, "(set-frame-parameter (selected-frame) 'outer-window-id \"0x1\")")
+    assert done.returncode == 0, done.stderr
+    assert t.write_text(" eins") == "emacs"
+    assert t.emacs_frame == "0x1"
+    assert buffer_text(doom, tmp_path) == "Diktat: eins"

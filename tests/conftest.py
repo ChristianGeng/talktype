@@ -68,6 +68,7 @@ def no_emacs_or_keyboard_of_the_developer(monkeypatch, tmp_path):
     if app is not None:
         monkeypatch.setattr(app, "emacs_socket_dirs", lambda: [str(tmp_path / "emacs-sockets")])
         monkeypatch.setattr(app, "emacs_socket_used", None)
+        monkeypatch.setattr(app, "emacs_frame", None)
         monkeypatch.setattr(app, "route_refused", None)
         monkeypatch.setattr(app, "XINPUT", None)
 

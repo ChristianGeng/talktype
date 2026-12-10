@@ -190,12 +190,16 @@ def test_choose_route_with_emacs(
         ("work", ["emacsclient", "--socket-name", "/run/user/1000/emacs/work", "-t"], "emacs"),
         ("/run/user/1000/emacs/work", ["emacsclient", "-s", "work", "-nw"], "emacs"),
         ("work", ["emacsclient", "-s", "play", "-nw"], "none"),
+        # A path elsewhere with the same name is another server (Devin Review).
+        ("work", ["emacsclient", "-s", "/custom/emacs/work", "-nw"], "none"),
     ],
 )
 def test_emacsclient_in_kitty_must_use_our_socket(
     monkeypatch, recorded, ours, cmdline, route
 ):
     use(monkeypatch, "auto", emacs_socket=ours)
+    # Names resolve in the runtime directory, as emacsclient resolves them.
+    monkeypatch.setattr(t, "emacs_socket_dirs", lambda: ["/run/user/1000/emacs"])
     monkeypatch.setattr(t, "window_is_emacs", lambda w: False)
     monkeypatch.setattr(t, "window_is_kitty", lambda w: True)
     monkeypatch.setattr(t, "kitty_reachable", lambda: True)

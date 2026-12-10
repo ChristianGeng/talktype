@@ -12,6 +12,7 @@ same against real Emacs daemons.
 
 import argparse
 import os
+import re
 import socket as sockets
 from types import SimpleNamespace
 
@@ -45,7 +46,7 @@ class Desktop:
 
     def sockets(self, *names):
         """Unix socket files in the socket directory, as Emacs leaves them."""
-        os.makedirs(self.socket_dir, exist_ok=True)
+        os.makedirs(self.socket_dir, mode=0o700, exist_ok=True)
         for name in names:
             s = sockets.socket(sockets.AF_UNIX)
             s.bind(os.path.join(self.socket_dir, name))
@@ -69,7 +70,11 @@ class Desktop:
 
     def calls(self):
         """The talktype.el calls, with the socket each went to."""
-        return [(s, expr.split()[0].strip("()")) for s, expr in self.clients if expr != "(emacs-pid)"]
+        return [
+            (s, re.search(r"talktype-[a-z-]+", expr).group())
+            for s, expr in self.clients
+            if expr != "(emacs-pid)"
+        ]
 
 
 @pytest.fixture
@@ -449,3 +454,90 @@ def test_a_window_xprop_cannot_name_is_logged_as_unknown(desk, monkeypatch):
     monkeypatch.setattr(t, "window_classes", hang)
     assert t.window_label(b"0x1") == "a window of unknown WM_CLASS"
     assert t.window_label(None) == "no window"
+
+
+# === review round 1 ===
+
+
+def test_the_dictation_opens_in_the_recordings_frame(desk):
+    """Devin Review: another frame of the same Emacs selected meanwhile
+    must not get the text; talktype-begin runs in the recorded frame."""
+    desk.servers = {"server": FRAME_PID}
+    t.write_text(" Hallo")
+    begin = [expr for _, expr in desk.clients if "talktype-begin" in expr][0]
+    assert "(frame-parameter f 'outer-window-id) \"0x1\")" in begin
+    assert "(with-selected-frame frame (talktype-begin))" in begin
+
+
+def test_emacs_in_kitty_opens_in_the_selected_window(desk):
+    desk.kind = "kitty"
+    desk.processes = [{"pid": FRAME_PID, "cmdline": ["emacs", "-nw"]}]
+    desk.servers = {"server": FRAME_PID}
+    t.write_text(" Hallo")
+    assert [expr for _, expr in desk.clients if "talktype-begin" in expr] == [
+        "(talktype-begin)"
+    ]
+
+
+def test_the_final_text_reads_the_recordings_kitty_pane(desk, monkeypatch):
+    """Devin Review: kitty names the focused pane, so the recording's
+    window gets the focus back before its foreground process is read."""
+    order = []
+    desk.kind = "kitty"
+    focus = {"window": b"0x2"}  # the user moved on to another kitty window
+    monkeypatch.setattr(t, "active_window", lambda: focus["window"])
+
+    def focus_window(window):
+        order.append(("focus", window))
+        focus["window"] = window
+
+    def processes():
+        order.append(("ls", focus["window"]))
+        return [{"pid": 1, "cmdline": ["bash"]}]
+
+    monkeypatch.setattr(t, "focus_window", focus_window)
+    monkeypatch.setattr(t, "kitty_foreground_processes", processes)
+    t.write_text(" Hallo")
+    assert order == [("focus", b"0x1"), ("ls", b"0x1")]
+
+
+def test_a_paste_elsewhere_keeps_the_socket_for_the_undo_key(desk):
+    """Claude review: a re-paste into another window must not make the
+    undo of the Emacs dictation before it go to another server."""
+    desk.sockets("doom")
+    desk.servers = {"doom": FRAME_PID}
+    t.write_text(" Hallo")
+    doom = os.path.join(desk.socket_dir, "doom")
+    desk.kind = "firefox"
+    t.write_text(" Welt")
+    assert t.emacs_socket_used == doom
+
+
+def test_the_route_line_names_the_socket(desk, capsys):
+    desk.sockets("doom")
+    desk.servers = {"doom": FRAME_PID}
+    desk.classes = ("emacs", "emacs")
+    dictate(" Hallo")
+    assert "[stream] route emacs (socket doom) for WM_CLASS emacs, emacs" in (
+        capsys.readouterr().out
+    )
+
+
+def test_kitty_mode_sends_text_into_kitty_running_emacs(desk):
+    """stream_output: kitty is the user's own choice for kitty windows,
+    as type and paste are; only its paste fallback is guarded."""
+    t.config.stream_output = "kitty"
+    desk.kind = "kitty"
+    desk.processes = [{"pid": 200, "cmdline": ["emacs", "-nw"]}]
+    assert dictate(" Hallo").route == "kitty"
+
+
+def test_a_kitty_client_on_a_path_elsewhere_is_another_server(desk):
+    """Devin Review: emacsclient -s /custom/emacs/doom is not the doom of
+    the runtime directory."""
+    desk.kind = "kitty"
+    desk.processes = [{"pid": 300, "cmdline": ["emacsclient", "-s", "/custom/emacs/doom", "-nw"]}]
+    desk.sockets("doom")
+    desk.servers = {"doom": FRAME_PID}
+    assert dictate(" Hallo").route == "none"
+    assert desk.keys == []

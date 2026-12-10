@@ -1199,15 +1199,39 @@ def modifier_keys() -> dict[int, str]:
     return _modifier_keys
 
 
+def held_keys() -> set[int]:
+    """The keys down on any keyboard but the XTEST one: what the user holds.
+
+    Only asked when XTEST has a modifier down, which is rare. XTimeout
+    raises; any other failure counts as nothing held.
+    """
+    try:
+        listing = x_output([XINPUT, "--list", "--short"]).decode()
+    except XTimeout:
+        raise
+    except Exception:
+        return set()
+    held = set()
+    for device in modifiers.other_keyboards(listing):
+        try:
+            held |= modifiers.keys_down(x_output([XINPUT, "--query-state", device]).decode())
+        except XTimeout:
+            raise
+        except Exception:
+            continue
+    return held
+
+
 def release_stuck_modifiers():
     """Release the modifiers still down on the XTEST keyboard (#151).
 
     xdotool presses its keys on that device; a modifier left down there
     turns every key the user presses into Alt+key and the like, and the
-    desktop looks frozen. Keys the user holds are on the physical
-    keyboard's device, so they stay down. Every call has the #117
-    timeouts. Without xinput, or without an XTEST device, nothing is
-    checked. Never raises: the keys before it went out already.
+    desktop looks frozen. xdotool --clearmodifiers presses the modifiers
+    the user held back on XTEST when it ends; one the user still holds is
+    down on another keyboard as well, and stays (held_keys()). Every call
+    has the #117 timeouts. Without xinput, or without an XTEST device,
+    nothing is checked. Never raises: the keys before it went out already.
     """
     if SYSTEM != "Linux" or not XINPUT:
         return
@@ -1216,7 +1240,11 @@ def release_stuck_modifiers():
         down = modifiers.keys_down(state)
         if not down:
             return
-        for code, name in modifiers.stuck(down, modifier_keys()):
+        stuck = modifiers.stuck(down, modifier_keys())
+        held = held_keys() if stuck else set()
+        for code, name in stuck:
+            if code in held:
+                continue  # the user's finger is on it
             x_run(["xdotool", "keyup", str(code)])  # a number is a keycode to xdotool
             log_keys(f"released stuck modifier {name} (keycode {code})")
     except XTimeout as error:
@@ -1914,12 +1942,16 @@ def write_text(text: str) -> str:
     window's WM_CLASS. XTimeout raises, as in paste_text().
     """
     check_target()
+    if window_is_kitty(target_window) and focus_left(target_window):
+        # emacs_route() reads the focused kitty pane: the recording's
+        # window gets the focus back first, as a late stream write does.
+        focus_window(target_window)
     route = emacs_route() or "paste"
-    print(f"[paste] {len(text)} chars by {route} into {window_label(target_window)}", flush=True)
+    print(f"[paste] {len(text)} chars by {route_label(route)} into {window_label(target_window)}", flush=True)
     if route == "paste":
         paste_text(text)
         return route
-    if not emacs_call("talktype-begin"):
+    if not emacs_begin():
         raise EmacsNotWritten(
             "Emacs refused talktype-begin (read-only buffer, minibuffer, or talktype.el "
             "not loaded); nothing written, the text is in the history",
@@ -2399,7 +2431,8 @@ def emacs_candidates() -> list[str | None]:
     configured = getattr(config, "emacs_socket", None)
     if configured:
         return [configured]
-    found = [s for d in emacs_socket_dirs() for s in emacssocket.sockets_in(d)]
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    found = [s for d in emacs_socket_dirs() for s in emacssocket.sockets_in(d, uid)]
     return emacssocket.candidates(None, os.environ.get("EMACS_SOCKET_NAME"), found)
 
 
@@ -2454,10 +2487,11 @@ def emacs_route() -> str | None:
     EmacsNotWritten if none is: keys there would be commands (#151).
     XTimeout raises.
     """
-    global emacs_socket_used
-    emacs_socket_used = None
+    global emacs_socket_used, emacs_frame
+    frame_id = None
     if window_is_emacs(target_window):
         frame = window_pid(target_window)
+        frame_id = os.fsdecode(target_window) if isinstance(target_window, bytes) else str(target_window)
 
         def ours(pid, socket):
             return frame is None or pid == frame
@@ -2467,21 +2501,60 @@ def emacs_route() -> str | None:
         if not any(n.startswith("emacs") for n in names):
             return None
         pids = {p.get("pid") for p in processes}
+        dirs = emacs_socket_dirs()
+        # The socket file each emacsclient connects to: a path is that
+        # path, not any socket of the same name elsewhere.
         clients = {
-            emacsclient_socket(p.get("cmdline") or [], process_environ(p.get("pid")))
-            for p, n in zip(processes, names)
-            if n.startswith("emacsclient")
+            emacssocket.resolve(client, dirs)
+            for client in (
+                emacsclient_socket(p.get("cmdline") or [], process_environ(p.get("pid")))
+                for p, n in zip(processes, names)
+                if n.startswith("emacsclient")
+            )
+            if client
         }
 
         def ours(pid, socket):
-            return pid in pids or emacssocket.name(socket) in clients
+            return pid in pids or emacssocket.resolve(socket, dirs) in clients
     else:
         return None
     found, socket, tried = emacs_server(ours)
     if not found:
         raise emacs_unreached(tried, window=True)
-    emacs_socket_used = socket
+    # Kept until the next Emacs is found: the undo key may still need it
+    # after a write into another window.
+    emacs_socket_used, emacs_frame = socket, frame_id
     return "emacs"
+
+
+# The X window of the GUI frame the last emacs_route() found (decimal, as
+# xdotool gives it), so talktype-begin opens the dictation in that frame
+# even if another frame of the same Emacs was selected since. None: the
+# server's selected frame (kitty, or a route chosen without a window).
+emacs_frame: str | None = None
+
+
+def emacs_begin() -> bool:
+    """talktype-begin in emacs_frame (when the server has a frame with that
+    outer-window-id), else in the server's selected window; True if it
+    succeeded."""
+    if not emacs_frame:
+        return emacs_call("talktype-begin")
+    expr = (
+        "(let (frame) (dolist (f (frame-list)) "
+        f"(when (equal (frame-parameter f 'outer-window-id) {lisp_string(emacs_frame)}) "
+        "(setq frame f))) "
+        "(if frame (with-selected-frame frame (talktype-begin)) (talktype-begin)))"
+    )
+    done = emacsclient(expr)
+    return done is not None and done.returncode == 0
+
+
+def route_label(route: str) -> str:
+    """A route as the journal names it; emacs with the socket it went to."""
+    if route != "emacs":
+        return route
+    return f"emacs (socket {emacssocket.name(emacs_socket_used or getattr(config, 'emacs_socket', None))})"
 
 
 def window_label(window) -> str:
@@ -2553,18 +2626,18 @@ def choose_route() -> str:
 def route_for(mode: str) -> str:
     """choose_route() for a stream_output mode. XTimeout raises, and
     EmacsNotWritten where only keys or Ctrl+V into an Emacs were left."""
-    global emacs_socket_used
+    global emacs_socket_used, emacs_frame
     if mode in ("type", "paste"):
         check_target()
         return mode
     if mode == "emacs":
-        # Whenever a server answers, the first of emacs_candidates().
-        # Without one, keys would reach a window that may well be Emacs.
-        emacs_socket_used = None
+        # Whenever a server answers, the first of emacs_candidates() (the
+        # route line logs which). Without one, keys would reach a window
+        # that may well be Emacs.
         found, socket, tried = emacs_server(lambda pid, socket: True)
         if not found:
             raise emacs_unreached(tried, window=False)
-        emacs_socket_used = socket
+        emacs_socket_used, emacs_frame = socket, None
         return "emacs"
     check_target()
     # auto, and kitty for a window that is no kitty (it would paste): an
@@ -2911,7 +2984,7 @@ class StreamingSession:
             self.clipboard = save_clipboard(self.route)
             note = ""
             if self.route == "emacs":
-                self.emacs_open = emacs_call("talktype-begin")
+                self.emacs_open = emacs_begin()
                 if not self.emacs_open:
                     # Emacs refused (read-only buffer, minibuffer, isearch) or
                     # talktype.el is not loaded; typing keys there would run
@@ -2929,7 +3002,7 @@ class StreamingSession:
                     self.clipboard = save_clipboard(self.route)
                     note = " (no kitty window id)"
             took = time.monotonic() - started
-            log_stream(f"route {self.route}{note} for {window_label(target_window)}, chosen in {took:.2f} s")
+            log_stream(f"route {route_label(self.route)}{note} for {window_label(target_window)}, chosen in {took:.2f} s")
         if self.route != "emacs":
             tail = None
         elif tail is None and getattr(self, "tail", "") and self._stop.is_set():

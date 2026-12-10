@@ -46,12 +46,21 @@ if not os.environ.get("DISPLAY"):
 import talktype.app as t  # noqa: E402
 
 
+LISTING = """\u23a1 Virtual core pointer                    \tid=2\t[master pointer  (3)]
+\u23a3 Virtual core keyboard                   \tid=3\t[master keyboard (2)]
+    \u21b3 Virtual core XTEST keyboard             \tid=5\t[slave  keyboard (3)]
+    \u21b3 AT Translated Set 2 keyboard            \tid=13\t[slave  keyboard (3)]
+"""
+
+
 class X:
     """Fake xinput, xmodmap and xdotool, with the timeout of every call."""
 
     def __init__(self):
         self.state = QUERY_STATE
         self.xmodmap = XMODMAP_PM
+        self.listing = LISTING
+        self.physical = {}  # device id → keys down there, as query-state shows them
         self.calls = []
         self.hang = ()
 
@@ -59,8 +68,12 @@ class X:
         self.calls.append((cmd, kw.get("timeout")))
         if cmd[0] in self.hang:
             raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
-        if cmd[0] == "xinput":
+        if cmd[:2] == ["xinput", "--list"]:
+            return self.listing.encode()
+        if cmd[0] == "xinput" and cmd[2] == modifiers.XTEST_KEYBOARD:
             return self.state.encode()
+        if cmd[0] == "xinput":
+            return self.physical.get(cmd[2], "1 class :\nKeyClass\n").encode()
         if cmd[0] == "xmodmap":
             return self.xmodmap.encode()
         raise AssertionError(cmd)
@@ -93,11 +106,44 @@ def test_a_stuck_alt_is_released_and_logged(x, capsys):
     assert "[keys] released stuck modifier Alt_L (keycode 64)" in capsys.readouterr().out
 
 
-def test_only_the_xtest_keyboard_is_read(x):
-    """A key the user holds is on the physical keyboard: never released."""
+def test_the_xtest_keyboard_is_read_first(x):
     t.release_stuck_modifiers()
     queried = [cmd for cmd, _ in x.calls if cmd[0] == "xinput"]
-    assert queried == [["xinput", "--query-state", "Virtual core XTEST keyboard"]]
+    assert queried == [
+        ["xinput", "--query-state", "Virtual core XTEST keyboard"],
+        ["xinput", "--list", "--short"],
+        ["xinput", "--query-state", "13"],  # the physical keyboard, not XTEST (5)
+    ]
+
+
+def test_a_modifier_the_user_holds_stays_down(x, capsys):
+    """Claude review: --clearmodifiers presses a held Alt back on XTEST;
+    while the finger is still on it, the other keyboard has it down too."""
+    x.physical = {"13": "1 class :\nKeyClass\n\tkey[64]=down\n"}
+    t.release_stuck_modifiers()
+    assert x.keyups() == []
+    assert "released" not in capsys.readouterr().out
+
+
+def test_only_the_modifiers_the_user_lets_go_are_released(x):
+    x.state = QUERY_STATE + "\tkey[37]=down\n"  # Alt_L and Control_L on XTEST
+    x.physical = {"13": "1 class :\nKeyClass\n\tkey[37]=down\n"}  # Ctrl held
+    t.release_stuck_modifiers()
+    assert x.keyups() == [["xdotool", "keyup", "64"]]
+
+
+def test_a_keyboard_that_cannot_be_read_holds_nothing(x, monkeypatch):
+    x.physical = {"13": None}
+    real = x.check_output
+
+    def check_output(cmd, **kw):
+        if cmd[-1] == "13":
+            raise subprocess.CalledProcessError(1, cmd)
+        return real(cmd, **kw)
+
+    monkeypatch.setattr(t.subprocess, "check_output", check_output)
+    t.release_stuck_modifiers()
+    assert x.keyups() == [["xdotool", "keyup", "64"]]
 
 
 def test_nothing_down_releases_nothing(x):

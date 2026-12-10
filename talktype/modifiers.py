@@ -3,13 +3,13 @@
 In #151 Alt stayed down on "Virtual core XTEST keyboard" after
 dictations, so every key the user pressed arrived as Alt+key (Meta in
 Emacs) and the desktop looked frozen. xdotool --clearmodifiers releases
-the modifiers held when it starts and presses them again when it ends;
-whatever left one down, a key the user holds physically is on another
-device. So only the XTEST device is read, and what is down there is
-nobody's finger.
+the modifiers held when it starts and presses them again, on XTEST, when
+it ends: a modifier the user let go of meanwhile stays down there. Keys
+the user's fingers hold are down on the other keyboards too, so a
+modifier is released only if no other keyboard has it down.
 
-Parses the output of `xinput --query-state` and `xmodmap -pm`; runs
-neither.
+Parses the output of `xinput --query-state`, `xinput --list --short` and
+`xmodmap -pm`; runs none of them.
 """
 
 import re
@@ -55,3 +55,17 @@ def keys_down(query_state: str) -> set[int]:
 def stuck(down: set[int], modifiers: dict[int, str]) -> list[tuple[int, str]]:
     """The modifiers among the keys down, as (keycode, name), by keycode."""
     return [(code, modifiers[code]) for code in sorted(down) if code in modifiers]
+
+
+def other_keyboards(listing: str) -> list[str]:
+    """The ids of the slave keyboards in `xinput --list --short`, but the
+    XTEST one: the devices the user's own keys come from.
+
+    Lines look like `    ↳ AT Translated Set 2 keyboard  id=13  [slave  keyboard (3)]`.
+    """
+    ids = []
+    for line in listing.splitlines():
+        match = re.match(r"^\W*(.+?)\s+id=(\d+)\s+\[slave\s+keyboard", line)
+        if match and match.group(1) != XTEST_KEYBOARD:
+            ids.append(match.group(2))
+    return ids
