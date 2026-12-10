@@ -1549,6 +1549,7 @@ def transcribe_elevenlabs(url: str, wav_buffer: io.BytesIO, kind: str = "final")
         raise RuntimeError(f"refusing to send the API key over plain http to {redacted(url)}; use https")
     try:
         auth = api_key.auth(header="xi-api-key")  # as auth, not a header: see ApiKey.auth
+        key = api_key.get()  # for redacting the answer, below
     except apikey.ApiKeyError as e:
         raise RuntimeError(f"API key: {e}") from None
     files = {"file": ("audio.wav", wav_buffer, "audio/wav")}
@@ -1563,7 +1564,7 @@ def transcribe_elevenlabs(url: str, wav_buffer: io.BytesIO, kind: str = "final")
         raise RuntimeError(f"API refused the key (HTTP {resp.status_code}) from {api_key.describe()}")
     if resp.status_code >= 300:
         # ElevenLabs says why (quota, a refused setting) in `detail`.
-        reason = elevenlabs.error_message(resp.text.replace(api_key.get(), "[redacted]"))
+        reason = elevenlabs.error_message(resp.text.replace(key, "[redacted]") if key else resp.text)
         raise RuntimeError(
             f"API at {redacted(url)} answered HTTP {resp.status_code}" + (f": {reason}" if reason else "")
         )

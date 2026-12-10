@@ -39,6 +39,7 @@ def test_the_stream_url_carries_the_settings():
         "model_id": "scribe_v2_realtime",
         "audio_format": "pcm_16000",
         "commit_strategy": "vad",
+        "include_timestamps": "false",
         "vad_silence_threshold_secs": "1.0",
         "language_code": "en",
     }
@@ -61,8 +62,10 @@ def test_the_url_may_change_the_defaults_but_not_the_audio_format():
         e.DEFAULT_URL
         + "?vad_silence_threshold_secs=0.5&audio_format=ulaw_8000&commit_strategy=manual"
         + "&model_id=x&language_code=fr&keyterms=old&vad_threshold=0.3"
+        + "&include_timestamps=true"
     )
     got = query(e.stream_url(base, "scribe_v3_live", "de", ["new"]))
+    assert dict(got)["include_timestamps"] == "false"
     assert dict(got)["vad_silence_threshold_secs"] == "0.5"
     assert ("vad_threshold", "0.3") in got
     assert dict(got)["audio_format"] == "pcm_16000"
@@ -70,7 +73,7 @@ def test_the_url_may_change_the_defaults_but_not_the_audio_format():
     assert dict(got)["model_id"] == "scribe_v3_live"
     assert dict(got)["language_code"] == "de"
     assert [v for k, v in got if k == "keyterms"] == ["new"]
-    for key in ("audio_format", "commit_strategy", "model_id", "language_code"):
+    for key in ("audio_format", "commit_strategy", "include_timestamps", "model_id", "language_code"):
         assert [k for k, _ in got].count(key) == 1, key
 
 

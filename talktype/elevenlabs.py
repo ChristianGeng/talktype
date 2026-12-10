@@ -58,7 +58,9 @@ BATCH_KEYTERM_CHARS = 50
 BATCH_KEYTERM_WORDS = 5
 # Fixed by how TalkType sends the audio and reads the answer: a URL's own
 # value for these is replaced.
-FIXED = {"audio_format": "pcm_16000", "commit_strategy": "vad"}
+# include_timestamps off: with it, committed transcripts come as another
+# message type, committed_transcript_with_timestamps.
+FIXED = {"audio_format": "pcm_16000", "commit_strategy": "vad", "include_timestamps": "false"}
 # Defaults a URL may set otherwise (say, vad_silence_threshold_secs=0.5 in
 # elevenlabs_realtime_url). A second without speech commits a segment, as
 # long as the pause after which the other engines release a held number;

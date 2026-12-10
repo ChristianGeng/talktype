@@ -1457,7 +1457,7 @@ transcription:
   part: `en` for `en-GB`; without one ElevenLabs detects it), the audio
   format (`pcm_16000`, as recorded, every 50 ms as base64 in JSON, at most
   a second per message), commits by the server's voice activity detection
-  (`commit_strategy=vad`), and `vad_silence_threshold_secs=1.0`, which a
+  (`commit_strategy=vad`), no word timestamps (`include_timestamps=false`), and `vad_silence_threshold_secs=1.0`, which a
   query in `elevenlabs_realtime_url` may set otherwise
   (`wss://api.elevenlabs.io/v1/speech-to-text/realtime?vad_silence_threshold_secs=0.5`,
   say). `entity_redaction` and `transcript_edit` there are a config
