@@ -3922,20 +3922,43 @@ class _WindowsLock:
 LOCK_FILE = Path.home() / ".cache" / "talktype" / "talktype.lock"
 
 
-def acquire_instance_lock(lock_file=None):
+def runtime_lock_file() -> Path | None:
+    """Where the lock goes when LOCK_FILE can't be opened (#120):
+    talktype.lock in $XDG_RUNTIME_DIR, the user's own tmpfs. None
+    without one."""
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    return Path(runtime) / "talktype.lock" if runtime else None
+
+
+def open_lock_file(lock_file: Path):
+    """lock_file opened for the lock, its directory made first."""
+    lock_file.parent.mkdir(parents=True, exist_ok=True)
+    # Not 'w': that would empty the running instance's PID before the
+    # lock is even tried, and the refusal could no longer name it.
+    return open(lock_file, 'a+', errors='replace')
+
+
+def acquire_instance_lock(lock_file=None, fallback=None):
     """Ensure only one instance of TalkType runs at a time.
 
-    lock_file defaults to LOCK_FILE. On Windows a named mutex decides and
-    the file only holds the PID, so another path does not make another lock.
+    lock_file defaults to LOCK_FILE, and then fallback to
+    runtime_lock_file(): a lock file that can't be opened (the cache
+    directory is a file, or read-only) is replaced by fallback, with a
+    warning, so TalkType still starts (#120); without one, or if that
+    fails too, it exits with a one-line message. On Windows a named mutex
+    decides and the file only holds the PID, so another path does not make
+    another lock, and a file that can't be written doesn't stop the start.
     """
-    lock_file = Path(lock_file or LOCK_FILE)
-    try:
-        lock_file.parent.mkdir(parents=True, exist_ok=True)
-    except OSError as e:
-        print(f"Cannot open the lock file {lock_file}: {e.strerror}")
-        sys.exit(1)
+    if lock_file is None:
+        lock_file = LOCK_FILE
+        fallback = runtime_lock_file() if fallback is None else fallback
+    lock_file = Path(lock_file)
 
     if SYSTEM == "Windows":
+        try:
+            lock_file.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass  # the mutex is the lock; the PID is only shown
         import ctypes
         handle = ctypes.windll.kernel32.CreateMutexW(None, True, "TalkTypeSingleInstance")
         if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
@@ -3955,13 +3978,22 @@ def acquire_instance_lock(lock_file=None):
         return _WindowsLock(handle)
     else:
         import fcntl
-        # Not 'w': that would empty the running instance's PID before the
-        # lock is even tried, and the refusal could no longer name it.
         try:
-            lock_fd = open(lock_file, 'a+', errors='replace')
+            lock_fd = open_lock_file(lock_file)
         except OSError as e:
-            print(f"Cannot open the lock file {lock_file}: {e.strerror}")
-            sys.exit(1)
+            if fallback is None or Path(fallback) == lock_file:
+                print(f"Cannot open the lock file {lock_file}: {e.strerror}")
+                sys.exit(1)
+            # Every instance falls back alike, so they still exclude each
+            # other as long as the cache stays unusable.
+            print(f"⚠️  Cannot open the lock file {lock_file}: {e.strerror};"
+                  f" locking {fallback} instead")
+            lock_file = Path(fallback)
+            try:
+                lock_fd = open_lock_file(lock_file)
+            except OSError as e:
+                print(f"Cannot open the lock file {lock_file}: {e.strerror}")
+                sys.exit(1)
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

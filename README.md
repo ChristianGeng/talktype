@@ -262,6 +262,14 @@ last `history.limit` texts, cut back to them once it holds half as many
 again. A limit of 0 keeps every text; so does one that is no whole number
 (`0.5`, `.inf`), with a warning at start, so a typo never deletes any.
 
+If `~/.cache/talktype` can't be used (it is a file, or `~/.cache` is
+read-only), TalkType still starts, with a warning: the lock that keeps a
+second TalkType from starting moves to `$XDG_RUNTIME_DIR/talktype.lock`,
+and the history keeps only the last text, in memory, so the re-paste key
+still works; nothing is kept for retry or counted in the usage file.
+Without `$XDG_RUNTIME_DIR`, or if that can't be used either, it exits
+with `Cannot open the lock file …`.
+
 The undo key (`hotkeys.undo`, or `--undo-hotkey`) removes the last
 dictation, for when it came out wrong and you would rather say it again.
 It works only while TalkType is idle, once per dictation (a second press
