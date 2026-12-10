@@ -2388,6 +2388,9 @@ def emacsclient(
     except (OSError, subprocess.TimeoutExpired):
         return None
     finally:
+        # Also after a timeout: Emacs may still be busy and run the request
+        # later. Without the file that request fails (file missing) instead
+        # of inserting text the user has stopped waiting for.
         remove_files(files)
 
 
@@ -2399,21 +2402,42 @@ def remove_files(paths):
             pass
 
 
+def _private(directory: Path) -> bool:
+    info = directory.lstat()
+    return stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077
+
+
+_fallback_dir: Path | None = None  # this process's own, when the fixed name is taken
+
+
 def emacs_text_dir() -> Path:
     """A directory only the user can use, for the text sent to Emacs (#158):
-    talktype in $XDG_RUNTIME_DIR, else talktype-<uid> in the temporary
-    directory. Raises OSError if it is not the user's own and closed to
-    others (as emacssocket checks for sockets)."""
+    talktype in $XDG_RUNTIME_DIR (an absolute path), else talktype-<uid> in
+    the temporary directory; if that name is taken by something that is not
+    the user's private directory (another user can reserve it in a shared
+    /tmp), a fresh mkdtemp directory for this process. Raises OSError where
+    there are no user IDs to check (Windows), or if the runtime directory's
+    is not private."""
+    global _fallback_dir
+    if not hasattr(os, "getuid"):
+        raise OSError("the emacs route's private files are not supported on this platform")
     runtime = os.environ.get("XDG_RUNTIME_DIR")
     if runtime and Path(runtime).is_absolute():
         directory = Path(runtime) / "talktype"
-    else:
-        directory = Path(tempfile.gettempdir()) / f"talktype-{os.getuid()}"
-    directory.mkdir(mode=0o700, exist_ok=True)
-    info = directory.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise OSError(f"{directory} is not a private directory of the user")
-    return directory
+        directory.mkdir(mode=0o700, exist_ok=True)
+        if not _private(directory):
+            raise OSError(f"{directory} is not a private directory of the user")
+        return directory
+    directory = Path(tempfile.gettempdir()) / f"talktype-{os.getuid()}"
+    try:
+        directory.mkdir(mode=0o700, exist_ok=True)
+        if _private(directory):
+            return directory
+    except FileExistsError:  # a file or a dangling link in the name
+        pass
+    if _fallback_dir is None or not _fallback_dir.is_dir() or not _private(_fallback_dir):
+        _fallback_dir = Path(tempfile.mkdtemp(prefix="talktype-"))  # mode 0700
+    return _fallback_dir
 
 
 def emacs_text(text: str, files: list) -> str:
@@ -2442,11 +2466,18 @@ def emacs_texts(build, *texts: str):
 
 
 def emacs_call(function: str, *args: str) -> bool:
-    """Call a talktype.el function with string arguments; True if it succeeded."""
+    """Call a talktype.el function with string arguments; True if it succeeded.
+
+    talktype-begin is asked in the same call whether the loaded talktype.el
+    has talktype-read-file (see emacs_begin()), else EmacsNotWritten."""
     expr, files = emacs_texts(lambda *a: "(" + " ".join([function, *a]) + ")", *args)
     if expr is None:
         return False
-    done = emacsclient(expr, files=files)
+    if function == "talktype-begin":
+        done = emacsclient(f"(if (fboundp 'talktype-read-file) {expr} 'outdated)", capture=True, files=files)
+        outdated_check(done)
+    else:
+        done = emacsclient(expr, files=files)
     return done is not None and done.returncode == 0
 
 
@@ -2693,23 +2724,41 @@ def emacs_route() -> str | None:
 emacs_frame: str | None = None
 
 
+OUTDATED_TALKTYPE_EL = (
+    "the talktype.el loaded in Emacs is older than TalkType (no talktype-read-file): "
+    "update talktype.el and reload it (M-x load-file, or restart Emacs); "
+    "nothing written, the text is in the history"
+)
+
+
+def outdated_check(done):
+    """EmacsNotWritten if the answer to a guarded talktype-begin says the
+    loaded talktype.el is too old to read the text files (#158)."""
+    if done is not None and done.returncode == 0 and (getattr(done, "stdout", None) or b"").strip() == b"outdated":
+        raise EmacsNotWritten(OUTDATED_TALKTYPE_EL, "Update and reload talktype.el; the text is in the history")
+
+
 def emacs_begin() -> bool:
     """talktype-begin in emacs_frame (when the server has a frame with that
     outer-window-id), else in the server's selected window; True if it
-    succeeded."""
+    succeeded. An Emacs whose talktype.el has no talktype-read-file
+    (TalkType upgraded, Emacs not) is asked first, in the same call, and
+    opens nothing: EmacsNotWritten, since no text would reach it (#158)."""
     if not emacs_frame:
         return emacs_call("talktype-begin")
-    expr = (
+    begin = (
         "(let (frame) (dolist (f (frame-list)) "
         f"(when (equal (frame-parameter f 'outer-window-id) {lisp_string(emacs_frame)}) "
         "(setq frame f))) "
         "(if frame (progn (with-selected-frame frame (talktype-begin)) 'frame) "
         "(talktype-begin) 'selected))"
     )
-    done = emacsclient(expr, capture=True)
+    done = emacsclient(f"(if (fboundp 'talktype-read-file) {begin} 'outdated)", capture=True)
     if done is None or done.returncode != 0:
         return False
-    if (done.stdout or b"").strip() == b"selected":
+    outdated_check(done)
+    answer = (done.stdout or b"").strip()
+    if answer == b"selected":
         # A toolkit or window manager whose X window isn't the frame's
         # outer-window-id: the dictation is where Emacs's focus is.
         log_stream(f"no Emacs frame has the window {emacs_frame}; writing in the selected one")
@@ -3153,7 +3202,12 @@ class StreamingSession:
             self.clipboard = save_clipboard(self.route)
             note = ""
             if self.route == "emacs":
-                self.emacs_open = emacs_begin()
+                try:
+                    self.emacs_open = emacs_begin()
+                except EmacsNotWritten as error:
+                    self.emacs_open = False
+                    log_stream(str(error))
+                    show_status("⚠️ EMACS", error.detail)
                 if not self.emacs_open:
                     # Emacs refused (read-only buffer, minibuffer, isearch) or
                     # talktype.el is not loaded; typing keys there would run

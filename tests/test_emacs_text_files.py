@@ -130,3 +130,86 @@ def test_a_file_per_chunk_does_not_slow_the_stream(runs):
         t.emacs_tail(" some settled words of a chunk", "and an unsettled tail")
     per_call = (time.perf_counter() - start) / 200
     assert per_call < 0.005, f"{per_call * 1000:.2f} ms per call"
+
+
+def test_an_older_talktype_el_opens_nothing(monkeypatch, runs):
+    """#158, mixed versions: the begin call asks fboundp talktype-read-file
+    in the same call; an Emacs without it answers outdated and gets no text."""
+    seen = []
+
+    def run(cmd, **kw):
+        seen.append(cmd)
+        return SimpleNamespace(returncode=0, stdout=b"outdated", stderr=b"")
+
+    monkeypatch.setattr(t.subprocess, "run", run)
+    for frame in (None, "0x1"):
+        monkeypatch.setattr(t, "emacs_frame", frame)
+        with pytest.raises(t.EmacsNotWritten, match="update talktype.el and reload it") as caught:
+            t.emacs_begin()
+        assert "reload talktype.el" in caught.value.detail
+    assert all("(fboundp 'talktype-read-file)" in cmd[-1] for cmd in seen) and len(seen) == 2
+    assert not any("outdated" in " ".join(cmd) and "write" in " ".join(cmd) for cmd in seen)
+
+
+def test_write_text_keeps_the_text_for_an_older_talktype_el(monkeypatch, runs):
+    monkeypatch.setattr(t, "emacs_frame", None)
+    monkeypatch.setattr(t, "target_window", b"0x1")
+    monkeypatch.setattr(t, "check_target", lambda: None)
+    monkeypatch.setattr(t, "window_is_kitty", lambda w: False)
+    monkeypatch.setattr(t, "emacs_route", lambda: "emacs")
+    monkeypatch.setattr(t, "window_label", lambda w: "test")
+    monkeypatch.setattr(t, "paste_text", lambda text: pytest.fail("pasted"))
+    monkeypatch.setattr(
+        t.subprocess, "run", lambda cmd, **kw: SimpleNamespace(returncode=0, stdout=b"outdated", stderr=b"")
+    )
+    with pytest.raises(t.EmacsNotWritten):
+        t.write_text("hello")
+    assert [c for c in runs] == []
+
+
+def test_without_os_getuid_nothing_is_sent(monkeypatch, runs, runtime):
+    """Windows has no os.getuid: refused like a directory that isn't private,
+    not an AttributeError in the middle of a stream."""
+    monkeypatch.delattr(t.os, "getuid")
+    lines = []
+    monkeypatch.setattr(t, "log_stream", lines.append)
+    assert t.emacs_call("talktype-append", "text") is False
+    assert t.emacs_tail("text", "tail") is False
+    assert t.emacs_undo_last("text")[0] == "failed"
+    assert runs == []
+    assert any("not supported on this platform" in line for line in lines)
+
+
+@pytest.fixture
+def tmp_only(monkeypatch, tmp_path, runs):
+    monkeypatch.delenv("XDG_RUNTIME_DIR")
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    monkeypatch.setattr(t.tempfile, "gettempdir", lambda: str(shared))
+    monkeypatch.setattr(t, "_fallback_dir", None)
+    return shared
+
+
+@pytest.mark.parametrize("taken", ["open directory", "file", "link"])
+def test_a_taken_name_in_tmp_gets_a_fresh_private_directory(monkeypatch, tmp_only, runs, taken):
+    name = tmp_only / f"talktype-{os.getuid()}"
+    if taken == "open directory":
+        name.mkdir()
+        name.chmod(0o755)  # another user's, or open to all: not private
+    elif taken == "file":
+        name.write_text("reserved")
+    else:
+        name.symlink_to(tmp_only / "nowhere")
+    assert t.emacs_call("talktype-append", "text")
+    directory = t.emacs_text_dir()
+    assert directory != name and directory.parent == tmp_only
+    assert directory.name.startswith("talktype-")
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+    assert t.emacs_text_dir() == directory  # the same one for the whole run
+    assert str(directory) in runs[0][0][-1]
+
+
+def test_a_relative_runtime_directory_is_ignored(monkeypatch, tmp_path, runs):
+    monkeypatch.setattr(t.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "relative/run")
+    assert t.emacs_text_dir() == tmp_path / f"talktype-{os.getuid()}"

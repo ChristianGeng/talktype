@@ -547,6 +547,27 @@ def test_the_text_is_not_in_emacsclients_arguments(monkeypatch, server, tmp_path
     assert buffer_text(server, tmp_path) == ""
 
 
+def test_an_older_talktype_el_opens_nothing_and_the_text_stays_in_history(monkeypatch, server, tmp_path, capsys):
+    """#158, mixed versions: TalkType upgraded, Emacs still has the talktype.el
+    without talktype-read-file. No region is opened and no text goes in argv."""
+    use(monkeypatch, server)
+    monkeypatch.setattr(t, "paste_text", lambda text, **kw: pytest.fail("pasted"))
+    open_buffer(server, "x")
+    eval_in(server, "(fmakunbound (quote talktype-read-file))")
+    argvs = []
+    real = subprocess.run
+    monkeypatch.setattr(t.subprocess, "run", lambda cmd, **kw: argvs.append(cmd) or real(cmd, **kw))
+    with pytest.raises(t.EmacsNotWritten, match="update talktype.el"):
+        t.emacs_begin()
+    session = dictate(server, [" eins"])
+    assert session.route == "none"
+    assert "update talktype.el" in capsys.readouterr().out
+    assert buffer_text(server, tmp_path) == "x"
+    assert not [a for a in argvs if "eins" in " ".join(a)]
+    done = eval_in(server, "(and (boundp 'talktype--overlay) talktype--overlay t)")
+    assert done.stdout.strip() in (b"t", b"nil"), done.stderr
+
+
 @pytest.fixture(autouse=True)
 def readable_emacs_text():
     """Here the real files are read, by a real Emacs (conftest.py's fixture

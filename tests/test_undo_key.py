@@ -22,6 +22,8 @@ from pynput import keyboard
 
 import talktype.app as t
 
+GUARDED_BEGIN = "(if (fboundp 'talktype-read-file) (talktype-begin) 'outdated)"
+
 SOCKET = "unix:@kitty"
 X_WINDOW = b"4711"
 UNDO_KEY = keyboard.Key.pause
@@ -189,7 +191,7 @@ def test_emacs_undo_calls_talktype_undo_last(monkeypatch, env, capsys):
     dictate(monkeypatch, "emacs", [" eins"])
     press_undo()
     evals = [c[-1] for c in calls(env.emacs)]
-    assert evals[:3] == ["(talktype-begin)", '(talktype-append " eins")', "(talktype-end)"]
+    assert evals[:3] == [GUARDED_BEGIN, '(talktype-append " eins")', "(talktype-end)"]
     assert len(evals) == 4 and '(talktype-undo-last " eins")' in evals[3]
     assert "[undo] emacs: removed" in capsys.readouterr().out
 

@@ -1636,7 +1636,21 @@ the final text and what the undo key checks) goes into a file only you can
 read, in `$XDG_RUNTIME_DIR/talktype` (else `talktype-<uid>` in the
 temporary directory), and `talktype-read-file` reads and deletes it. If
 that directory is not yours alone, nothing is sent and the text stays in
-the history.
+the history. A relative `$XDG_RUNTIME_DIR` is ignored. If the temporary
+directory's `talktype-<uid>` name is taken by something that is not your
+private directory (another user can reserve it in a shared `/tmp`),
+TalkType makes a fresh `talktype-…` directory there for the run. On
+Windows, which has no user IDs to check, the emacs route's private files
+are not supported: nothing is sent, the text stays in the history and the
+log says so.
+
+The Emacs server must be able to read that directory: the same user, on
+the same filesystem, so not an Emacs in a container or flatpak. And
+`talktype.el` must be as new as TalkType: with an older one loaded (after
+`uv tool install --force` upgraded only the command), TalkType opens no
+dictation, logs and shows "update and reload talktype.el", and the text
+stays in the history. Update the file and reload it (`M-x load-file`, or
+restart Emacs).
 
 The evil state and the mark stay as they are, and point moves along only if
 it was at the end of the dictation. Selecting another buffer meanwhile does
