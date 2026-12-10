@@ -79,7 +79,7 @@ def terminal(monkeypatch, events):
     monkeypatch.setattr(t, "SYSTEM", "Linux")
     monkeypatch.setattr(t, "target_window", b"0x1")
     monkeypatch.setattr(t, "active_window", lambda: t.target_window)
-    monkeypatch.setattr(t, "emacs_targeted", lambda: False)
+    monkeypatch.setattr(t, "emacs_route", lambda: None)
     monkeypatch.setattr(t, "window_is_kitty", lambda w: False)
     monkeypatch.setattr(
         t, "window_classes", lambda w: ("gnome-terminal-server", "gnome-terminal")
@@ -155,12 +155,12 @@ def test_terminal_paste_needs_an_exact_wm_class(terminal, monkeypatch, xprop, ro
 
 def test_emacs_mode_keeps_its_route(terminal, monkeypatch):
     t.config.stream_output = "emacs"
-    monkeypatch.setattr(t, "emacs_server_pid", lambda: 42)
+    monkeypatch.setattr(t, "emacs_server_pid", lambda socket=None: 42)
     assert t.choose_route() == "emacs"
 
 
 def test_auto_picks_emacs_before_terminal_paste(terminal, monkeypatch):
-    monkeypatch.setattr(t, "emacs_targeted", lambda: True)
+    monkeypatch.setattr(t, "emacs_route", lambda: "emacs")
     assert t.choose_route() == "emacs"
 
 

@@ -46,6 +46,8 @@ def use(monkeypatch, output, emacs_socket=None):
         minimal=True,
     )
     monkeypatch.setattr(t, "config", config, raising=False)
+    monkeypatch.setattr(t, "process_environ", lambda pid: {})
+    monkeypatch.setattr(t, "process_cwd", lambda pid: None)
 
 
 @pytest.mark.parametrize(
@@ -119,8 +121,8 @@ def emacs_client(pid=None, cmdline=("emacs", "-nw")):
         # GUI Emacs frames: WM_CLASS "emacs", "Emacs".
         ("auto", "emacs", 100, [], 100, "emacs"),
         ("auto", "emacs", None, [], 100, "emacs"),
-        ("auto", "emacs", 200, [], 100, "type-or-paste"),  # another Emacs
-        ("auto", "emacs", 100, [], None, "type-or-paste"),  # no server
+        ("auto", "emacs", 200, [], 100, "none"),  # another Emacs: never keys (#151)
+        ("auto", "emacs", 100, [], None, "none"),  # no server: never keys (#151)
         # emacs -nw or emacsclient -nw in kitty.
         ("auto", "kitty", 1, [emacs_client(100)], 100, "emacs"),
         ("auto", "kitty", 1, [emacs_client(300, ["emacsclient", "-nw"])], 100, "emacs"),
@@ -139,7 +141,7 @@ def emacs_client(pid=None, cmdline=("emacs", "-nw")):
             1,
             [emacs_client(300, ["emacsclient", "-s", "work", "-nw"])],
             100,
-            "kitty",
+            "none",  # emacs -nw in kitty without its server: no keys (#151)
         ),
         (
             "auto",
@@ -147,10 +149,10 @@ def emacs_client(pid=None, cmdline=("emacs", "-nw")):
             1,
             [emacs_client(300, ["emacsclient", "-f", "~/.emacs.d/server/tcp", "-nw"])],
             100,
-            "kitty",
+            "none",
         ),
-        ("auto", "kitty", 1, [emacs_client(200)], 100, "kitty"),  # own Emacs
-        ("auto", "kitty", 1, [emacs_client(200)], None, "kitty"),  # no server
+        ("auto", "kitty", 1, [emacs_client(200)], 100, "none"),  # own Emacs, no server
+        ("auto", "kitty", 1, [emacs_client(200)], None, "none"),  # no server
         ("auto", "kitty", 1, [emacs_client(5, ["zsh"])], 100, "kitty"),
         ("auto", "firefox", 1, [], 100, "type-or-paste"),
         # Asked for emacs: whenever a server answers.
@@ -172,7 +174,7 @@ def test_choose_route_with_emacs(
     monkeypatch.setattr(t, "kitty_reachable", lambda: True)
     monkeypatch.setattr(t, "window_pid", lambda w: window_pid)
     monkeypatch.setattr(t, "kitty_foreground_processes", lambda: kitty_procs)
-    monkeypatch.setattr(t, "emacs_server_pid", lambda: server)
+    monkeypatch.setattr(t, "emacs_server_pid", lambda socket=None: server)
     assert t.choose_route() == route
 
 
@@ -181,27 +183,31 @@ def test_choose_route_with_emacs(
     [
         (None, ["emacsclient", "-nw"], "emacs"),
         (None, ["emacsclient", "-s", "server", "-nw"], "emacs"),
-        (None, ["emacsclient", "-s", "work", "-nw"], "kitty"),
-        ("work", ["emacsclient", "-nw"], "kitty"),
+        (None, ["emacsclient", "-s", "work", "-nw"], "none"),
+        ("work", ["emacsclient", "-nw"], "none"),
         ("work", ["emacsclient", "-s", "work", "-nw"], "emacs"),
         ("work", ["emacsclient", "-swork", "-nw"], "emacs"),
         ("work", ["emacsclient", "--socket-name=work", "-t"], "emacs"),
         ("work", ["emacsclient", "--socket-name", "/run/user/1000/emacs/work", "-t"], "emacs"),
         ("/run/user/1000/emacs/work", ["emacsclient", "-s", "work", "-nw"], "emacs"),
-        ("work", ["emacsclient", "-s", "play", "-nw"], "kitty"),
+        ("work", ["emacsclient", "-s", "play", "-nw"], "none"),
+        # A path elsewhere with the same name is another server (Devin Review).
+        ("work", ["emacsclient", "-s", "/custom/emacs/work", "-nw"], "none"),
     ],
 )
 def test_emacsclient_in_kitty_must_use_our_socket(
     monkeypatch, recorded, ours, cmdline, route
 ):
     use(monkeypatch, "auto", emacs_socket=ours)
+    # Names resolve in the runtime directory, as emacsclient resolves them.
+    monkeypatch.setattr(t, "emacs_socket_dirs", lambda: ["/run/user/1000/emacs"])
     monkeypatch.setattr(t, "window_is_emacs", lambda w: False)
     monkeypatch.setattr(t, "window_is_kitty", lambda w: True)
     monkeypatch.setattr(t, "kitty_reachable", lambda: True)
     monkeypatch.setattr(
         t, "kitty_foreground_processes", lambda: [emacs_client(300, cmdline)]
     )
-    monkeypatch.setattr(t, "emacs_server_pid", lambda: 100)
+    monkeypatch.setattr(t, "emacs_server_pid", lambda socket=None: 100)
     assert t.choose_route() == route
 
 

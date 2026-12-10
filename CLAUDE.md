@@ -81,7 +81,20 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
   container), install `pulseaudio` and run
   `pulseaudio --start --exit-idle-time=-1` before the commands above.
 - With `emacs` and `emacsclient` installed, `tests/test_emacs_e2e.py` runs
-  the emacs route against a throwaway headless Emacs server.
+  the emacs route against throwaway headless Emacs servers, also daemons
+  on a named socket (`--fg-daemon=doom`) found through
+  `EMACS_SOCKET_NAME` and through a runtime directory of the test's own.
+- No test reaches the developer's own Emacs, keyboard or speakers
+  (`tests/conftest.py`, autouse): `EMACS_SOCKET_NAME` is removed,
+  `t.emacs_socket_dirs` points into the test's tmp directory, `t.XINPUT`
+  is None (no stuck-modifier check; tests of it set it again), and
+  sounddevice's `play` records instead of playing (the fixture
+  `no_sound_on_the_desk` returns the calls), `wait` does nothing and
+  `OutputStream` raises. xvfb-run isolates the display, not the sound
+  server: before this, the suite's beeps reached the developer's
+  headset. `tests/test_no_real_sound.py` fails if that fixture goes.
+  A test needing a real X server for keys starts its own Xvfb
+  (`tests/test_stuck_modifiers.py`), never the desktop's display.
 - With `sakura`, `xdotool`, `xclip` and `xprop` installed, `tests/test_terminal_paste_e2e.py`
   pastes streamed chunks into a real VTE terminal on the test's display.
 - Both e2e modules skip when a tool is missing. CI sets
@@ -143,8 +156,8 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
   Keep logic that can be tested without audio or X11 in its own module in
   `talktype/`, as
   `apikey.py`, `engines.py`, `capabilities.py`, `comparison.py`, `balance.py`, `usage.py`, `profiles.py`, `profile_cli.py`, `language.py`, `streaming.py`, `numerals.py`,
-  `replacements.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py`, `elevenlabs.py` and
-  `wizard_config.py` do.
+  `replacements.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py`, `elevenlabs.py`, `emacssocket.py`,
+  `modifiers.py` and `wizard_config.py` do.
 - `requirements.txt` is the older all-in-one list: the core dependencies
   from `[project] dependencies` (platform markers included) plus the
   `local`, `realtime` and `server` extras, unconditionally. When a dependency changes
@@ -325,6 +338,38 @@ loads neither pynput, sounddevice nor X11
   (`hotkey_name`, X keysym names such as `XF86Tools`) and their labels;
   shared by `talktype/app.py` and `setup_wizard.py`, so the wizard can name a
   key without importing the app.
+- **`talktype/emacssocket.py`** — which Emacs server sockets to try
+  (#151): `socket_dirs` (`$XDG_RUNTIME_DIR/emacs`, `$TMPDIR/emacs<uid>`),
+  `sockets_in` ("server" first; only the user's sockets in a directory
+  that is the user's and closed to others, as emacsclient checks),
+  `candidates` (the config's `emacs_socket` alone, else
+  `EMACS_SOCKET_NAME`, then the sockets found, each socket file once by
+  `resolve`; `[None]`, emacsclient's default, if none), `name` (for
+  logs), `client_socket` (an emacsclient's `-s`, else its own
+  `EMACS_SOCKET_NAME`, as given), `client_dirs` and `client_path` (that
+  socket seen from the client: its environment's socket directories, a
+  relative path from its cwd; `client_socket_file()` in `talktype/app.py`
+  reads both from /proc) and `resolve` (the socket file a name or path
+  means, for comparing). In
+  `talktype/app.py`, `emacs_route()` takes the first candidate whose
+  `(emacs-pid)` is the frame's `_NET_WM_PID` (or, in kitty, the
+  `emacs -nw` or the emacsclient's server), sets `emacs_socket_used`,
+  which every later `emacsclient()` call uses, and `emacs_frame` (the
+  recorded GUI frame, where `emacs_begin()` opens the dictation, logging
+  when no frame has that id), and raises `EmacsNotWritten` for an Emacs
+  whose server it doesn't find, clearing both. Otherwise both stay until
+  the next Emacs is found (the undo key needs them). `write_text()` closes
+  the region with `emacs_end()`, retried like a session's `end()`.
+- **`talktype/modifiers.py`** — parses `xinput --query-state`,
+  `xinput --list --short` and `xmodmap -pm` (`keys_down`,
+  `other_keyboards`, `modifier_keys`, `stuck`, `FALLBACK` keycodes).
+  `release_stuck_modifiers()` in `talktype/app.py` runs after every
+  `xdotool type` and `key` (`x_keys()`, also after a timeout) and
+  releases modifiers left down on "Virtual core XTEST keyboard" with
+  `xdotool keyup <keycode>`, except those another keyboard has down too
+  (`held_keys()`: the user still holds them; `--clearmodifiers` pressed
+  them back on XTEST). xinput and xmodmap are optional (`XINPUT`,
+  `XMODMAP`).
 - **`talktype/parakeet.py`** — NVIDIA Parakeet TDT through onnx-asr (extra
   `parakeet`); re-transcribes the recording on each streaming pass.
 - **`talktype/nemotron.py`** — NVIDIA Nemotron streaming through onnxruntime-genai
@@ -453,9 +498,11 @@ State machine: `State.IDLE` → `State.RECORDING` → `State.TRANSCRIBING` →
 `transcription.stream_output` / `--stream-output`, chosen once per
 recording by `choose_route()` and written by `stream_write()`:
 
-- `auto` (default): `emacs` when the focused window is the Emacs that
-  `emacsclient` reaches (a GUI frame of the server, or kitty running
-  `emacsclient -nw` / the server), else `kitty` when the focused kitty
+- `auto` (default): `emacs` when the focused window is an Emacs whose
+  server `emacs_route()` finds (a GUI frame of the server, or kitty running
+  `emacsclient -nw` / the server); an Emacs without one gets `none`, a
+  `⚠️ NO EMACS SERVER` status and a log line naming the sockets tried and
+  `emacs_socket`, never keys (#151). Else `kitty` when the focused kitty
   answers on its socket, else `terminal-paste` in the terminals of
   `PASTE_TERMINALS` (Linux; WM_CLASS compared exactly, not with the
   substrings of `is_terminal_window()`), else keystrokes, pasting only chunks with non-ASCII characters.
@@ -463,7 +510,7 @@ recording by `choose_route()` and written by `stream_write()`:
   answers; no fallback to keys (they would be commands in Emacs).
 - `kitty`: `kitten @ send-text --match id:<window>` into the kitty window
   focused at route choice (`kitty_window()`), for every chunk; falls back
-  to paste.
+  to paste, except into an Emacs frame (emacs or none, as auto).
 - `type`: `xdotool type` keystrokes.
 - `paste`: clipboard and Ctrl+V per chunk.
 - `terminal-paste` (auto only): clipboard and Ctrl+Shift+V per chunk, no
@@ -488,7 +535,15 @@ tail-only update before the route is known chooses it only if it is emacs
 ElevenLabs' partial transcripts. `NemotronSession`, the other
 cloud sessions and the other routes never get one.
 
-The final (non-streamed) text is pasted through the clipboard, with
+The final (non-streamed) text, the re-paste key's and the retry key's go
+through `write_text()`: into an Emacs (`emacs_route()`) by
+`talktype-begin` / `talktype-append` / `talktype-end`, and if its server
+isn't found or Emacs refuses, `EmacsNotWritten` (nothing written, the
+history keeps the text, `report_unpasted(error)` shows why). Every other
+window gets `paste_text()`; the `[paste]` log line names the window's
+WM_CLASS, as the `[stream] route` line does. `paste_text()` itself is
+the clipboard primitive and never looks for Emacs. The pasted text goes
+through the clipboard, with
 Ctrl+Shift+V in terminals and Ctrl+V elsewhere (`is_terminal_window()`).
 Linux uses xdotool / xclip; Windows and macOS use pyautogui. Into the
 `TYPE_TERMINALS` (xterm, urxvt: no Ctrl+Shift+V paste) `paste_now()`

@@ -9,6 +9,7 @@ import argparse
 import os
 import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -34,6 +35,17 @@ import talktype.app as t  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 BUFFER = "dictation"
+
+
+@pytest.fixture(autouse=True)
+def no_emacs_of_the_developer(monkeypatch, tmp_path):
+    """emacsclient without -s looks in $XDG_RUNTIME_DIR/emacs and
+    $TMPDIR/emacs<uid>; here both are empty directories of the test, so
+    no test reaches the Emacs of the desktop running it (#151)."""
+    empty = tmp_path / "no-emacs"
+    empty.mkdir()
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(empty))
+    monkeypatch.setenv("TMPDIR", str(empty))
 
 
 @pytest.fixture
@@ -151,8 +163,10 @@ def test_auto_picks_emacs_for_a_frame_of_the_server(monkeypatch, server):
     monkeypatch.setattr(t, "window_is_emacs", lambda w: True)
     monkeypatch.setattr(t, "window_pid", lambda w: int(eval_in(server, "(emacs-pid)").stdout))
     assert t.choose_route() == "emacs"
+    # Another Emacs's frame: its server isn't found, so nothing goes
+    # there, never keys (#151).
     monkeypatch.setattr(t, "window_pid", lambda w: 1)
-    assert t.choose_route() == "type-or-paste"
+    assert t.choose_route() == "none"
 
 
 def test_read_only_buffer_gets_nothing(monkeypatch, server, tmp_path):
@@ -361,3 +375,147 @@ def test_emacs_reports_a_tail_it_did_not_take(monkeypatch, server, tmp_path):
     assert time.monotonic() - started < 1  # caught in Emacs, not signalled
     assert t.emacs_call("talktype-end")
     assert buffer_text(server, tmp_path) == "x eins drei"
+
+
+# An Emacs started as --fg-daemon=NAME, as the user's Doom (#151): its
+# socket is NAME in $XDG_RUNTIME_DIR/emacs, and TalkType's config names
+# none. A runtime directory of the test's own, with a short path: a Unix
+# socket path has at most 107 bytes.
+@pytest.fixture
+def runtime():
+    path = tempfile.mkdtemp(prefix="tt-run-", dir="/tmp")
+    os.chmod(path, 0o700)
+    yield path
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def start_daemon(runtime, name):
+    """emacs --fg-daemon=name with XDG_RUNTIME_DIR=runtime; (process, socket path)."""
+    env = {**os.environ, "LC_ALL": "C", "LANG": "C", "XDG_RUNTIME_DIR": runtime}
+    env.pop("DISPLAY", None)
+    env.pop("EMACS_SOCKET_NAME", None)
+    socket = os.path.join(runtime, "emacs", name)
+    daemon = subprocess.Popen(
+        ["emacs", "-Q", f"--fg-daemon={name}", "-L", str(REPO), "-l", "talktype"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env=env,
+    )
+    for _ in range(100):
+        if Path(socket).exists() and eval_in(socket, "t").returncode == 0:
+            return daemon, socket
+        time.sleep(0.1)
+    daemon.terminate()
+    pytest.fail(f"the Emacs daemon {name} did not start")
+
+
+@pytest.fixture
+def doom(runtime):
+    """A daemon on the socket "doom", and a second one on "server" beside
+    it: emacsclient's default reaches the second, an Emacs of its own."""
+    daemons = []
+    try:
+        for name in ("doom", "server"):
+            daemons.append(start_daemon(runtime, name))
+        yield daemons[0][1]
+    finally:
+        for daemon, _ in daemons:
+            daemon.terminate()
+            daemon.wait(timeout=10)
+
+
+def frame_of(monkeypatch, socket):
+    """target_window is a GUI frame of the Emacs on socket."""
+    pid = int(eval_in(socket, "(emacs-pid)").stdout)
+    monkeypatch.setattr(t, "target_window", b"0x1")
+    monkeypatch.setattr(t, "window_is_emacs", lambda w: True)
+    monkeypatch.setattr(t, "window_pid", lambda w: pid)
+
+
+def no_keys(monkeypatch):
+    for name in ("paste_text", "type_text", "paste_into_terminal"):
+        monkeypatch.setattr(t, name, lambda *a, **kw: pytest.fail("keys sent into Emacs"))
+
+
+def runtime_dirs(monkeypatch, runtime):
+    """The socket directories as a service with XDG_RUNTIME_DIR=runtime sees them."""
+    monkeypatch.setattr(
+        t, "emacs_socket_dirs",
+        lambda: t.emacssocket.socket_dirs({"XDG_RUNTIME_DIR": runtime}, os.getuid()),
+    )
+
+
+def test_a_named_socket_is_found_through_emacs_socket_name(
+    monkeypatch, doom, runtime, tmp_path
+):
+    use(monkeypatch, None, output="auto")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", runtime)  # emacsclient finds "doom" there
+    monkeypatch.setenv("EMACS_SOCKET_NAME", "doom")
+    frame_of(monkeypatch, doom)
+    no_keys(monkeypatch)
+    open_buffer(doom, "Diktat:")
+    session = dictate(doom, [" eins", " zwei"])
+    assert session.route == "emacs"
+    assert t.emacs_socket_used == "doom"
+    assert buffer_text(doom, tmp_path) == "Diktat: eins zwei"
+
+
+def test_a_named_socket_is_found_in_the_runtime_directory(
+    monkeypatch, doom, runtime, tmp_path
+):
+    use(monkeypatch, None, output="auto")
+    runtime_dirs(monkeypatch, runtime)
+    frame_of(monkeypatch, doom)
+    no_keys(monkeypatch)
+    open_buffer(doom, "Diktat:")
+    session = dictate(doom, [" eins", " zwei"])
+    assert session.route == "emacs"
+    # "server" is tried first and answers, but it is another Emacs.
+    assert t.emacs_socket_used == doom
+    assert buffer_text(doom, tmp_path) == "Diktat: eins zwei"
+
+
+def test_the_final_text_goes_to_the_named_socket_not_by_keys(
+    monkeypatch, doom, runtime, tmp_path
+):
+    use(monkeypatch, None, output="auto")
+    runtime_dirs(monkeypatch, runtime)
+    frame_of(monkeypatch, doom)
+    no_keys(monkeypatch)
+    open_buffer(doom, "Diktat:")
+    assert t.write_text(" eins zwei") == "emacs"
+    assert buffer_text(doom, tmp_path) == "Diktat: eins zwei"
+
+
+def test_without_the_named_socket_the_frame_gets_nothing(
+    monkeypatch, doom, runtime, tmp_path, capsys
+):
+    # The incident: the service knows neither the name nor the directory.
+    use(monkeypatch, None, output="auto")
+    frame_of(monkeypatch, doom)
+    no_keys(monkeypatch)
+    open_buffer(doom, "Diktat:")
+    session = dictate(doom, [" eins"])
+    assert session.route == "none"
+    with pytest.raises(t.EmacsNotWritten):
+        t.write_text(" eins")
+    assert buffer_text(doom, tmp_path) == "Diktat:"
+    assert "set transcription.emacs_socket" in capsys.readouterr().out
+
+
+def test_the_dictation_opens_in_the_frame_with_the_recordings_window(
+    monkeypatch, doom, runtime, tmp_path
+):
+    # A frame whose outer-window-id is the recorded window: talktype-begin
+    # runs there (Devin Review); a daemon has no GUI frame, so the test
+    # gives its frame the id.
+    use(monkeypatch, None, output="auto")
+    runtime_dirs(monkeypatch, runtime)
+    frame_of(monkeypatch, doom)
+    no_keys(monkeypatch)
+    open_buffer(doom, "Diktat:")
+    done = eval_in(doom, "(set-frame-parameter (selected-frame) 'outer-window-id \"0x1\")")
+    assert done.returncode == 0, done.stderr
+    assert t.write_text(" eins") == "emacs"
+    assert t.emacs_frame == "0x1"
+    assert buffer_text(doom, tmp_path) == "Diktat: eins"

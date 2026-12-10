@@ -504,11 +504,12 @@ def test_the_rescue_decides_the_focus_by_the_window(
     monkeypatch.setattr(t, "window_is_kitty", lambda w: w.startswith(b"kitty"))
     monkeypatch.setattr(t, "window_classes", lambda w: ("navigator", "firefox"))
     monkeypatch.setattr(t, "window_pid", lambda w: 42)
-    monkeypatch.setattr(t, "emacs_server_pid", lambda: 42)
+    monkeypatch.setattr(t, "emacs_server_pid", lambda socket=None: 42)
     monkeypatch.setattr(t, "kitty_reachable", lambda: True)
     monkeypatch.setattr(t, "kitty_socket", lambda: "unix:@kitty")
     monkeypatch.setattr(t, "kitty_focused_window", kitty_focused_window)
     monkeypatch.setattr(t, "emacs_call", lambda *a, **k: True)
+    monkeypatch.setattr(t, "emacs_begin", lambda: True)
     monkeypatch.setattr(
         t,
         "stream_write",
