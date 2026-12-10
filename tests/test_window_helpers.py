@@ -427,11 +427,12 @@ def test_no_active_window_when_xdotool_hangs(monkeypatch, linux):
     assert t.get_active_window() is None
 
 
-def test_focus_counts_as_left_when_xdotool_hangs(monkeypatch, linux):
+def test_focus_left_raises_when_xdotool_hangs(monkeypatch, linux):
     """Unknown because xdotool can't tell (no EWMH) is not left; unknown
-    because it doesn't answer is: the keys would go out blind."""
+    because it doesn't answer stops the keys, reported as X hanging."""
     xprop(monkeypatch, hanging)
-    assert t.focus_left(WINDOW)
+    with pytest.raises(t.XTimeout):
+        t.focus_left(WINDOW)
 
 
 def test_focus_window_raises_when_the_window_manager_never_confirms(

@@ -463,7 +463,7 @@ def test_a_final_paste_x_timed_out_keeps_the_text_for_the_re_paste_key(
 def test_the_re_paste_key_survives_x_timing_out(desktop, final, monkeypatch):
     final.history.get_last = lambda: "hello world"
     monkeypatch.setattr(t, "state", t.State.IDLE)
-    monkeypatch.setattr(t, "get_active_window", lambda: WINDOW)
+    monkeypatch.setattr(t, "active_window", lambda: WINDOW)
     desktop.hang = ("windowactivate",)
     t.create_recovery_handler("f11")("f11")  # no exception into the key listener
 
@@ -479,7 +479,7 @@ def test_a_retry_x_timed_out_keeps_the_text_for_the_re_paste_key(
 ):
     final.history.get_pending_audio = lambda: final.history.pending
     monkeypatch.setattr(t, "state", t.State.IDLE)
-    monkeypatch.setattr(t, "get_active_window", lambda: WINDOW)
+    monkeypatch.setattr(t, "active_window", lambda: WINDOW)
     monkeypatch.setattr(t, "uses_api_after_stop", lambda: True)
     monkeypatch.setattr(t, "transcribe_api", lambda wav, kind: "hello world")
     monkeypatch.setattr(t, "threading", threading)  # the retry's own thread

@@ -947,3 +947,21 @@ def test_the_key_never_reaches_the_output(api, capsys, monkeypatch):
         in out.out
     )
     assert KEY not in out.out + out.err + repr(api.shown)
+
+
+def test_a_tail_whose_route_timed_out_keeps_the_recording_unwritten(api, emacs, monkeypatch):
+    """#117: X didn't answer for the first (interim) result; when it answers
+    again for the final one, the window it couldn't name gets nothing."""
+    answers = ["none", "kitty"]
+    monkeypatch.setattr(t, "choose_route", lambda: answers.pop(0))
+    routes = []
+    monkeypatch.setattr(
+        t, "stream_write", lambda text, route, kitty_window=None, tail=None: routes.append(route)
+    )
+    session = t.DeepgramRealtimeSession()
+    api.conn.push(interim("Hello"))
+    wait_for(lambda: session.route == "none")
+    api.conn.push(results("Hello."))
+    session.finish()
+    assert routes == ["none"]  # stream_write writes nothing by it
+    assert answers == ["kitty"]  # not asked again

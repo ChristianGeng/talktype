@@ -471,3 +471,19 @@ def test_the_x11_status_is_not_overwritten_by_typing(terminal, monkeypatch):
     session._paster.join(5)
     assert session.route == "none"
     assert statuses == ["⚠️ X11"]
+
+
+def test_xdotool_hanging_on_the_focus_check_says_x11_not_focus(terminal, monkeypatch):
+    statuses = []
+    monkeypatch.setattr(t, "show_status", lambda *a: statuses.append(a[0]))
+
+    def hanging():
+        raise t.XTimeout("xdotool getactivewindow: no answer in 2 s")
+
+    monkeypatch.setattr(t, "active_window", hanging)
+    session = t.StreamingSession()
+    session.write(" eins")
+    session.stop()
+    assert session.route == "none"
+    assert terminal.count(("run", CTRL_SHIFT_V)) == 0
+    assert statuses == ["⚠️ X11"]

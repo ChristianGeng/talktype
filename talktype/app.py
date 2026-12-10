@@ -1185,13 +1185,13 @@ def focus_left(window_id) -> bool:
     """True if a window other than window_id has the focus.
 
     False if no window has the focus or xdotool can't tell (no EWMH window
-    manager), but True if xdotool doesn't answer: the keys would then go
-    out blind, to an X server that may deliver them anywhere later.
+    manager). XTimeout raises if xdotool doesn't answer: the keys would
+    go out blind, and the user is told X hangs, not that the focus moved.
     """
     try:
         focused = active_window()
     except XTimeout:
-        return True
+        raise
     except Exception:
         return False
     return focused is not None and focused != window_id
@@ -3115,6 +3115,11 @@ class DeepgramRealtimeSession(RealtimeSession):
                 # route asked here is the one write() takes: the focus may
                 # move between two calls.
                 route = choose_route()
+                if route == "none":
+                    # Kept for the recording, as a text-first write keeps it:
+                    # X may answer by the next result, but the window it
+                    # couldn't name then is no safer to write to (#117).
+                    self.route = "none"
                 if route != "emacs":
                     self.tails = False
                     route = tail = None
@@ -3527,7 +3532,6 @@ def create_hotkey_handler(hotkey, record_key: RecordKey):
 def create_recovery_handler(recovery_key):
     """Create the recovery hotkey handler (re-paste last transcription)."""
     def on_press(key):
-        global target_window
         if key != recovery_key:
             return
 
