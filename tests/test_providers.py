@@ -300,6 +300,40 @@ def test_the_error_names_provider_and_engine_never_a_value():
     assert "OPENAI_API_KEY" not in text
 
 
+def test_a_stream_url_that_is_not_text_is_a_provider_error_not_a_crash():
+    r = resolved("mistral")
+    for own in (123, ["wss://api.mistral.ai/x"], True):
+        with pytest.raises(providers.ProviderError, match="must be text"):
+            providers.stream_url(r, "mistral-realtime", own)
+    assert providers._host(123) == ""
+
+
+def test_the_stream_check_is_by_host_not_port_or_scheme():
+    r = only("p", api_url="https://proxy.example:8000/t", realtime_url="wss://proxy.example:8000/rt")
+    own = "ws://proxy.example:9999/other"
+    assert providers.stream_url(r, "mistral-realtime", own) == own
+
+
+def test_a_profiles_explicit_url_over_a_base_provider_uses_no_provider():
+    base = layer(provider="mistral")
+    profile = {"transcription": {"api_url": "https://x.example/t", "api_key_env": "X_KEY"}}
+    r = providers.resolve(base, profile)
+    assert (r.selected, r.used) == ("mistral", None)
+    out = r.config["transcription"]
+    assert out["api_url"] == "https://x.example/t"
+    assert out["api_key_env"] == "X_KEY" and "api_key_command" not in out
+    assert "api_model" not in out
+    assert providers.stream_url(r, "mistral-realtime") is None
+
+
+def test_an_empty_own_stream_url_is_no_own_url_for_stream_url_itself():
+    # The app keeps an explicit empty flag out of here; stream_url treats "" as unset.
+    r = resolved("mistral")
+    assert providers.stream_url(r, "mistral-realtime", "") == providers.stream_url(
+        r, "mistral-realtime"
+    )
+
+
 def test_local_engines_and_no_provider_are_not_restricted():
     assert providers.stream_url(resolved("openai"), "whisper") is None
     base = {"transcription": {"api_key_env": "K"}}

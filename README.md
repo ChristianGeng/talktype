@@ -952,8 +952,17 @@ never reaches a host the provider didn't name.**
    vendor. Otherwise TalkType stops at start with a config error naming the
    provider and the engine (set `realtime_url` for that engine's host,
    choose that engine's vendor as provider, or don't select a provider);
-   another place's key never takes the provider's place. An explicit
-   `api_url` (rule 1) behaves as without a provider.
+   another place's key never takes the provider's place. The check is by
+   host only: port and scheme are not compared, so a provider that names
+   `proxy.example:8000` also accepts `ws://proxy.example:9999/…`. A stream
+   URL that isn't text is a config error. A stream URL flag given on the
+   command line is never replaced by the provider's URL; an empty or
+   blank one fails at start with "must be text". An explicit `api_url`
+   (rule 1) behaves as without a provider.
+5. With a provider selected, a key flag (`--api-key-env`,
+   `--api-key-command`) given on the command line replaces every other
+   key source (the provider's, the profile's, `config.yaml`'s), whether or
+   not the provider is used.
 
 - Without `transcription.provider` nothing changes: config.yaml and the
   profile merge as before.
