@@ -236,8 +236,13 @@ loads neither pynput, sounddevice nor X11
   behaves as without a provider. `provider_after_args()` in
   `talktype/app.py` runs after `parse_args()`: `given_options()` parses the
   command line again without defaults, so abbreviations and values equal to
-  a default count as given; `--api` keeps only the key flags given with it,
-  and the final `--stream-engine` gets `stream_url`'s URL. `ProviderError`
+  a default count as given; `--api` keeps only the key flags given with it;
+  a key flag given without `--api` clears every other key source, whether
+  or not the provider is used; and the final `--stream-engine` gets
+  `stream_url`'s URL, except that an explicit stream-URL flag, even an
+  empty or blank one, is never replaced (it then fails as "must be
+  text"). `stream_url` compares hosts only (not port or scheme) and
+  raises `ProviderError` for a URL that isn't text. `ProviderError`
   messages hold names, never values. Applied before `language.apply` by
   `with_providers()` in `talktype/app.py` (a config error, `--help` still
   works) and `usage.with_providers()` (a `ValueError`; `unused_providers`

@@ -326,6 +326,14 @@ def test_a_profiles_explicit_url_over_a_base_provider_uses_no_provider():
     assert providers.stream_url(r, "mistral-realtime") is None
 
 
+def test_an_empty_own_stream_url_is_no_own_url_for_stream_url_itself():
+    # The app keeps an explicit empty flag out of here; stream_url treats "" as unset.
+    r = resolved("mistral")
+    assert providers.stream_url(r, "mistral-realtime", "") == providers.stream_url(
+        r, "mistral-realtime"
+    )
+
+
 def test_local_engines_and_no_provider_are_not_restricted():
     assert providers.stream_url(resolved("openai"), "whisper") is None
     base = {"transcription": {"api_key_env": "K"}}

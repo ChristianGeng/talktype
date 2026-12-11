@@ -173,7 +173,7 @@ def apply(config: Mapping, profile: Mapping | None = None) -> dict:
     return resolve(config, profile).config
 
 
-def _host(url) -> str:
+def _host(url: object) -> str:
     """The lower-case host of `url`; empty for anything that isn't a URL
     text (a number in the config, say). Only the host is compared, never
     port or scheme."""

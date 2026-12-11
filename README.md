@@ -955,11 +955,13 @@ never reaches a host the provider didn't name.**
    another place's key never takes the provider's place. The check is by
    host only: port and scheme are not compared, so a provider that names
    `proxy.example:8000` also accepts `ws://proxy.example:9999/…`. A stream
-   URL that isn't text is a config error. An explicit `api_url` (rule 1)
-   behaves as without a provider.
-- A key flag (`--api-key-env`, `--api-key-command`) given on the command
-  line replaces the provider's key source; the other source is cleared. An
-  empty stream URL flag stays empty; it doesn't take the provider's URL.
+   URL that isn't text is a config error. A stream URL flag given on the
+   command line is never replaced by the provider's URL; an empty or
+   blank one fails at start with "must be text". An explicit `api_url`
+   (rule 1) behaves as without a provider.
+5. A key flag (`--api-key-env`, `--api-key-command`) given on the command
+   line replaces every other key source (the provider's, the profile's,
+   `config.yaml`'s), whether or not the provider is used.
 
 - Without `transcription.provider` nothing changes: config.yaml and the
   profile merge as before.

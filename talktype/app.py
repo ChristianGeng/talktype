@@ -442,8 +442,8 @@ def provider_after_args(parser, args, trans: dict) -> None:
                 setattr(args, key, None)
         args.api_url = None
         return
-    # A key flag given alone is the one key source: the provider's other
-    # one (or config's) would otherwise sit next to it.
+    # A key flag given alone is the one key source, provider used or not:
+    # every other source (the provider's, the profile's, config's) is cleared.
     flagged = [k for k in provider_settings.KEY_SOURCES if k in given]
     if flagged:
         for key in provider_settings.KEY_SOURCES:
@@ -455,7 +455,7 @@ def provider_after_args(parser, args, trans: dict) -> None:
     url_key = capabilities.STREAM_URLS[engine][0]
     flag_given = url_key in given
     own_url = getattr(args, url_key) if flag_given else trans.get(url_key)
-    if own_url == "":
+    if isinstance(own_url, str) and not own_url.strip():
         own_url = None
     try:
         url = provider_settings.stream_url(resolved, engine, own_url)

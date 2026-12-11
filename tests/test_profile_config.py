@@ -607,13 +607,31 @@ def test_a_key_flag_alone_clears_the_providers_other_key_source(home, monkeypatc
     assert args.api_key_command == "pass x" and args.api_key_env is None
 
 
-def test_an_empty_stream_url_flag_is_not_replaced_by_the_providers(home, monkeypatch, capsys):
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_a_blank_stream_url_flag_is_not_replaced_by_the_providers(home, monkeypatch, capsys, blank):
     # The app refuses an empty URL; the provider's URL must not hide it.
     with pytest.raises(SystemExit):
         provider_args(
-            home, monkeypatch, "--stream-engine", "mistral-realtime", "--mistral-realtime-url", ""
+            home, monkeypatch, "--stream-engine", "mistral-realtime", "--mistral-realtime-url", blank
         )
     assert "mistral_realtime_url must be text" in capsys.readouterr().err
+
+
+def test_an_empty_stream_url_in_the_profile_still_gets_the_providers(home, monkeypatch):
+    profile = 'transcription:\n  mode: api\n  provider: mistral\n  mistral_realtime_url: ""\n'
+    args = provider_args(home, monkeypatch, "--stream-engine", "mistral-realtime", profile=profile)
+    assert args.mistral_realtime_url == MISTRAL_WS
+
+
+def test_a_key_flag_clears_every_source_when_the_provider_is_unused(home, monkeypatch):
+    # Rule 1: an explicit api_url with its own key; the provider is selected but unused.
+    profile = (
+        "transcription:\n  mode: api\n  provider: mistral\n"
+        "  api_url: https://x.example/t\n  api_key_command: pass x\n"
+    )
+    args = provider_args(home, monkeypatch, "--api-key-env", "MY_KEY", profile=profile)
+    assert args.api_key_env == "MY_KEY"
+    assert args.api_key_command is None
 
 
 def test_an_own_stream_url_on_a_host_the_provider_doesnt_name_is_a_config_error(
