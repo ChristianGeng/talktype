@@ -335,6 +335,10 @@ active_profile: str | None = None  # the profile's name, for the start-up lines
 # language.yaml's language (a code or auto), set by `talktype-profile
 # language` on top of the profile (#139); None without one.
 language_override: str | None = None
+# What transcription.provider filled in (#130): the keys, and its realtime_url
+# for the stream engine that is final only after the command line is parsed.
+provider_supplied: frozenset = frozenset()
+provider_realtime_url: str | None = None
 
 
 def profile_path() -> tuple[Path | None, bool]:
@@ -355,16 +359,22 @@ def profile_path() -> tuple[Path | None, bool]:
     return Path(chosen).expanduser(), True
 
 
-def with_providers(config: dict, wants_help: bool) -> dict:
-    """`config` with transcription.provider's settings filled in (#130); a
-    config error, as for a broken profile."""
+def with_providers(config: dict, profile_data: dict | None, wants_help: bool) -> dict:
+    """config.yaml and the profile merged, each with its provider's settings
+    filled in (#130); a config error, as for a broken profile. Sets
+    `provider_supplied` and `provider_realtime_url` for parse_args()."""
+    global provider_supplied, provider_realtime_url
+    provider_supplied, provider_realtime_url = frozenset(), None
     try:
-        return provider_settings.apply(config)
+        resolved = provider_settings.resolve(config, profile_data)
     except provider_settings.ProviderError as e:
         print(f"Config error: {e}")
         if wants_help:
-            return config
+            return profiles.merge(config, profile_data or {})
         sys.exit(1)
+    provider_supplied = resolved.supplied
+    provider_realtime_url = resolved.realtime_url
+    return resolved.config
 
 
 def load_config_file() -> dict:
@@ -385,7 +395,7 @@ def load_config_file() -> dict:
     # --help still shows the help with a broken profile, after the error.
     wants_help = any(arg in ("-h", "--help") for arg in sys.argv[1:])
     if path is None:  # config.yaml alone: no language.yaml either
-        return with_providers(config, wants_help)
+        return with_providers(config, None, wants_help)
     try:
         profile = profiles.read(path, CONFIG_PATH.with_name("profiles"))
         if profile is None and named:
@@ -398,12 +408,46 @@ def load_config_file() -> dict:
         sys.exit(1)
     if profile is not None:
         active_profile = profile.name
-        config = profiles.merge(config, profile.data)
     language_override = override
-    return languages.apply(with_providers(config, wants_help), override)
+    resolved = with_providers(
+        config, profile.data if profile is not None else None, wants_help
+    )
+    return languages.apply(resolved, override)
 
 
 # === Argument Parsing ===
+def flag_given(flag: str, short: str | None = None) -> bool:
+    """Whether the command line has `flag` (also as `flag=VALUE`) or `short`."""
+    for arg in sys.argv[1:]:
+        if arg == flag or arg.startswith(flag + "="):
+            return True
+        if short and arg.startswith(short) and not arg.startswith("--"):
+            return True
+    return False
+
+
+def provider_after_args(args, trans: dict) -> None:
+    """transcription.provider's settings against the command line (#130):
+    `--api URL` takes the provider's URL and key away (the key would go to a
+    host the provider didn't name), and the provider's realtime_url fills
+    the URL of the final `--stream-engine` unless that engine's URL is set
+    in the config or by its own flag."""
+    url_keys = {engine: key for engine, (key, _) in capabilities.STREAM_URLS.items()}
+    if flag_given("--api", "-a"):
+        for key in provider_supplied & {"api_url", "api_key_env", "api_key_command"}:
+            setattr(args, key, None)
+        for key, default in capabilities.STREAM_URLS.values():
+            if key in provider_supplied:
+                setattr(args, key, default)
+        return
+    key = url_keys.get(args.stream_engine)
+    if key is None or not provider_realtime_url:
+        return
+    own = trans.get(key) is not None and key not in provider_supplied
+    if not own and not flag_given("--" + key.replace("_", "-")):
+        setattr(args, key, provider_realtime_url)
+
+
 def parse_args():
     # Load config file first (CLI args will override)
     file_config = load_config_file()
@@ -759,6 +803,7 @@ Examples:
             parser.error(f"transcription.{key} must be one of {', '.join(allowed)}, got {value!r}")
     # The API's address also without mode: api, for final_engine: api (#91).
     args.api_url = trans.get("api_url")
+    provider_after_args(args, trans)
     # Recovery and retry may stay unbound; recording needs a key.
     if not args.setup and get_hotkey(args.hotkey) is None:
         parser.error("hotkeys.record must name a key, such as f10")

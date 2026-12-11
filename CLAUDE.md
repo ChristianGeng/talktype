@@ -218,15 +218,22 @@ loads neither pynput, sounddevice nor X11
   so it runs beside a running TalkType; the instance lock is the app's.
 - **`talktype/providers.py`** — [providers defined once](README.md#providers-defined-once)
   (#130): `check` validates the `providers:` section (name → `KEYS`: api_url,
-  api_key_env, api_key_command, api_model, realtime_url; text values) and
-  `apply(config)` fills `transcription` from `transcription.provider`
-  (a copy; keys set in `transcription` win; the two key sources count as
-  one; `realtime_url` goes to the configured `stream_engine`'s key in
-  `capabilities.STREAM_URLS`). `ProviderError` messages hold names, never
-  values. Applied to the merged config (config.yaml + profile) before
-  `language.apply`, by `with_providers()` in `talktype/app.py` (a config
-  error, `--help` still works) and `usage.with_providers()` in
-  `usage.load_config` (a `ValueError`), which `talktype-profile` and
+  api_key_env, api_key_command, api_model, realtime_url; text values; names
+  without padding) and `resolve(config, profile)` applies
+  `transcription.provider` per layer (config.yaml and the profile
+  separately, then merged; `apply` is its `.config`). URL and key travel
+  together: an own `api_url` takes neither from the provider, a layer's own
+  key source takes the provider's key sources away, and a key inherited
+  from config.yaml is dropped when the profile selects a provider or has
+  its own `api_url`. `Resolved.supplied` names what a provider filled and
+  `realtime_url` is its WebSocket URL, which `provider_after_args()` in
+  `talktype/app.py` applies for the final `--stream-engine` (unless the
+  config or the engine's URL flag sets it) and `--api URL` strips the
+  supplied URL and keys. `ProviderError` messages hold names, never values.
+  Applied before `language.apply` by `with_providers()` in
+  `talktype/app.py` (a config error, `--help` still works) and
+  `usage.with_providers()` (a `ValueError`; `unused_providers` resolves each
+  profile over the raw `usage.read_config`), which `talktype-profile` and
   `talktype-usage` use, so all three see the same settings.
 - **`talktype/language.py`** — the [dictation
   language](README.md#dictation-language) on top of the profile (#139):

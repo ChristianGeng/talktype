@@ -58,7 +58,73 @@ def test_keys_set_in_the_profile_win():
     )["transcription"]
     assert out["api_url"] == "https://example.org/v1"
     assert out["api_model"] == "m"
+    # URL and key travel together: an own api_url gets none of the key.
+    assert "api_key_command" not in out
+    assert "api_key_env" not in out
+
+
+def test_an_own_url_in_the_profile_takes_the_config_providers_key_away():
+    base = config(provider="mistral")
+    profile = {"transcription": {"api_url": "http://localhost:9000/x"}}
+    out = providers.apply(base, profile)["transcription"]
+    assert out["api_url"] == "http://localhost:9000/x"
+    assert "api_key_command" not in out and "api_key_env" not in out
+
+
+def test_a_provider_the_profile_selects_does_not_get_config_yamls_key():
+    base = config(api_key_env="OPENAI_API_KEY")
+    nokey = {"providers": {"plain": {"api_url": "https://plain.example/v1"}}}
+    profile = {"transcription": {"provider": "plain"}}
+    out = providers.apply({**base, **nokey}, profile)["transcription"]
+    assert out["api_url"] == "https://plain.example/v1"
+    assert not out.get("api_key_env")
+    # The provider's own key replaces it.
+    out = providers.apply(base, {"transcription": {"provider": "mistral"}})[
+        "transcription"
+    ]
+    assert not out.get("api_key_env")
     assert out["api_key_command"] == "gopass show -o api/mistral"
+
+
+def test_a_key_in_the_selecting_profile_is_kept():
+    base = config(api_key_env="OPENAI_API_KEY")
+    profile = {"transcription": {"provider": "mistral", "api_key_command": "echo k"}}
+    out = providers.apply(base, profile)["transcription"]
+    assert out["api_key_command"] == "echo k"
+    assert out["api_url"] == PROVIDERS["mistral"]["api_url"]
+
+
+def test_a_key_in_the_selecting_config_yaml_is_kept():
+    base = config(provider="mistral", api_key_env="MY_KEY")
+    out = providers.apply(base, {"transcription": {"mode": "api"}})["transcription"]
+    assert out["api_key_env"] == "MY_KEY"
+    assert "api_key_command" not in out
+
+
+def test_a_profile_selecting_another_provider_leaves_nothing_of_the_first():
+    base = config(provider="openai", stream_engine="mistral-realtime")
+    base["providers"]["openai"]["realtime_url"] = "wss://api.openai.com/rt"
+    out = providers.apply(base, {"transcription": {"provider": "mistral"}})
+    trans = out["transcription"]
+    assert trans["api_url"] == PROVIDERS["mistral"]["api_url"]
+    assert "api_key_env" not in trans
+    assert trans["mistral_realtime_url"] == PROVIDERS["mistral"]["realtime_url"]
+
+
+def test_resolve_names_what_the_provider_supplied():
+    got = providers.resolve(config(provider="mistral", api_key_env="K", mode="api"))
+    assert got.supplied == {"api_url", "api_model"}
+    assert got.realtime_url == PROVIDERS["mistral"]["realtime_url"]
+    got = providers.resolve(config(provider="mistral", stream_engine="mistral-realtime"))
+    assert "mistral_realtime_url" in got.supplied
+
+
+@pytest.mark.parametrize("name", [" mistral", "mistral ", "\tmistral"])
+def test_padded_provider_names_are_errors(name):
+    with pytest.raises(providers.ProviderError, match="spaces"):
+        providers.apply({"providers": {name: {}}})
+    with pytest.raises(providers.ProviderError, match="spaces"):
+        providers.apply(config(provider=name))
 
 
 def test_an_own_key_source_replaces_the_providers_not_adds_to_it():
@@ -220,3 +286,23 @@ def test_usage_load_config_refuses_an_unknown_provider(tmp_path):
         usage.load_config(tmp_path, environ={})
     with pytest.raises(ValueError, match="unknown provider"):
         usage.load_config(tmp_path, environ={}, profile="none")
+
+
+def test_the_profile_listing_resolves_providers(tmp_path):
+    from talktype import profile_cli
+
+    write_config(tmp_path, yaml.safe_dump({"providers": PROVIDERS}))
+    (tmp_path / "profiles").mkdir()
+    (tmp_path / "profiles" / "p.yaml").write_text(
+        "transcription:\n  provider: nope\n", encoding="utf-8"
+    )
+    (tmp_path / "profile.yaml").symlink_to("profiles/p.yaml")
+    info = profile_cli.listing(tmp_path)["language"]
+    assert "unknown provider 'nope'" in info["error"]
+    (tmp_path / "profiles" / "p.yaml").write_text(
+        "transcription:\n  provider: mistral\n", encoding="utf-8"
+    )
+    # No more provider error (a missing extra in the test environment may
+    # still be one).
+    info = profile_cli.listing(tmp_path)["language"]
+    assert "provider" not in (info.get("error") or "")

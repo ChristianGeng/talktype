@@ -509,18 +509,10 @@ def load_config(
     is `none` or `with_language` is False. ValueError if one can't be
     read."""
     directory = directory or config_dir()
-    config: dict = {}
-    path = directory / "config.yaml"
-    if path.exists():
-        try:
-            config = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        except (OSError, UnicodeError, yaml.YAMLError) as e:
-            raise ValueError(f"{path} can't be read: {e}") from None
-        if not isinstance(config, dict):
-            raise ValueError(f"{path} must be a mapping")
+    config = read_config(directory)
     chosen = profile if profile is not None else environ.get("TALKTYPE_PROFILE")
     if chosen is not None and chosen.strip().lower() in ("", "none"):
-        return with_providers(config)
+        return with_providers(config, None)
     profile_path = Path(chosen).expanduser() if chosen else directory / "profile.yaml"
     try:
         profile = profiles.read(profile_path, directory / "profiles")
@@ -529,9 +521,7 @@ def load_config(
     if profile is None and chosen:
         # Named, as for talktype: a missing one is an error, not no profile.
         raise ValueError(f"profile {profile_path} does not exist")
-    if profile:
-        config = profiles.merge(config, profile.data)
-    config = with_providers(config)
+    config = with_providers(config, profile.data if profile else None)
     if not with_language:
         return config
     try:
@@ -540,11 +530,26 @@ def load_config(
         raise ValueError(str(e)) from None
 
 
-def with_providers(config: dict) -> dict:
-    """`config` with transcription.provider's settings filled in (#130), as
-    the app does; ValueError for an unknown provider."""
+def read_config(directory: Path) -> dict:
+    """config.yaml alone, providers not resolved; ValueError if it can't be
+    read."""
+    path = directory / "config.yaml"
+    config: dict = {}
+    if path.exists():
+        try:
+            config = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except (OSError, UnicodeError, yaml.YAMLError) as e:
+            raise ValueError(f"{path} can't be read: {e}") from None
+        if not isinstance(config, dict):
+            raise ValueError(f"{path} must be a mapping")
+    return config
+
+
+def with_providers(config: dict, profile_data: dict | None) -> dict:
+    """config.yaml and the profile merged, each with its provider's settings
+    filled in (#130), as the app does; ValueError for an unknown provider."""
     try:
-        return provider_settings.apply(config)
+        return provider_settings.apply(config, profile_data)
     except provider_settings.ProviderError as e:
         raise ValueError(str(e)) from None
 
@@ -575,7 +580,8 @@ def unused_providers(
     try:
         # Deliberately without the active profile and language file: each
         # profile is merged on top of config.yaml alone, as when it is used.
-        base = load_config(directory, profile="none")
+        base = read_config(directory)
+        with_providers(base, None)  # a broken providers: section ends the report
     except ValueError:
         return {}
     # local is free and always at hand: naming it would only be noise.
@@ -592,9 +598,7 @@ def unused_providers(
             )
             if profile is None:
                 continue
-            used = providers_in_use(
-                with_providers(profiles.merge(base, profile.data))
-            )
+            used = providers_in_use(with_providers(base, profile.data))
         except Exception:  # one odd profile must not end the report
             continue
         for provider_name in used - skip:

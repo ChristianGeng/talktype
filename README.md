@@ -925,10 +925,17 @@ WebSocket URL of the configured `stream_engine` (`realtime_url`,
 `mistral_realtime_url`, `deepgram_realtime_url` or `elevenlabs_realtime_url`
 as that engine reads it); a local engine ignores it.
 
-- A key set directly under `transcription` wins over the provider's, so
-  existing profiles keep working unchanged. `api_key_env` and
-  `api_key_command` count as one: a profile with its own key setting gets
-  none of the provider's.
+- URL and key travel together, so a key never reaches a host its provider
+  didn't name: with its own `api_url` (or `--api URL`) the provider supplies
+  neither URL nor key, and otherwise it supplies both unless the same file
+  (`config.yaml` or the profile) that names it has a key setting of its own;
+  a key from `config.yaml` is never sent to the provider a profile names.
+  `api_key_env` and `api_key_command` count as one.
+- Other settings directly under `transcription` win over the provider's, so
+  existing profiles keep working unchanged. The provider's `realtime_url`
+  is used for the `stream_engine` in the end, also from `--stream-engine`,
+  unless that engine's URL is set in the config or by its own flag.
+- Provider names (defined and chosen) must not start or end with spaces.
 - An unknown provider, or a provider with an unknown key or a value that
   isn't text, stops TalkType with a config error (the message names keys
   and providers, never their values). The key rules of the

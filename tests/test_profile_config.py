@@ -330,3 +330,65 @@ def test_help_still_works_with_an_unknown_provider(home, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["talktype", "--help"])
     t.load_config_file()
     assert "unknown provider" in capsys.readouterr().out
+
+
+STREAM_PROVIDER = (
+    BASE.replace("  stream_engine: nemotron\n", "")
+    + "providers:\n  mistral:\n"
+    "    api_url: https://api.mistral.ai/v1/audio/transcriptions\n"
+    "    api_key_command: gopass show -o api/mistral\n"
+    "    realtime_url: wss://api.mistral.ai/v1/audio/transcriptions/realtime\n"
+)
+MISTRAL_WS = "wss://api.mistral.ai/v1/audio/transcriptions/realtime"
+
+
+def test_realtime_url_follows_the_stream_engine_of_the_command_line(home, monkeypatch):
+    (home / "config.yaml").write_text(STREAM_PROVIDER)
+    (home / "profile.yaml").write_text("transcription:\n  provider: mistral\n")
+    monkeypatch.setattr(sys, "argv", ["talktype", "--stream-engine", "mistral-realtime"])
+    assert t.parse_args().mistral_realtime_url == MISTRAL_WS
+
+
+def test_realtime_url_flag_and_config_key_win(home, monkeypatch):
+    (home / "config.yaml").write_text(STREAM_PROVIDER)
+    (home / "profile.yaml").write_text("transcription:\n  provider: mistral\n")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "talktype",
+            "--stream-engine",
+            "mistral-realtime",
+            "--mistral-realtime-url",
+            "wss://example.org/rt",
+        ],
+    )
+    assert t.parse_args().mistral_realtime_url == "wss://example.org/rt"
+    (home / "profile.yaml").write_text(
+        "transcription:\n  provider: mistral\n"
+        "  mistral_realtime_url: wss://own.example/rt\n"
+    )
+    monkeypatch.setattr(sys, "argv", ["talktype", "--stream-engine", "mistral-realtime"])
+    assert t.parse_args().mistral_realtime_url == "wss://own.example/rt"
+
+
+def test_the_api_flag_takes_the_providers_url_and_key_away(home, monkeypatch):
+    (home / "config.yaml").write_text(STREAM_PROVIDER)
+    (home / "profile.yaml").write_text("transcription:\n  mode: api\n  provider: mistral\n")
+    args = t.parse_args()
+    assert args.api_key_command == "gopass show -o api/mistral"
+    monkeypatch.setattr(sys, "argv", ["talktype", "--api", "http://localhost:8002/t"])
+    args = t.parse_args()
+    assert args.api == "http://localhost:8002/t"
+    assert args.api_key_command is None and args.api_url is None
+
+
+def test_config_yamls_key_does_not_go_to_the_profiles_provider(home):
+    (home / "config.yaml").write_text(
+        STREAM_PROVIDER.replace("transcription:\n", "transcription:\n  api_key_env: OTHER_KEY\n")
+        .replace("    api_key_command: gopass show -o api/mistral\n", "")
+    )
+    (home / "profile.yaml").write_text("transcription:\n  provider: mistral\n")
+    trans = t.load_config_file()["transcription"]
+    assert trans["api_url"].startswith("https://api.mistral.ai/")
+    assert not trans.get("api_key_env")

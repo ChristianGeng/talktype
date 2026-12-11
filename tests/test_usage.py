@@ -605,6 +605,38 @@ def test_json_has_the_unused_providers(home, capsys):
     assert json.loads(capsys.readouterr().out)["unused"] == {"mistral": ["mistral"]}
 
 
+PROVIDER_DEFINITIONS = (
+    "providers:\n"
+    "  openai:\n    api_url: https://api.openai.com/v1/audio/transcriptions\n"
+    "  mistral:\n    api_url: https://api.mistral.ai/v1/audio/transcriptions\n"
+)
+
+
+def test_a_profile_reaching_its_provider_only_by_name_uses_it(home, capsys):
+    write_config(home, PROVIDER_DEFINITIONS)
+    write_profile(home, "m", "transcription:\n  mode: api\n  provider: mistral\n")
+    usage.main(["--json", "--no-balance"], today=TODAY)
+    assert json.loads(capsys.readouterr().out)["unused"] == {"mistral": ["m"]}
+
+
+def test_a_profile_selecting_mistral_is_not_shown_as_the_config_providers(
+    home, capsys
+):
+    # config.yaml selects openai; the profile's mistral must not inherit
+    # openai's URL from the base.
+    write_config(
+        home,
+        PROVIDER_DEFINITIONS + "transcription:\n  mode: api\n  provider: openai\n",
+    )
+    write_profile(home, "m", "transcription:\n  provider: mistral\n")
+    usage.main(["--json", "--no-balance"], today=TODAY)
+    assert json.loads(capsys.readouterr().out)["unused"] == {"mistral": ["m"]}
+    usage.main(["--no-balance"], today=TODAY)
+    out = capsys.readouterr().out
+    assert "Not used in this period: mistral (m)" in out
+    assert "openai" not in out
+
+
 def test_a_bad_config_still_shows_the_usage_and_fails(home, capsys):
     write_config(home, "usage:\n  low_balance: lots\n")
     usage.append(rec())
