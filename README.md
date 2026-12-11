@@ -959,9 +959,10 @@ never reaches a host the provider didn't name.**
    command line is never replaced by the provider's URL; an empty or
    blank one fails at start with "must be text". An explicit `api_url`
    (rule 1) behaves as without a provider.
-5. A key flag (`--api-key-env`, `--api-key-command`) given on the command
-   line replaces every other key source (the provider's, the profile's,
-   `config.yaml`'s), whether or not the provider is used.
+5. With a provider selected, a key flag (`--api-key-env`,
+   `--api-key-command`) given on the command line replaces every other
+   key source (the provider's, the profile's, `config.yaml`'s), whether or
+   not the provider is used.
 
 - Without `transcription.provider` nothing changes: config.yaml and the
   profile merge as before.

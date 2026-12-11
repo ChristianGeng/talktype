@@ -456,13 +456,15 @@ def provider_after_args(parser, args, trans: dict) -> None:
     flag_given = url_key in given
     own_url = getattr(args, url_key) if flag_given else trans.get(url_key)
     if isinstance(own_url, str) and not own_url.strip():
+        if flag_given:
+            return  # parse_args refuses it: "must be text"
         own_url = None
     try:
         url = provider_settings.stream_url(resolved, engine, own_url)
     except provider_settings.ProviderError as e:
         print(f"Config error: {e}")
         sys.exit(1)
-    # An explicit flag, even an empty one, is never replaced.
+    # An explicit flag is never replaced.
     if own_url is None and not flag_given:
         setattr(args, url_key, url)
 

@@ -617,6 +617,17 @@ def test_a_blank_stream_url_flag_is_not_replaced_by_the_providers(home, monkeypa
     assert "mistral_realtime_url must be text" in capsys.readouterr().err
 
 
+def test_a_blank_stream_url_flag_for_an_engine_the_provider_cant_key_says_must_be_text(
+    home, monkeypatch, capsys
+):
+    # The blank flag is the error to report, not the provider's hosts.
+    with pytest.raises(SystemExit):
+        provider_args(
+            home, monkeypatch, "--stream-engine", "deepgram-realtime", "--deepgram-realtime-url", ""
+        )
+    assert "deepgram_realtime_url must be text" in capsys.readouterr().err
+
+
 def test_an_empty_stream_url_in_the_profile_still_gets_the_providers(home, monkeypatch):
     profile = 'transcription:\n  mode: api\n  provider: mistral\n  mistral_realtime_url: ""\n'
     args = provider_args(home, monkeypatch, "--stream-engine", "mistral-realtime", profile=profile)
