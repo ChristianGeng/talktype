@@ -54,6 +54,8 @@ def no_lost_window(monkeypatch):
         monkeypatch.setattr(app, "target_lost", False)
         # a clipboard restore pending from one test is no other test's (#119)
         monkeypatch.setattr(app, "_pending_clipboard", None)
+        # what transcription.provider filled in (#130) is one test's
+        monkeypatch.setattr(app, "provider_resolved", None)
 
 
 @pytest.fixture(autouse=True)

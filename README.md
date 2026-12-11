@@ -535,6 +535,7 @@ transcription:
   api_model: whisper-1     # used with OpenAI-compatible APIs; Groq: whisper-large-v3
   # api_key_env: MISTRAL_API_KEY            # variable holding the API key; see API key
   # api_key_command: gopass show -o api/key # or a command printing it, run on first use
+  # provider: mistral      # a name under providers:, below; see Providers, defined once
   model: base              # Whisper: tiny, base, small, medium, large-v3
   # language: en           # default: auto-detect; talktype-profile language sets it on top
   # cpu_threads: 8         # default: min(8, CPU count); local model
@@ -562,6 +563,11 @@ transcription:
   kitten: kitten           # path of kitty's kitten command; default: found on PATH
   emacsclient: emacsclient # path of emacsclient; default: found on PATH
   # emacs_socket: server   # Emacs server socket name or path (emacsclient -s); default: searched
+
+# providers:               # each API provider once: api_url, one of api_key_env / api_key_command,
+#   mistral:               # api_model, realtime_url; see Providers, defined once
+#     api_url: https://api.mistral.ai/v1/audio/transcriptions
+#     api_key_command: gopass show -o api/mistral
 
 ui:
   minimal: false           # show only the status
@@ -891,6 +897,74 @@ it (`Profile: work`, `Profile: api/openai-after-stop`).
 ignores the profile. A profile that can't be read, isn't a mapping, or was
 named with `--profile` but doesn't exist stops TalkType with a config
 error.
+
+### Providers, defined once
+
+Every API setup repeats its provider's URL and key. Define each provider
+once under `providers:` in `config.yaml` (or in a profile; the sections
+merge like the rest), and let a profile name it:
+
+```yaml
+# config.yaml
+providers:
+  openai:
+    api_url: https://api.openai.com/v1/audio/transcriptions
+    api_key_command: gopass show -o api/openai
+  mistral:
+    api_url: https://api.mistral.ai/v1/audio/transcriptions
+    api_key_command: gopass show -o api/mistral
+    api_model: voxtral-mini-latest
+    realtime_url: wss://api.mistral.ai/v1/audio/transcriptions/realtime
+```
+
+```yaml
+# a profile
+transcription:
+  mode: api
+  provider: mistral
+```
+
+`transcription.provider` gives the API mode, `final_engine: api` and the
+retry key their `api_url`, key (`api_key_env` or `api_key_command`) and
+`api_model`. `realtime_url` is the WebSocket URL of the `stream_engine` in
+the end, also from `--stream-engine` (`realtime_url`, `mistral_realtime_url`,
+`deepgram_realtime_url` or `elevenlabs_realtime_url` as that engine reads
+it); a local engine ignores it.
+
+**The rule: URL, key and model come from one place, and a provider's key
+never reaches a host the provider didn't name.**
+
+1. An `api_url` set explicitly wins (`--api` over the profile's over
+   `config.yaml`'s), and its key is only the key set in the same place
+   (`--api-key-env` / `--api-key-command` go with `--api`; no key there, no
+   key). Other places' keys and the providers are not used.
+2. Otherwise the provider (the profile's choice over `config.yaml`'s)
+   supplies URL, key and model; keys and models set elsewhere are dropped,
+   except a model set in the file that names the provider.
+3. A provider defines an `api_url` and exactly one of `api_key_env` /
+   `api_key_command`, else it is a config error.
+4. A provider keys a cloud stream engine only at a host it names: the host
+   of its `realtime_url` (used as the engine's URL unless you set one) or of
+   its `api_url` must be the engine's vendor host (`api.openai.com`,
+   `api.mistral.ai`, `api.deepgram.com`, `api.elevenlabs.io`), whatever the
+   provider is called. A `realtime_url` on a vendor's host belongs to that
+   vendor's engine; on any other host, to the engine of the `api_url`'s
+   vendor. Otherwise TalkType stops at start with a config error naming the
+   provider and the engine (set `realtime_url` for that engine's host,
+   choose that engine's vendor as provider, or don't select a provider);
+   another place's key never takes the provider's place. An explicit
+   `api_url` (rule 1) behaves as without a provider.
+
+- Without `transcription.provider` nothing changes: config.yaml and the
+  profile merge as before.
+- Provider names (defined and chosen) must not start or end with spaces. An
+  unknown provider, or a definition with an unknown key or a value that
+  isn't text, stops TalkType with a config error (the message names keys
+  and providers, never their values). The key rules of the
+  [API key](#api-key) stay: https only (plain http to this machine), never
+  logged.
+- `talktype-profile` and `talktype-usage` resolve providers the same way,
+  from `config.yaml` and the profile `profile.yaml` links to.
 
 ### Dictation language
 

@@ -155,7 +155,7 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
 - New behaviour comes with tests (pytest, and ERT for `talktype.el`).
   Keep logic that can be tested without audio or X11 in its own module in
   `talktype/`, as
-  `apikey.py`, `engines.py`, `capabilities.py`, `comparison.py`, `balance.py`, `usage.py`, `profiles.py`, `profile_cli.py`, `language.py`, `streaming.py`, `numerals.py`,
+  `apikey.py`, `engines.py`, `capabilities.py`, `comparison.py`, `balance.py`, `usage.py`, `profiles.py`, `profile_cli.py`, `providers.py`, `language.py`, `streaming.py`, `numerals.py`,
   `replacements.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py`, `elevenlabs.py`, `emacssocket.py`, `emacstext.py`,
   `modifiers.py` and `wizard_config.py` do.
 - `requirements.txt` is the older all-in-one list: the core dependencies
@@ -216,6 +216,34 @@ loads neither pynput, sounddevice nor X11
   `usage` (with `balance` and `apikey`) and `language`, but no app,
   pynput or sounddevice (`tests/test_package_imports.py`),
   so it runs beside a running TalkType; the instance lock is the app's.
+- **`talktype/providers.py`** — [providers defined once](README.md#providers-defined-once)
+  (#130): `check` validates the `providers:` section (name without padding →
+  `KEYS`, text values, an `api_url` and exactly one key source) and
+  `resolve(config, profile)` decides the endpoint once: an explicit
+  `api_url` (profile's over config.yaml's) with the key source of its own
+  layer only, else the selected provider's URL, key and model (other
+  layers' key sources and models dropped; a model in the selecting layer
+  wins). Without `transcription.provider` it is `profiles.merge` as before.
+  `Resolved` holds `selected`, `used`, and the used provider's `realtime_url`
+  and `api_url`. `stream_url` decides by host, never by the provider's name,
+  whether that provider may key a cloud stream engine: the host of its
+  `realtime_url` (a vendor's host belongs to that vendor's engine; another
+  host to the engine of the `api_url`'s vendor) or of its `api_url` must be
+  the engine's vendor host (that of its default URL in
+  `capabilities.STREAM_URLS`); else `ProviderError`, a start-up config
+  error, never a swap to another layer's key. A separately set stream URL
+  must be on a host the provider names. An explicit `api_url` (rule 1)
+  behaves as without a provider. `provider_after_args()` in
+  `talktype/app.py` runs after `parse_args()`: `given_options()` parses the
+  command line again without defaults, so abbreviations and values equal to
+  a default count as given; `--api` keeps only the key flags given with it,
+  and the final `--stream-engine` gets `stream_url`'s URL. `ProviderError`
+  messages hold names, never values. Applied before `language.apply` by
+  `with_providers()` in `talktype/app.py` (a config error, `--help` still
+  works) and `usage.with_providers()` (a `ValueError`; `unused_providers`
+  resolves each profile over the raw `usage.read_config`), which
+  `talktype-profile` and `talktype-usage` use, so all three see the same
+  settings.
 - **`talktype/language.py`** — the [dictation
   language](README.md#dictation-language) on top of the profile (#139):
   `read` / `write` / `clear` of `~/.config/talktype/language.yaml`

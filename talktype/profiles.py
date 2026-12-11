@@ -28,6 +28,7 @@ SECTIONS = (
     "text",
     "replacements",
     "usage",
+    "providers",
 )
 
 
