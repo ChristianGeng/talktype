@@ -224,20 +224,26 @@ loads neither pynput, sounddevice nor X11
   layer only, else the selected provider's URL, key and model (other
   layers' key sources and models dropped; a model in the selecting layer
   wins). Without `transcription.provider` it is `profiles.merge` as before.
-  `Resolved` holds `selected`, `used`, the provider's `realtime_url` and
-  `own_keys`; `key_for_stream` allows the provider's key to a cloud stream
-  engine only with a `realtime_url` or as its vendor (`VENDORS`), never to
-  a separately set URL. `provider_after_args()` in `talktype/app.py` runs
-  after `parse_args()`: `given_options()` parses the command line again
-  without defaults, so abbreviations and values equal to a default count as
-  given; `--api` keeps only the key flags given with it, and the final
-  `--stream-engine` gets the realtime_url or, if the key is not allowed, the
-  `own_keys` and a start-up warning. `ProviderError` messages hold names,
-  never values. Applied before `language.apply` by `with_providers()` in
-  `talktype/app.py` (a config error, `--help` still works) and
-  `usage.with_providers()` (a `ValueError`; `unused_providers` resolves each
-  profile over the raw `usage.read_config`), which `talktype-profile` and
-  `talktype-usage` use, so all three see the same settings.
+  `Resolved` holds `selected`, `used`, and the used provider's `realtime_url`
+  and `api_url`. `stream_url` decides by host, never by the provider's name,
+  whether that provider may key a cloud stream engine: the host of its
+  `realtime_url` (a vendor's host belongs to that vendor's engine; another
+  host to the engine of the `api_url`'s vendor) or of its `api_url` must be
+  the engine's vendor host (that of its default URL in
+  `capabilities.STREAM_URLS`); else `ProviderError`, a start-up config
+  error, never a swap to another layer's key. A separately set stream URL
+  must be on a host the provider names. An explicit `api_url` (rule 1)
+  behaves as without a provider. `provider_after_args()` in
+  `talktype/app.py` runs after `parse_args()`: `given_options()` parses the
+  command line again without defaults, so abbreviations and values equal to
+  a default count as given; `--api` keeps only the key flags given with it,
+  and the final `--stream-engine` gets `stream_url`'s URL. `ProviderError`
+  messages hold names, never values. Applied before `language.apply` by
+  `with_providers()` in `talktype/app.py` (a config error, `--help` still
+  works) and `usage.with_providers()` (a `ValueError`; `unused_providers`
+  resolves each profile over the raw `usage.read_config`), which
+  `talktype-profile` and `talktype-usage` use, so all three see the same
+  settings.
 - **`talktype/language.py`** — the [dictation
   language](README.md#dictation-language) on top of the profile (#139):
   `read` / `write` / `clear` of `~/.config/talktype/language.yaml`

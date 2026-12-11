@@ -931,8 +931,8 @@ the end, also from `--stream-engine` (`realtime_url`, `mistral_realtime_url`,
 `deepgram_realtime_url` or `elevenlabs_realtime_url` as that engine reads
 it); a local engine ignores it.
 
-**The rule: URL, key and model come from one place, so a key never reaches
-a host that place didn't name.**
+**The rule: URL, key and model come from one place, and a provider's key
+never reaches a host the provider didn't name.**
 
 1. An `api_url` set explicitly wins (`--api` over the profile's over
    `config.yaml`'s), and its key is only the key set in the same place
@@ -943,11 +943,17 @@ a host that place didn't name.**
    except a model set in the file that names the provider.
 3. A provider defines an `api_url` and exactly one of `api_key_env` /
    `api_key_command`, else it is a config error.
-4. A cloud stream engine gets the provider's key only if the provider has a
-   `realtime_url` (used as the engine's URL unless you set one) or is that
-   engine's vendor (`openai`, `mistral`, `deepgram`, `elevenlabs`); else
-   TalkType warns at start and only a key set directly under `transcription`
-   applies to that engine.
+4. A provider keys a cloud stream engine only at a host it names: the host
+   of its `realtime_url` (used as the engine's URL unless you set one) or of
+   its `api_url` must be the engine's vendor host (`api.openai.com`,
+   `api.mistral.ai`, `api.deepgram.com`, `api.elevenlabs.io`), whatever the
+   provider is called. A `realtime_url` on a vendor's host belongs to that
+   vendor's engine; on any other host, to the engine of the `api_url`'s
+   vendor. Otherwise TalkType stops at start with a config error naming the
+   provider and the engine (set `realtime_url` for that engine's host,
+   choose that engine's vendor as provider, or don't select a provider);
+   another place's key never takes the provider's place. An explicit
+   `api_url` (rule 1) behaves as without a provider.
 
 - Without `transcription.provider` nothing changes: config.yaml and the
   profile merge as before.

@@ -12,7 +12,7 @@ URL changes in one place:
         realtime_url: wss://api.mistral.ai/v1/audio/transcriptions/realtime
 
 One rule: an endpoint (URL + key source + model) comes from exactly one
-place, so a key never reaches a host that place didn't name.
+place. A provider's key never reaches a host the provider didn't name.
 
 1. An `api_url` given explicitly wins, the profile's over config.yaml's
    (`--api` over both, in the app). Its key source comes from the same
@@ -21,8 +21,12 @@ place, so a key never reaches a host that place didn't name.
    URL, key source and model; key sources and models of other layers are
    dropped (a model set in the selecting layer wins).
 3. A provider has an `api_url` and exactly one key source.
-4. A cloud stream engine gets the provider's key only if the provider has a
-   `realtime_url` or is that engine's vendor (`key_for_stream`).
+4. A provider that supplies the endpoint keys a cloud stream engine only at
+   a host it names (`stream_url`): its `realtime_url` host or its `api_url`
+   host must be the engine's vendor host (the host of the engine's default
+   URL), whatever the provider is called. Else it is a config error; no
+   other layer's key takes the provider's place. An explicit `api_url`
+   (rule 1) behaves as it does without a provider.
 
 Without any `transcription.provider` the config is merged as it always was.
 `resolve` runs before the language file, in the app and in
@@ -33,6 +37,7 @@ Messages name the provider and the keys, never a value (a key command may
 hold a secret). No app, audio or X11 imports.
 """
 
+import urllib.parse
 from collections.abc import Mapping
 from typing import NamedTuple
 
@@ -42,13 +47,6 @@ from talktype import capabilities, profiles
 # `realtime_url`, the WebSocket URL of the stream engine in use.
 KEYS = ("api_url", "api_key_env", "api_key_command", "api_model", "realtime_url")
 KEY_SOURCES = ("api_key_env", "api_key_command")
-# The cloud stream engine each provider is the vendor of.
-VENDORS = {
-    "openai": "openai-realtime",
-    "mistral": "mistral-realtime",
-    "deepgram": "deepgram-realtime",
-    "elevenlabs": "elevenlabs-realtime",
-}
 
 
 class ProviderError(Exception):
@@ -60,7 +58,7 @@ class Resolved(NamedTuple):
     selected: str | None  # the provider named, whether or not it supplies
     used: str | None  # the provider supplying the endpoint (rule 2)
     realtime_url: str | None  # the used provider's WebSocket URL
-    own_keys: dict  # key sources set directly under transcription
+    api_url: str | None  # the used provider's API URL
 
 
 def _is_set(value) -> bool:
@@ -135,12 +133,9 @@ def resolve(base: Mapping, profile: Mapping | None = None) -> Resolved:
                 f"(providers: {known})"
             )
     merged = profiles.merge(base, profile)
-    own_keys = {
-        k: v for k, v in _transcription(merged).items() if k in KEY_SOURCES and _is_set(v)
-    }
     selected = p_name or b_name
     if selected is None or not isinstance(merged.get("transcription"), Mapping):
-        return Resolved(merged, None, None, None, own_keys)
+        return Resolved(merged, None, None, None, None)
     b_trans, p_trans = _transcription(base), _transcription(profile)
     trans = dict(merged["transcription"])
     for key in KEY_SOURCES:
@@ -170,7 +165,7 @@ def resolve(base: Mapping, profile: Mapping | None = None) -> Resolved:
             realtime = provider["realtime_url"]
     out = dict(merged)
     out["transcription"] = trans
-    return Resolved(out, selected, used, realtime, own_keys)
+    return Resolved(out, selected, used, realtime, defined[used]["api_url"] if used else None)
 
 
 def apply(config: Mapping, profile: Mapping | None = None) -> dict:
@@ -178,12 +173,40 @@ def apply(config: Mapping, profile: Mapping | None = None) -> dict:
     return resolve(config, profile).config
 
 
-def key_for_stream(resolved: Resolved, engine: str, url_is_own: bool) -> bool:
-    """Whether the provider's key may go to the cloud stream `engine`: only
-    to the URL its `realtime_url` names or to its own vendor's default, never
-    to a URL set separately (`url_is_own`). Other engines: True."""
+def _host(url: str | None) -> str:
+    try:
+        return (urllib.parse.urlsplit(url or "").hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def stream_url(resolved: Resolved, engine: str, own_url: str | None = None) -> str | None:
+    """The URL the cloud stream `engine` connects to when the provider that
+    supplies the endpoint keys it; None when no provider is used or `engine`
+    isn't a cloud one. `own_url` is a URL set separately: its host must be
+    one the provider names. Without it, the engine's vendor host (that of
+    its default URL) must be the host of the provider's `realtime_url`, or,
+    when that host is no vendor's, of its `api_url`. ProviderError otherwise:
+    the key would go to a host the provider didn't name."""
     if resolved.used is None or engine not in capabilities.STREAM_URLS:
-        return True
-    return not url_is_own and (
-        bool(resolved.realtime_url) or VENDORS.get(resolved.used) == engine
-    )
+        return None
+    default = capabilities.STREAM_URLS[engine][1]
+    vendor = _host(default)
+    vendors = {_host(d) for _, d in capabilities.STREAM_URLS.values()}
+    named = {_host(resolved.api_url), _host(resolved.realtime_url)}
+    named.discard("")
+    if own_url:
+        ok = _host(own_url) in named
+    elif resolved.realtime_url:
+        rt = _host(resolved.realtime_url)
+        ok = rt == vendor or (rt not in vendors and _host(resolved.api_url) == vendor)
+    else:
+        ok = _host(resolved.api_url) == vendor
+    if not ok:
+        raise ProviderError(
+            f"provider {resolved.used!r} cannot key {engine}: its key would "
+            "go to a host the provider doesn't name. Set realtime_url for "
+            "that engine's host, choose that engine's vendor as provider, "
+            "or don't select a provider"
+        )
+    return own_url or resolved.realtime_url or default

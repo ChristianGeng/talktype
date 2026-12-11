@@ -230,46 +230,89 @@ def test_the_provider_name_must_be_text(value):
         providers.resolve(layer(provider=value))
 
 
-# Rule 4: the key for a cloud stream engine.
+# Rule 4: a cloud stream engine is keyed only at a host the provider names.
 
 
 def resolved(name, **extra):
     return providers.resolve(layer(provider=name, **extra))
 
 
-def test_a_provider_with_a_realtime_url_may_key_its_stream_engine():
+def only(name, **settings):
+    return providers.resolve(
+        {
+            "providers": {name: {"api_key_env": "K", **settings}},
+            "transcription": {"provider": name},
+        }
+    )
+
+
+def test_a_realtime_url_on_the_engines_vendor_host_keys_that_engine():
     r = resolved("mistral")
-    assert r.realtime_url == PROVIDERS["mistral"]["realtime_url"]
-    assert providers.key_for_stream(r, "mistral-realtime", False)
-    assert providers.key_for_stream(r, "deepgram-realtime", False)  # the URL is the provider's
+    assert providers.stream_url(r, "mistral-realtime") == PROVIDERS["mistral"]["realtime_url"]
 
 
-def test_a_vendor_may_key_its_own_engine_only():
+def test_a_realtime_url_of_one_vendor_does_not_key_another_engine():
+    r = resolved("mistral")
+    for engine in ("openai-realtime", "deepgram-realtime", "elevenlabs-realtime"):
+        with pytest.raises(providers.ProviderError, match=engine):
+            providers.stream_url(r, engine)
+
+
+def test_a_vendor_api_host_keys_its_own_engine_at_the_default_url():
     r = resolved("openai")
-    assert r.realtime_url is None
-    assert providers.key_for_stream(r, "openai-realtime", False)
+    assert providers.stream_url(r, "openai-realtime").startswith("wss://api.openai.com/")
     for engine in ("mistral-realtime", "deepgram-realtime", "elevenlabs-realtime"):
-        assert not providers.key_for_stream(r, engine, False)
+        with pytest.raises(providers.ProviderError):
+            providers.stream_url(r, engine)
 
 
-def test_a_url_set_separately_gets_no_provider_key():
-    assert not providers.key_for_stream(resolved("mistral"), "mistral-realtime", True)
-    assert not providers.key_for_stream(resolved("openai"), "openai-realtime", True)
+def test_the_providers_name_decides_nothing_only_its_hosts_do():
+    # named mistral, but its URL is a proxy: not Mistral's vendor
+    r = only("mistral", api_url="https://proxy.example/v1/t")
+    with pytest.raises(providers.ProviderError, match="mistral-realtime"):
+        providers.stream_url(r, "mistral-realtime")
+    # a proxy realtime_url keys the engine of the api_url's vendor
+    r = only("p", api_url=MISTRAL_URL, realtime_url="wss://proxy.example/rt")
+    assert providers.stream_url(r, "mistral-realtime") == "wss://proxy.example/rt"
+    with pytest.raises(providers.ProviderError):
+        providers.stream_url(r, "deepgram-realtime")
+    # both hosts proxies: no cloud engine
+    r = only("p", api_url="https://a.example/t", realtime_url="wss://b.example/rt")
+    for engine in ("mistral-realtime", "openai-realtime"):
+        with pytest.raises(providers.ProviderError):
+            providers.stream_url(r, engine)
+
+
+def test_a_url_set_separately_must_be_on_a_host_the_provider_names():
+    r = resolved("mistral")
+    own = "wss://api.mistral.ai/v1/other"
+    assert providers.stream_url(r, "mistral-realtime", own) == own
+    with pytest.raises(providers.ProviderError):
+        providers.stream_url(r, "mistral-realtime", "wss://elsewhere.example/rt")
+
+
+def test_the_error_names_provider_and_engine_never_a_value():
+    r = resolved("openai")
+    with pytest.raises(providers.ProviderError) as e:
+        providers.stream_url(r, "deepgram-realtime")
+    text = str(e.value)
+    assert "openai" in text and "deepgram-realtime" in text and "realtime_url" in text
+    assert "OPENAI_API_KEY" not in text
 
 
 def test_local_engines_and_no_provider_are_not_restricted():
-    assert providers.key_for_stream(resolved("openai"), "whisper", False)
+    assert providers.stream_url(resolved("openai"), "whisper") is None
     base = {"transcription": {"api_key_env": "K"}}
-    assert providers.key_for_stream(providers.resolve(base), "deepgram-realtime", True)
-    # an explicit URL: the provider is not in use
+    assert providers.stream_url(providers.resolve(base), "deepgram-realtime") is None
+    # an explicit URL: the provider is not in use, as without a provider
     r = resolved("openai", api_url="https://x.example", api_key_env="K")
-    assert r.used is None and providers.key_for_stream(r, "deepgram-realtime", False)
+    assert r.used is None and providers.stream_url(r, "deepgram-realtime") is None
 
 
-def test_the_resolution_names_the_own_keys():
+def test_the_resolution_names_the_provider_in_use():
     r = providers.resolve(layer(api_key_env="MINE"), {"transcription": {"provider": "openai"}})
-    assert r.own_keys == {"api_key_env": "MINE"}
-    assert (r.selected, r.used) == ("openai", "openai")
+    assert (r.selected, r.used, r.api_url) == ("openai", "openai", OPENAI_URL)
+    assert "MINE" not in r.config["transcription"].values()
 
 
 # The sample profiles in README.md and docs/providers.md are unchanged.

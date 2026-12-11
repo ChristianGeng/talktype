@@ -430,7 +430,8 @@ def provider_after_args(parser, args, trans: dict) -> None:
     is an explicit URL: its key source is only the command line's own key
     flags. Otherwise a provider that supplied the endpoint gives the final
     stream engine its realtime_url (unless the config or the engine's URL
-    flag sets one) and its key only where `key_for_stream` allows it."""
+    flag sets one); a cloud stream engine the provider doesn't name the
+    host of is a config error (`providers.stream_url`)."""
     resolved = provider_resolved
     if resolved is None or resolved.selected is None:
         return
@@ -445,19 +446,14 @@ def provider_after_args(parser, args, trans: dict) -> None:
     if resolved.used is None or engine not in capabilities.STREAM_URLS:
         return
     url_key = capabilities.STREAM_URLS[engine][0]
-    own_url = trans.get(url_key) is not None or url_key in given
-    if resolved.realtime_url and not own_url:
-        setattr(args, url_key, resolved.realtime_url)
-    if not provider_settings.key_for_stream(resolved, engine, own_url):
-        for key in provider_settings.KEY_SOURCES:
-            if key not in given:
-                setattr(args, key, resolved.own_keys.get(key))
-        print(
-            f"Warning: {engine} gets no key from provider {resolved.used!r} "
-            "(it has no realtime_url for it and is not its vendor, or the URL "
-            "is set separately); only a key set directly under transcription applies.",
-            file=sys.stderr,
-        )
+    own_url = getattr(args, url_key) if url_key in given else trans.get(url_key)
+    try:
+        url = provider_settings.stream_url(resolved, engine, own_url or None)
+    except provider_settings.ProviderError as e:
+        print(f"Config error: {e}")
+        sys.exit(1)
+    if not own_url:
+        setattr(args, url_key, url)
 
 
 def parse_args():
