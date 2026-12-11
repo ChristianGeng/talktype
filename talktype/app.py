@@ -4185,8 +4185,17 @@ class GeminiRealtimeSession(ElevenLabsRealtimeSession):
     def _url(self) -> str:
         return gemini.stream_url(config.gemini_realtime_url)
 
+    _secret = ""
+
     def _connect(self, url: str, key: str):
+        self._secret = key  # cut from every failure text, whatever its form
+        self._transcript.secret = key
         return realtime.connect(gemini.connect_url(url, key), key, in_url=True)
+
+    def _fail(self, reason: str):
+        # Whatever its source, the key never reaches the log, the status
+        # line or the failure text.
+        super()._fail(gemini.scrub(reason, self._secret))
 
     def _new_transcript(self):
         return gemini.Transcript(
@@ -4240,6 +4249,16 @@ class GeminiRealtimeSession(ElevenLabsRealtimeSession):
             if transcript.refused:
                 api_key.forget()  # the key was refused: read it again next time
             content = event.get("serverContent")
+            if (
+                transcript.final_commit == "sent"
+                and isinstance(content, dict)
+                and transcript.heard_at
+                and "interimInputTranscription" in content
+            ):
+                # Silence counts from this interim text: wake finish() then.
+                timer = threading.Timer(transcript.quiet, self._wake)
+                timer.daemon = True
+                timer.start()
             if (
                 transcript.final_commit == "settling"
                 and isinstance(content, dict)

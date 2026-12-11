@@ -250,9 +250,44 @@ def test_a_refused_key_is_read_again_next_time(api, monkeypatch):
     monkeypatch.setattr(t.api_key, "forget", lambda: forgotten.append(1))
     session = t.GeminiRealtimeSession()
     api.conn.push({"error": {"code": 403, "message": "no", "status": "PERMISSION_DENIED"}})
-    wait_for(lambda: session.failure is not None)
-    assert forgotten
+    try:
+        wait_for(lambda: session.failure is not None)
+        wait_for(lambda: forgotten)  # the failure shows before the key is forgotten
+        assert forgotten
+    finally:
+        session.finish()
+
+
+def test_a_short_key_in_a_server_error_never_reaches_the_output(api, capsys, monkeypatch):
+    monkeypatch.setenv("TALKTYPE_TEST_KEY", "proxy-secret")
+    session = t.GeminiRealtimeSession()
+    try:
+        api.conn.push({"error": {"message": "API key proxy-secret is invalid", "status": "X"}})
+        wait_for(lambda: session.failure is not None)
+    finally:
+        session.finish()
+    out = capsys.readouterr()
+    assert "gemini-realtime failed:" in out.out
+    assert "proxy-secret" not in out.out + out.err + repr(api.shown) + session.failure
+
+
+def test_a_connect_failure_text_with_a_short_key_is_cut(api, capsys, monkeypatch):
+    monkeypatch.setenv("TALKTYPE_TEST_KEY", "proxy-secret")
+    api.conn.refuse = t.realtime.RealtimeError("refused for proxy-secret", refused=True)
+    session = t.GeminiRealtimeSession()
     session.finish()
+    out = capsys.readouterr()
+    assert "proxy-secret" not in out.out + out.err + repr(api.shown) + session.failure
+
+
+def test_interim_text_after_the_stop_keeps_the_stream_open_for_a_later_final(api, monkeypatch):
+    monkeypatch.setattr(t, "GEMINI_QUIET_GRACE_S", 0.6)
+    session = t.GeminiRealtimeSession()
+    api.conn.at_end = []
+    threading.Timer(0.4, api.conn.push, (interim("Late"),)).start()
+    threading.Timer(0.8, api.conn.push, (final("Late words."), TURN)).start()
+    assert session.finish() == "Late words."
+    assert not session.uncertain_end and session.failure is None
 
 
 def test_a_refused_handshake_reads_the_key_again_next_time(api, monkeypatch):

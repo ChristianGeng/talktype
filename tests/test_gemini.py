@@ -235,3 +235,47 @@ def test_a_malformed_message_is_ignored():
     assert t.feed({"serverContent": "x"}) == []
     assert t.feed({"serverContent": {"inputTranscription": 5}}) == []
     assert t.feed({"serverContent": {"inputTranscription": {"text": 5}}}) == []
+
+
+def test_the_session_key_is_cut_from_an_error_whatever_its_length():
+    t = g.Transcript(secret="proxy-secret")
+    t.feed({"error": {"message": "API key proxy-secret is invalid", "status": "X"}})
+    assert "proxy-secret" not in t.error and "[redacted]" in t.error
+
+
+def test_scrub_cuts_the_secret_the_query_and_long_runs():
+    out = g.scrub(f"a proxy-secret b ?key=short&x=1 c {KEY}", "proxy-secret")
+    assert "proxy-secret" not in out and KEY not in out and "key=short" not in out
+
+
+def test_interim_text_after_the_end_restarts_the_quiet_wait():
+    clock = Clock()
+    t = g.Transcript(grace=0.5, quiet=2, now=clock)
+    t.committing()
+    clock.now += 1.9
+    t.handle(interim("still talking"))
+    clock.now += 1.0  # 2.9 s after the end, 1.0 s after the interim text
+    assert not t.done()
+    assert t.handle(final("Late words.")) == " Late words."
+    t.feed(TURN_COMPLETE)
+    assert t.done() and not t.uncertain
+
+
+def test_quiet_counts_from_the_latest_interim_text():
+    clock = Clock()
+    t = g.Transcript(grace=0.5, quiet=2, now=clock)
+    t.committing()
+    clock.now += 1.9
+    t.handle(interim("words"))
+    clock.now += 2.1
+    assert t.done() and t.uncertain
+
+
+def test_an_empty_interim_does_not_restart_the_quiet_wait():
+    clock = Clock()
+    t = g.Transcript(grace=0.5, quiet=2, now=clock)
+    t.committing()
+    clock.now += 1.9
+    t.handle(interim("  "))
+    clock.now += 0.2
+    assert t.done()

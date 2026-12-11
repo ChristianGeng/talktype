@@ -588,6 +588,8 @@ def cost_per_min(
     if model is _CONFIG:
         model = _text(trans.get(entry.model_key)) if entry.model_key else None
     model = model or entry.default_model
+    if entry.name == "gemini-realtime" and model.startswith("models/"):
+        model = model[len("models/"):]  # the setup accepts both forms
     auto = not language or language == entry.auto_language
     if auto and model == entry.default_model and entry.auto_cost_per_min is not None:
         return entry.auto_cost_per_min

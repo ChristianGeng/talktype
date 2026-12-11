@@ -1638,11 +1638,12 @@ Every recording goes to ElevenLabs, live, while you speak.
 hypotheses, which later ones revise, and final text, which it never
 changes; TalkType types only the final text (the default `VERBATIM` mode,
 each final piece is appended), and in Emacs shows the latest interim
-hypothesis as the dimmed tail. It needs only the `realtime` extra, and
-without a local retry no faster-whisper either:
+hypothesis as the dimmed tail. It needs the `realtime` extra, and `local`
+for the Whisper retry configured below (with `final_engine: api` and an
+`api_url`, `realtime` alone is enough):
 
 ```bash
-uv tool install --force 'talktype[realtime] @ git+https://github.com/ChristianGeng/talktype'
+uv tool install --force 'talktype[local,realtime] @ git+https://github.com/ChristianGeng/talktype'
 ```
 
 ```yaml
@@ -1680,7 +1681,8 @@ transcription:
   with the other engines. The docs leave open what Gemini sends after
   `audioStreamEnd` when nothing is left to say, so TalkType ends the
   dictation at the turn's end, or after 0.5 s following a final piece that
-  no turn end followed, or after 2 s of silence. A dictation that ended by
+  no turn end followed, or after 2 s without any text (counted from the latest interim or final
+  text, not from the end message). A dictation that ended by
   one of those waits keeps its recording for the retry key, in case words
   came later; the next recording replaces it.
 - **Tail.** With `stream_tail` (default on) and the emacs route, the

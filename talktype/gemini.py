@@ -208,12 +208,14 @@ class Transcript:
     sent_at: float = 0.0
     settled_at: float = 0.0
     uncertain: bool = False  # done() by a wait, not by a turn's end
+    heard_at: float = 0.0  # latest interim text after the end: quiet counts from here
+    secret: str = ""  # the session's key, cut from error texts whatever its form
 
     def feed(self, event: dict) -> list[tuple[str, bool]]:
         if self.final_commit == "answered":
             return []
         if "error" in event:
-            self.error = self.error or _reason(event.get("error"))
+            self.error = self.error or _reason(event.get("error"), self.secret)
             self.refused = self.refused or _refused(event.get("error"))
             return []
         content = event.get("serverContent")
@@ -223,8 +225,9 @@ class Transcript:
         interim = _text(content.get("interimInputTranscription"))
         if interim is not None:
             self.interim = interim.strip()
-            if self.interim and self.final_commit == "settling":
+            if self.interim and self.final_commit in ("sent", "settling"):
                 self.final_commit = "sent"  # more words: their turn ends next
+                self.heard_at = self._now()  # silence counts from this text
         final = _text(content.get("inputTranscription"))
         if final is not None:
             self.interim = ""
@@ -253,7 +256,10 @@ class Transcript:
     def done(self) -> bool:
         if self.final_commit == "settling" and self._now() - self.settled_at >= self.grace:
             self.final_commit, self.uncertain = "answered", True
-        elif self.final_commit == "sent" and self._now() - self.sent_at >= self.quiet:
+        elif (
+            self.final_commit == "sent"
+            and self._now() - max(self.sent_at, self.heard_at) >= self.quiet
+        ):
             self.final_commit, self.uncertain = "answered", True
         return self.final_commit == "answered"
 
@@ -281,7 +287,16 @@ def _refused(error) -> bool:
     return error.get("code") in (401, 403) or status in ("UNAUTHENTICATED", "PERMISSION_DENIED")
 
 
-def _reason(error) -> str:
+def scrub(text: str, secret: str = "") -> str:
+    """`text` without the session's key (exact, any length), a `key=`
+    query value, or a key-like run."""
+    if secret:
+        text = text.replace(secret, "[redacted]")
+    text = _QUERY_KEY.sub(r"\1[redacted]", text)
+    return _KEY_LIKE.sub("[redacted]", text)
+
+
+def _reason(error, secret: str = "") -> str:
     """An error's text and status, for the log: shortened, anything that
     looks like a key (or a `key=` in a URL) cut out, control characters as
     spaces."""
@@ -292,5 +307,4 @@ def _reason(error) -> str:
         status = error.get("status")
         if status:
             text = f"{text} ({status})"
-    text = _QUERY_KEY.sub(r"\1[redacted]", text)
-    return clean(_KEY_LIKE.sub("[redacted]", text))[:200].strip()
+    return clean(scrub(text, secret))[:200].strip()

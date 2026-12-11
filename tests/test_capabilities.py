@@ -712,3 +712,15 @@ def test_hosted_providers_are_told_from_whisper(url, model, hosted):
 
 def test_no_api_url_is_not_a_hosted_provider():
     assert capabilities.hosted_provider(None) is False
+
+
+def test_gemini_models_price_with_or_without_the_models_prefix():
+    gem = ENTRIES["gemini-realtime"]
+    plain = capabilities.cost_per_min(gem, {}, "en", "gemini-transcribe-live-1")
+    assert plain == 0.0064
+    assert capabilities.cost_per_min(gem, {}, "en", "models/gemini-transcribe-live-1") == plain
+    cfg = {"transcription": {"gemini_realtime_model": "models/gemini-transcribe-live-1"}}
+    assert capabilities.cost_per_min(gem, cfg) == plain
+    assert capabilities.cost_per_min(gem, {}, "en", "models/other") is None
+    over = {"cost_per_min": {"gemini-realtime": 1.5}}
+    assert capabilities.cost_per_min(gem, over, "en", "models/gemini-transcribe-live-1") == 1.5
