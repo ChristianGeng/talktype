@@ -1680,7 +1680,10 @@ transcription:
   a held number, and numbers, replacements and the vocabulary apply as
   with the other engines. The docs leave open what Gemini sends after
   `audioStreamEnd` when nothing is left to say, so TalkType ends the
-  dictation at the turn's end, or after 0.5 s following a final piece that
+  dictation at the turn's end (one that follows text received after the
+  end message; an earlier turn's end doesn't count), when the server
+  closes the connection cleanly after a final piece (kept for the retry
+  key as below), or after 0.5 s following a final piece that
   no turn end followed, or after 2 s without any text (counted from the latest interim or final
   text, not from the end message). A dictation that ended by
   one of those waits keeps its recording for the retry key, in case words
@@ -1688,9 +1691,10 @@ transcription:
 - **Tail.** With `stream_tail` (default on) and the emacs route, the
   latest interim hypothesis shows as the dimmed tail, which the next final
   piece replaces. Other routes get only the final text.
-- **Ten minutes.** A session lasts at most ten minutes; `recording.max_s`
-  (default 600, and 0 means no limit) must stay below that. TalkType says
-  so at start when it doesn't; the server ends a longer session, which
+- **Ten minutes.** A session lasts at most ten minutes, counted from the
+  connection; connecting and the setup take part of it, so `recording.max_s`
+  (default 600, and 0 means no limit) must be at most 570, a 30 s margin.
+  TalkType says so at start when it isn't; the server ends a longer session, which
   fails the stream (the words typed stay, the recording goes to the retry
   key).
 - **Retry.** The retry key and `final_engine: api` are not changed by this

@@ -107,8 +107,17 @@ def test_the_end_of_the_stream():
 
 
 def test_a_session_lasts_ten_minutes():
-    assert g.too_long(0) and g.too_long(600) and g.too_long(900)
-    assert not g.too_long(599) and not g.too_long(120)
+    # 30 s of the ten minutes go to connecting and the setup.
+    assert g.too_long(0) and g.too_long(600) and g.too_long(900) and g.too_long(571)
+    assert not g.too_long(570) and not g.too_long(120)
+
+
+def test_auto_means_detection_in_any_case():
+    for code in ("auto", "AUTO", " Auto "):
+        assert g.language(code) == []
+        assert g.setup(g.DEFAULT_MODEL, code)["setup"]["inputAudioTranscription"] == {
+            "languageCodes": []
+        }
 
 
 # --- Transcript ---
@@ -198,8 +207,57 @@ def test_a_turn_end_before_the_stream_end_does_not_answer():
 def test_nothing_is_read_after_the_answer():
     t = g.Transcript()
     t.committing()
+    t.handle(final("x"))
     t.feed(TURN_COMPLETE)
     assert t.feed(final("late")) == []
+
+
+def test_a_turn_end_before_any_text_after_the_end_is_an_earlier_turns():
+    clock = Clock()
+    t = g.Transcript(grace=0.5, quiet=2, now=clock)
+    t.committing()
+    assert t.feed(TURN_COMPLETE) == [("", True)]  # still reported: releases numbers
+    assert not t.done()  # but it is no answer
+    t.handle(final("The last words."))
+    t.feed(TURN_COMPLETE)
+    assert t.done() and not t.uncertain
+
+
+def test_an_earlier_turn_end_leaves_the_quiet_wait_to_decide():
+    clock = Clock()
+    t = g.Transcript(grace=0.5, quiet=2, now=clock)
+    t.committing()
+    t.feed({"serverContent": {"generationComplete": True}})
+    clock.now += 2.1
+    assert t.done() and t.uncertain
+
+
+def test_interim_text_after_the_end_lets_the_next_turn_end_answer():
+    t = g.Transcript(grace=5, quiet=5, now=Clock())
+    t.committing()
+    t.handle(interim("words"))
+    t.feed(TURN_COMPLETE)
+    assert t.done() and not t.uncertain
+
+
+def test_a_clean_close_while_settling_is_uncertain():
+    t = g.Transcript(grace=5, quiet=5, now=Clock())
+    assert not t.close_settling()  # nothing was settling
+    t.committing()
+    t.handle(final("Last."))
+    assert t.close_settling()
+    assert t.done() and t.uncertain
+
+
+def test_the_quiet_wait_counts_from_when_the_end_was_sent():
+    clock = Clock()
+    t = g.Transcript(grace=0.5, quiet=2, now=clock)
+    t.committing()
+    clock.now += 5  # the send blocked
+    t.end_sent()
+    assert not t.done()
+    clock.now += 2.1
+    assert t.done() and t.uncertain
 
 
 def test_an_error_is_kept_with_its_status():

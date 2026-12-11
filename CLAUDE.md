@@ -156,7 +156,7 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
   Keep logic that can be tested without audio or X11 in its own module in
   `talktype/`, as
   `apikey.py`, `engines.py`, `capabilities.py`, `comparison.py`, `balance.py`, `usage.py`, `profiles.py`, `profile_cli.py`, `providers.py`, `language.py`, `streaming.py`, `numerals.py`,
-  `replacements.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py`, `elevenlabs.py`, `gemini.py`, `emacssocket.py`, `emacstext.py`,
+  `replacements.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py`, `elevenlabs.py`, `emacssocket.py`, `emacstext.py`,
   `modifiers.py` and `wizard_config.py` do.
 - `requirements.txt` is the older all-in-one list: the core dependencies
   from `[project] dependencies` (platform markers included) plus the
@@ -502,34 +502,6 @@ loads neither pynput, sounddevice nor X11
   `transcribe_elevenlabs` posts the multipart form with
   `ApiKey.auth(header="xi-api-key")` and no redirects (requests would
   carry the header to another host).
-- **`talktype/gemini.py`** — Google's Gemini Transcribe Live for
-  `stream_engine: gemini-realtime` (#171, same extra; behaviour in the
-  README's [Gemini section](README.md#gemini-transcribe-live-text-per-phrase-a-live-tail-in-emacs)):
-  `stream_url` (the URL **without** the key: what logs may name),
-  `connect_url` (with `?key=`, handed only to the connection),
-  `setup` (model, `responseModalities: TEXT`, `inputAudioTranscription`
-  with `languageCodes` from `language`, which completes a bare code to
-  BCP-47 via `REGIONS`, and `customVocabulary` within
-  `vocabulary_that_fit`: 1000 terms), `chunks` (base64 in JSON, 100 ms),
-  `end` (`audioStreamEnd`), `too_long` (`SESSION_LIMIT_S`: a session
-  lasts ten minutes, `recording.max_s` must stay below) and `Transcript`
-  (`inputTranscription` is final and written, `interimInputTranscription`
-  is `interim`, `turnComplete` / `generationComplete` end a turn and, after
-  the end, answer; the docs leave open what follows `audioStreamEnd`, so
-  `grace` after a final piece and `quiet` after nothing end it with
-  `uncertain` set, which keeps the recording for the retry key).
-  **The key is in the URL's query, so it must never reach a log line,
-  error, status or usage record**: `realtime.connect(..., in_url=True)`
-  sends no key header and words its errors with `redacted(url)` (no
-  query), `GeminiRealtimeSession._url()` is the keyless URL, and
-  `Transcript` cuts key-like runs and `key=` from server errors;
-  `tests/test_gemini_session.py` fails if the key shows in the output, a
-  status, a close reason, an error or the usage file, with the real client
-  too. `GeminiRealtimeSession` in `talktype/app.py` is
-  `ElevenLabsRealtimeSession` with these hooks plus `_setup` (sends the
-  setup and waits for `setupComplete`, `GEMINI_SETUP_S`); `_last` also
-  starts the quiet timer. The start-up line warns when `max_s` is 0 or
-  at least `SESSION_LIMIT_S`.
 - **`talktype/setup_wizard.py`** — first-run wizard (mode, hotkey by key press,
   model, language, optional systemd user service); writes the config.
   `wizard_config.py` (`updated`, `clashes`, `shown`) is its config logic

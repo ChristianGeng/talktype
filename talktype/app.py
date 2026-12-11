@@ -3675,6 +3675,7 @@ class RealtimeSession:
                         return
                     self._transcript.committing()
                 conn.send(self._last())
+                self._last_sent()
         except realtime.RealtimeError as e:
             if e.refused:
                 api_key.forget()  # read it again next time
@@ -3703,6 +3704,9 @@ class RealtimeSession:
     def _last(self) -> dict:
         """The event after the last audio, whose answer finish() waits for."""
         return realtime.commit()
+
+    def _last_sent(self):
+        """The last event has been sent (in the sending thread)."""
 
     def _ready(self, conn):
         """Wait, if the API wants it, until the session may be set up."""
@@ -4231,12 +4235,24 @@ class GeminiRealtimeSession(ElevenLabsRealtimeSession):
         return gemini.chunks(pcm)
 
     def _last(self) -> dict:
+        return gemini.end()
+
+    def _last_sent(self):
         # Nothing may come back after the end when nothing is left to say:
-        # wake finish() once the quiet wait is over.
+        # the quiet wait counts from the moment the end was really sent (the
+        # send may have blocked); wake finish() once it is over.
+        with self._changed:
+            self._transcript.end_sent()
         timer = threading.Timer(GEMINI_QUIET_GRACE_S, self._wake)
         timer.daemon = True
         timer.start()
-        return gemini.end()
+
+    def _closed_complete(self) -> bool:
+        # A clean close while the last words settle, without a turn end:
+        # nothing more can come, but it is a guess, so the recording is kept.
+        if self._transcript.close_settling():
+            self._changed.notify_all()
+        return self._transcript.done()
 
     def _prompt(self) -> list[str]:
         """The vocabulary as customVocabulary, with text.api_vocabulary."""
@@ -5248,7 +5264,7 @@ def print_banner(engine_warning: str | None = None):
         if gemini.too_long(config.max_s):
             print(
                 f"⚠️  gemini-realtime sessions last at most {gemini.SESSION_LIMIT_S // 60} minutes: "
-                f"set recording.max_s below {gemini.SESSION_LIMIT_S} (now "
+                f"set recording.max_s to at most {gemini.SESSION_LIMIT_S - gemini.SESSION_MARGIN_S} (now "
                 f"{'0, no limit' if not config.max_s else f'{config.max_s:g}'})"
             )
     elif config.stream:

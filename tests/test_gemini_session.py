@@ -290,6 +290,52 @@ def test_interim_text_after_the_stop_keeps_the_stream_open_for_a_later_final(api
     assert not session.uncertain_end and session.failure is None
 
 
+def test_a_turn_end_from_before_the_stop_does_not_end_the_stream(api):
+    session = t.GeminiRealtimeSession()
+    add_audio()
+    # An earlier turn's end, delivered only after the end message was sent,
+    # then the last words and their own turn end.
+    api.conn.at_end = [TURN]
+    threading.Timer(0.1, api.conn.push, (final("Late words."), TURN)).start()
+    assert session.finish() == "Late words."
+    assert not session.uncertain_end
+
+
+def test_a_turn_end_alone_after_the_stop_is_uncertain(api):
+    session = t.GeminiRealtimeSession()
+    api.conn.at_end = [TURN]  # nothing said after the end: an earlier turn's
+    assert session.finish() == ""
+    assert session.uncertain_end and session.failure is None
+
+
+def test_a_clean_close_after_a_final_piece_keeps_the_recording(api, capsys):
+    session = t.GeminiRealtimeSession()
+    api.conn.at_end = [final("Last."), None]  # closed, no turn end
+    t.transcribe_and_paste(LOUD, session)
+    assert session.failure is None and session.uncertain_end
+    assert typed(api) == " Last."
+    assert api.history.pending is not None
+    assert "recording kept for the retry key" in capsys.readouterr().out
+
+
+def test_the_quiet_wait_starts_after_the_end_was_sent(api, monkeypatch):
+    monkeypatch.setattr(t, "GEMINI_QUIET_GRACE_S", 0.4)
+    send = api.conn.send
+
+    def slow(event):
+        if event.get("realtimeInput", {}).get("audioStreamEnd"):
+            time.sleep(0.6)  # a send that blocks longer than the quiet wait
+            send(event)
+            return
+        send(event)
+
+    api.conn.send = slow
+    api.conn.at_end = [final("After the block."), TURN]
+    session = t.GeminiRealtimeSession()
+    assert session.finish() == "After the block."
+    assert not session.uncertain_end
+
+
 def test_a_refused_handshake_reads_the_key_again_next_time(api, monkeypatch):
     forgotten = []
     monkeypatch.setattr(t.api_key, "forget", lambda: forgotten.append(1))
@@ -502,7 +548,9 @@ def test_a_provider_at_the_google_host_keys_gemini_and_no_other_engine():
     api = {"api_url": "https://generativelanguage.googleapis.com/v1beta/openai/audio/transcriptions", **key}
     rt = {"api_url": "https://example.com/x", "realtime_url": gm.DEFAULT_URL, **key}
     for provider in (api, rt):
-        assert used(provider, "gemini-realtime") is not None
+        url = used(provider, "gemini-realtime")
+        assert url == gm.DEFAULT_URL
+        assert urllib.parse.urlsplit(url).hostname == gm.HOST
         for other in ("openai-realtime", "mistral-realtime", "deepgram-realtime", "elevenlabs-realtime"):
             with pytest.raises(providers.ProviderError):
                 used(provider, other)

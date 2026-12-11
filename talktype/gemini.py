@@ -53,6 +53,9 @@ VOCABULARY_TERMS = 1000
 # A session lasts at most ten minutes: the recording's maximum length
 # (autostop) must stay below it, or the server ends the stream.
 SESSION_LIMIT_S = 600
+# The session's clock starts at the connection, before the setup: connecting
+# and setting up take part of it, so a recording must end this much sooner.
+SESSION_MARGIN_S = 30
 # The query parameter that carries the key.
 KEY_PARAM = "key"
 # Region added to a bare language code: BCP-47 codes with a region are
@@ -91,6 +94,8 @@ def language(code: str | None) -> list[str]:
     without one."""
     if not isinstance(code, str) or not code.strip():
         return []
+    if code.strip().lower() == "auto":
+        return []  # detection
     parts = re.split(r"[-_]", code.strip())
     base = parts[0].lower()
     if len(parts) == 1:
@@ -172,8 +177,9 @@ def end() -> dict:
 
 def too_long(max_s) -> bool:
     """Whether a recording of `max_s` seconds (0: no limit) may outlast
-    the session's SESSION_LIMIT_S."""
-    return not max_s or max_s >= SESSION_LIMIT_S
+    the session's SESSION_LIMIT_S less SESSION_MARGIN_S for connecting and
+    the setup."""
+    return not max_s or max_s > SESSION_LIMIT_S - SESSION_MARGIN_S
 
 
 @dataclass
@@ -210,6 +216,9 @@ class Transcript:
     uncertain: bool = False  # done() by a wait, not by a turn's end
     heard_at: float = 0.0  # latest interim text after the end: quiet counts from here
     secret: str = ""  # the session's key, cut from error texts whatever its form
+    # Text (interim or final) received after the end was sent: only then does
+    # a turn end answer. One before it may belong to speech from before.
+    heard_after_end: bool = False
 
     def feed(self, event: dict) -> list[tuple[str, bool]]:
         if self.final_commit == "answered":
@@ -226,6 +235,7 @@ class Transcript:
         if interim is not None:
             self.interim = interim.strip()
             if self.interim and self.final_commit in ("sent", "settling"):
+                self.heard_after_end = True
                 self.final_commit = "sent"  # more words: their turn ends next
                 self.heard_at = self._now()  # silence counts from this text
         final = _text(content.get("inputTranscription"))
@@ -234,12 +244,13 @@ class Transcript:
             if self.final_commit in ("sent", "settling"):
                 self.final_commit = "settling"
                 self.settled_at = self._now()
+                self.heard_after_end = self.heard_after_end or bool(final.strip())
             if final.strip():
                 out.append((" " + final.strip(), False))
         if content.get("turnComplete") or content.get("generationComplete"):
             self.interim = ""
-            if self.final_commit in ("sent", "settling"):
-                self.final_commit = "answered"
+            if self.final_commit in ("sent", "settling") and self.heard_after_end:
+                self.final_commit = "answered"  # else an earlier turn's end
             out.append(("", True))
         return out
 
@@ -252,6 +263,21 @@ class Transcript:
         if self.final_commit == "no":
             self.final_commit = "sent"
             self.sent_at = self._now()
+
+    def end_sent(self):
+        """The end of the stream has been sent (the send may have blocked):
+        the quiet wait counts from now."""
+        if self.final_commit == "sent":
+            self.sent_at = self._now()
+
+    def close_settling(self) -> bool:
+        """The server closed cleanly while the last words settle: nothing
+        more can come, but no turn end confirmed it, so it is a guess
+        (`uncertain`). True if that was the state."""
+        if self.final_commit == "settling":
+            self.final_commit, self.uncertain = "answered", True
+            return True
+        return False
 
     def done(self) -> bool:
         if self.final_commit == "settling" and self._now() - self.settled_at >= self.grace:
