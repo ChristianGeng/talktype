@@ -390,16 +390,19 @@ def connect(
     timeout: float = 10,
     scheme: str = "Bearer",
     header: str | None = None,
+    in_url: bool = False,
 ) -> Connection:
     """Open the WebSocket, with the key as `Authorization: <scheme> <key>`:
     Bearer, or Token for Deepgram; or, given `header`, as that header's
-    value alone (ElevenLabs' `xi-api-key`)."""
+    value alone (ElevenLabs' `xi-api-key`); or, with `in_url`, in `url`'s
+    query already (Gemini's `?key=`) and in no header. Errors name the URL
+    without its query, so never the key either way."""
     from websockets.exceptions import InvalidStatus
     from websockets.sync.client import connect as ws_connect
 
     auth = {header: key} if header else {"Authorization": f"{scheme} {key}"}
     options = {
-        "additional_headers": auth,
+        "additional_headers": {} if in_url else auth,
         "open_timeout": timeout,
         "close_timeout": CLOSE_TIMEOUT_S,
         "max_size": None,

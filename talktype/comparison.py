@@ -46,6 +46,7 @@ HINT = {
     "context_bias": "`context_bias`",
     "keyterm": "`keyterm`",
     "keyterms": "`keyterms`",
+    "customVocabulary": "`customVocabulary`",
     None: "none",
 }
 COLUMNS = (

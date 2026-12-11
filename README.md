@@ -42,7 +42,7 @@ Built for developers who want:
 - **Push-to-talk**: press F9 to start, speak, press F9 to stop
 - **Streaming**: optionally type while you speak (Whisper, Parakeet,
   Nemotron, or from the cloud: OpenAI Realtime, Mistral Voxtral Realtime,
-  Deepgram Nova-3, ElevenLabs Scribe Realtime)
+  Deepgram Nova-3, ElevenLabs Scribe Realtime, Gemini Transcribe Live)
 - **Works everywhere**: browsers, IDEs, terminals, and kitty directly
 - **Cross-platform**: Linux, Windows, macOS
 - **Local models**: faster-whisper, Parakeet and Nemotron run on your machine
@@ -81,7 +81,7 @@ Optional engines for streaming (see [Streaming](#streaming-type-while-you-speak)
 ```bash
 uv tool install --force 'talktype[local,parakeet] @ git+https://github.com/ChristianGeng/talktype'
 uv tool install --force 'talktype[local,nemotron] @ git+https://github.com/ChristianGeng/talktype'
-uv tool install --force 'talktype[realtime] @ git+https://github.com/ChristianGeng/talktype'   # OpenAI, Mistral, Deepgram or ElevenLabs, no local model
+uv tool install --force 'talktype[realtime] @ git+https://github.com/ChristianGeng/talktype'   # OpenAI, Mistral, Deepgram, ElevenLabs or Gemini, no local model
 ```
 
 The `nemotron` extra needs Python 3.11 or newer (onnxruntime-genai has no
@@ -541,10 +541,10 @@ transcription:
   # cpu_threads: 8         # default: min(8, CPU count); local model
 
   streaming: false         # true: type while you speak (mode local)
-  stream_engine: whisper   # whisper | parakeet | nemotron | openai-realtime | mistral-realtime | deepgram-realtime | elevenlabs-realtime
+  stream_engine: whisper   # whisper | parakeet | nemotron | openai-realtime | mistral-realtime | deepgram-realtime | elevenlabs-realtime | gemini-realtime
   # final_engine: whisper  # engine after you stop (or api); default: the streaming engine
   stream_interval: 1.0     # seconds between passes (whisper, parakeet)
-  stream_tail: true        # Emacs: show unsettled words dimmed (whisper, parakeet, deepgram-realtime, elevenlabs-realtime)
+  stream_tail: true        # Emacs: show unsettled words dimmed (whisper, parakeet, deepgram-realtime, elevenlabs-realtime, gemini-realtime)
   parakeet_model: nemo-parakeet-tdt-0.6b-v3
   nemotron_model: onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4
   nemotron_threads: 4
@@ -557,6 +557,8 @@ transcription:
   deepgram_realtime_url: wss://api.deepgram.com/v1/listen   # its query may set Deepgram options
   elevenlabs_realtime_model: scribe_v2_realtime   # elevenlabs-realtime; see ElevenLabs Scribe Realtime
   elevenlabs_realtime_url: wss://api.elevenlabs.io/v1/speech-to-text/realtime   # its query may set VAD options
+  gemini_realtime_model: gemini-transcribe-live-1   # gemini-realtime; see Gemini Transcribe Live
+  gemini_realtime_url: wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent   # without the key
 
   stream_output: auto      # auto | emacs | kitty | type | paste
   kitty_socket: unix:@kitty   # may contain {kitty_pid}
@@ -649,7 +651,7 @@ Balances
   and the summary says "your cost_per_min". The names are
   `whisper`, `parakeet`, `nemotron`, `openai-realtime`,
   `mistral-realtime`, `deepgram-realtime`, `elevenlabs-realtime`,
-  `openai-api`, `mistral-api`, `deepgram-api`, `elevenlabs-api`,
+  `gemini-realtime`, `openai-api`, `mistral-api`, `deepgram-api`, `elevenlabs-api`,
   `openrouter-api`, `compatible-api` and `server-api`
   (the API is named by `api_url`'s provider):
 
@@ -811,6 +813,17 @@ transcription:
   api_key_command: gopass show -o api/elevenlabs
 ```
 
+```yaml
+# ~/.config/talktype/profiles/api/gemini-live.yaml: Gemini Transcribe Live
+# while you speak, retry by local Whisper (see Gemini Transcribe Live)
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: gemini-realtime
+  final_engine: whisper
+  api_key_command: gopass show -o api/gemini
+```
+
 A profile inherits the keys it doesn't set. If `config.yaml` sets
 `api_key_env` for another provider and that variable holds a value (not
 unset or blank), it wins over the profile's `api_key_command` (see
@@ -838,6 +851,7 @@ name is then its path there without `.yaml`; profiles directly in
 ├── api/
 │   ├── deepgram-live.yaml       → api/deepgram-live
 │   ├── elevenlabs-live.yaml     → api/elevenlabs-live
+│   ├── gemini-live.yaml         → api/gemini-live
 │   ├── mistral-after-stop.yaml  → api/mistral-after-stop
 │   ├── mistral-live.yaml        → api/mistral-live
 │   ├── openai-after-stop.yaml   → api/openai-after-stop
@@ -928,7 +942,7 @@ transcription:
 retry key their `api_url`, key (`api_key_env` or `api_key_command`) and
 `api_model`. `realtime_url` is the WebSocket URL of the `stream_engine` in
 the end, also from `--stream-engine` (`realtime_url`, `mistral_realtime_url`,
-`deepgram_realtime_url` or `elevenlabs_realtime_url` as that engine reads
+`deepgram_realtime_url`, `elevenlabs_realtime_url` or `gemini_realtime_url` as that engine reads
 it); a local engine ignores it.
 
 **The rule: URL, key and model come from one place, and a provider's key
@@ -946,7 +960,7 @@ never reaches a host the provider didn't name.**
 4. A provider keys a cloud stream engine only at a host it names: the host
    of its `realtime_url` (used as the engine's URL unless you set one) or of
    its `api_url` must be the engine's vendor host (`api.openai.com`,
-   `api.mistral.ai`, `api.deepgram.com`, `api.elevenlabs.io`), whatever the
+   `api.mistral.ai`, `api.deepgram.com`, `api.elevenlabs.io`, `generativelanguage.googleapis.com`), whatever the
    provider is called. A `realtime_url` on a vendor's host belongs to that
    vendor's engine; on any other host, to the engine of the `api_url`'s
    vendor. Otherwise TalkType stops at start with a config error naming the
@@ -1013,7 +1027,9 @@ with is refused:
   the bundled Whisper API server.
 - **The cloud engines and APIs** take any code and pass it on as
   written. Deepgram takes regional codes (`en-GB`); OpenAI and Mistral
-  document bare codes (`en`), so use those there. ElevenLabs gets the
+  document bare codes (`en`), so use those there. Gemini gets BCP-47
+  codes: a bare code of a common language is completed (`en` as `en-US`).
+  ElevenLabs gets the
   language part (`en` for `en-GB`).
 - **`auto`** leaves the language unset; Deepgram then gets `multi`, its
   multilingual mode (priced higher, see [Usage and cost](#usage-and-cost)).
@@ -1096,6 +1112,7 @@ the code does; a test fails when the two differ.
 | Mistral Voxtral Realtime | `stream_engine: mistral-realtime` | word | cloud; local at localhost | any code; detects without one | `context_bias` | $0.008 (`voxtral-mini-transcribe-realtime-3`); free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
 | Deepgram Nova-3 | `stream_engine: deepgram-realtime` | phrase | cloud; local at localhost | any code; `multi` without one | `keyterm` | $0.0048 (`nova-3`), $0.0058 with `multi`; free at localhost | yes | `realtime` (`local` too without `final_engine: api`) |
 | ElevenLabs Scribe Realtime | `stream_engine: elevenlabs-realtime` | phrase | cloud; local at localhost | any code; detects without one | `keyterms` | $0.00367 (`scribe_v2_realtime`); `scribe_v3_live` $0.00367; free at localhost | yes | `realtime` (`local` too without `final_engine: api`) |
+| Gemini Transcribe Live | `stream_engine: gemini-realtime` | phrase | cloud; local at localhost | any code; detects without one | `customVocabulary` | $0.0064 (`gemini-transcribe-live-1`); free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
 | OpenAI API | `api_url` at api.openai.com | after stop | cloud | any code; detects without one | `prompt` | $0.006 (`whisper-1`); `gpt-4o-transcribe` $0.006, `gpt-4o-mini-transcribe` $0.003 | no | none |
 | Mistral API | `api_url` at api.mistral.ai | after stop | cloud | any code; detects without one | `context_bias` | by model: `voxtral-mini-transcribe-3` $0.0035, `voxtral-small-transcribe-3` $0.004 | no | none |
 | Deepgram API | `api_url` at api.deepgram.com | after stop | cloud | any code; `multi` without one | `keyterm` | $0.0043 (`nova-3`), $0.0052 with `multi` | yes | none |
@@ -1124,13 +1141,15 @@ How it feels, measured in 2026-12 on short dictations:
   of a second (about 1.4 s after the phrase ends), else after you stop
   (0.2-0.7 s); in Emacs the partial transcript shows as the dimmed tail,
   its first words about 1.3-1.4 s after the start.
+- **Gemini Transcribe Live** types final text per stretch of speech; in
+  Emacs the interim hypothesis shows as the dimmed tail (not measured yet).
 - **Whisper and Parakeet** trail your speech by a few seconds on a CPU
   (numbers in [Parakeet](#parakeet)).
 - **An API after you stop** answers in about 1-3 s.
 
 In short: Nemotron for private and fast, Parakeet or Whisper for
 corrected text that stays local, Mistral for word by word from the
-cloud, Deepgram or ElevenLabs for final text per phrase with the tail in
+cloud, Deepgram, ElevenLabs or Gemini for final text per phrase with the tail in
 Emacs (ElevenLabs' free plan for non-commercial use), an API
 after you stop for the most accurate text at the cost of waiting.
 
@@ -1162,7 +1181,7 @@ for example
 An engine whose extra is there but fails to load (a dependency missing
 after an interrupted install, or a Nemotron model that fails to download
 or is broken) falls back the same way, and so do openai-realtime,
-mistral-realtime, deepgram-realtime and elevenlabs-realtime without an API key. A reinstall
+mistral-realtime, deepgram-realtime, elevenlabs-realtime and gemini-realtime without an API key. A reinstall
 leaves the Hugging Face cache alone, so for a Nemotron model that can't
 be downloaded or loaded the warning gives no install command. A model
 that fails to load names its cache directory instead (for example
@@ -1610,6 +1629,88 @@ and the whole recording is kept for the retry key, or goes to the API
 right after you stop if nothing was typed yet and `final_engine` is `api`.
 
 Every recording goes to ElevenLabs, live, while you speak.
+
+### Gemini Transcribe Live: text per phrase, a live tail in Emacs
+
+`--stream-engine gemini-realtime` sends the recording to Google's
+[Gemini Transcribe Live](https://ai.google.dev/gemini-api/docs/live-api/live-transcribe)
+(`gemini-transcribe-live-1`) while you speak. Gemini answers with interim
+hypotheses, which later ones revise, and final text, which it never
+changes; TalkType types only the final text (the default `VERBATIM` mode,
+each final piece is appended), and in Emacs shows the latest interim
+hypothesis as the dimmed tail. It needs the `realtime` extra, and `local`
+for the Whisper retry configured below (with `final_engine: api` and an
+`api_url`, `realtime` alone is enough):
+
+```bash
+uv tool install --force 'talktype[local,realtime] @ git+https://github.com/ChristianGeng/talktype'
+```
+
+```yaml
+transcription:
+  mode: local                    # mode api turns streaming off
+  streaming: true
+  stream_engine: gemini-realtime
+  gemini_realtime_model: gemini-transcribe-live-1   # the default; gemini-3.5-transcribe-live is its predecessor
+  final_engine: whisper          # the retry key: local Whisper
+  api_key_command: gopass show -o api/gemini
+  language: en                   # optional; without it Gemini detects the language
+```
+
+- **The key is part of the URL.** Google takes the [API key](#api-key) as
+  the `key` query parameter of the WebSocket URL, not as a header. So
+  TalkType builds the URL with the key only inside the connection call;
+  every log line, status, error message and usage record names the URL
+  without its query (`wss://generativelanguage.googleapis.com/ws/…`), and
+  key-like text in an error from Google is cut. Set
+  `gemini_realtime_url` without a key (a `key` there is replaced). The
+  usual rules hold: only over `wss` (or `ws` to this machine), read again
+  after a refusal, and a fallback to a local engine with a warning without
+  a key or the `realtime` extra.
+- **Connection.** The first message sets up the session: the model, text
+  responses only, and the transcription with `languageCodes` (`language`
+  as a BCP-47 code: a bare `en` becomes `en-US`, `de` `de-DE`, and so on
+  for the common languages, a regional code goes as written; without one
+  Gemini detects the language) and, with `text.api_vocabulary`, the
+  vocabulary as `customVocabulary` (up to 1000 terms). TalkType waits for
+  `setupComplete`, then sends the audio (16 kHz PCM16 as recorded, base64
+  in JSON, about 100 ms per message); when you stop it sends
+  `audioStreamEnd`.
+- **Text.** Final text comes per stretch of speech; a turn's end releases
+  a held number, and numbers, replacements and the vocabulary apply as
+  with the other engines. The docs leave open what Gemini sends after
+  `audioStreamEnd` when nothing is left to say, so TalkType ends the
+  dictation at the turn's end (one that follows text received after the
+  end message; an earlier turn's end doesn't count), when the server
+  closes the connection cleanly after a final piece (kept for the retry
+  key as below), or after 0.5 s following a final piece that
+  no turn end followed, or after 2 s without any text (counted from the latest interim or final
+  text, not from the end message). A dictation that ended by
+  one of those waits keeps its recording for the retry key, in case words
+  came later; the next recording replaces it.
+- **Tail.** With `stream_tail` (default on) and the emacs route, the
+  latest interim hypothesis shows as the dimmed tail, which the next final
+  piece replaces. Other routes get only the final text.
+- **Ten minutes.** A session lasts at most ten minutes, counted from the
+  connection; connecting and the setup take part of it, so `recording.max_s`
+  (default 600, and 0 means no limit) must be at most 570, a 30 s margin.
+  TalkType says so at start when it isn't; the server ends a longer session, which
+  fails the stream (the words typed stay, the recording goes to the retry
+  key).
+- **Retry.** The retry key and `final_engine: api` are not changed by this
+  engine: the retry goes to local Whisper, or to the `api_url` you set. A
+  Gemini batch retry (`gemini-transcribe-1`) is not built yet.
+- **Price.** $0.0038 a minute of audio in and $0.0026 a minute of text out,
+  about $0.0064 in all (as of 2026-12); `talktype-usage` counts the audio
+  sent. There is no balance query.
+
+A failed stream is handled as for
+[openai-realtime](#openai-realtime-streaming-from-the-cloud): the error
+beep and `STREAM FAILED` at once, the words typed so far stay, and the
+whole recording is kept for the retry key.
+
+Every recording goes to Google, live, while you speak. The protocol is
+written from Google's documentation; it has not been run live yet.
 
 ### How streamed words reach the window
 

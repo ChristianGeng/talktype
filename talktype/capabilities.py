@@ -1,8 +1,8 @@
 """What each engine and API provider can do, in one place (#137).
 
 TalkType has eight engine paths: Whisper, Parakeet and Nemotron run
-locally; openai-realtime, mistral-realtime, deepgram-realtime and
-elevenlabs-realtime stream from the cloud; and an API transcribes after you stop (mode api, or
+locally; openai-realtime, mistral-realtime, deepgram-realtime,
+elevenlabs-realtime and gemini-realtime stream from the cloud; and an API transcribes after you stop (mode api, or
 final_engine api), its provider told by its URL. They differ in how text
 arrives, where the audio goes, which languages they take, what they cost
 and whether they take the vocabulary as a hint. Features that depend on
@@ -39,6 +39,7 @@ from talktype import (
     deepgram,
     elevenlabs,
     engines,
+    gemini,
     mistral_realtime,
     nemotron,
     realtime,
@@ -55,8 +56,9 @@ OUTPUTS = ("word", "phrase", "correcting", "after-stop")
 LOCATIONS = ("local", "cloud")
 # The vocabulary as a hint (text.hotwords for Whisper, text.api_vocabulary
 # for the rest): Whisper's hotwords, OpenAI's prompt, Mistral's
-# context_bias, Deepgram's keyterm, ElevenLabs' keyterms; None: no hint.
-HINTS = ("hotwords", "prompt", "context_bias", "keyterm", "keyterms")
+# context_bias, Deepgram's keyterm, ElevenLabs' keyterms, Gemini's
+# customVocabulary; None: no hint.
+HINTS = ("hotwords", "prompt", "context_bias", "keyterm", "keyterms", "customVocabulary")
 
 # The list prices below, in USD per minute of audio, as of this month.
 PRICE_DATE = "2026-12"
@@ -196,6 +198,22 @@ ENTRIES: dict[str, Capability] = {
             balance=balance.elevenlabs,
             vocabulary_hint="keyterms",
         ),
+        # Final pieces per stretch of speech; interim hypotheses only to the
+        # Emacs tail. $0.0038 audio in plus $0.0026 text out a minute.
+        Capability(
+            "gemini-realtime",
+            "Gemini Transcribe Live",
+            "phrase",
+            "cloud",
+            None,
+            True,
+            None,
+            0.0064,
+            model_prices={"gemini-transcribe-live-1": 0.0064},
+            default_model=gemini.DEFAULT_MODEL,
+            model_key="gemini_realtime_model",
+            vocabulary_hint="customVocabulary",
+        ),
         Capability(
             "openai-api",
             "OpenAI API",
@@ -316,6 +334,7 @@ STREAM_URLS = {
     "mistral-realtime": ("mistral_realtime_url", mistral_realtime.DEFAULT_URL),
     "deepgram-realtime": ("deepgram_realtime_url", deepgram.DEFAULT_URL),
     "elevenlabs-realtime": ("elevenlabs_realtime_url", elevenlabs.DEFAULT_URL),
+    "gemini-realtime": ("gemini_realtime_url", gemini.DEFAULT_URL),
 }
 
 
@@ -569,6 +588,8 @@ def cost_per_min(
     if model is _CONFIG:
         model = _text(trans.get(entry.model_key)) if entry.model_key else None
     model = model or entry.default_model
+    if entry.name == "gemini-realtime" and model.startswith("models/"):
+        model = model[len("models/"):]  # the setup accepts both forms
     auto = not language or language == entry.auto_language
     if auto and model == entry.default_model and entry.auto_cost_per_min is not None:
         return entry.auto_cost_per_min
