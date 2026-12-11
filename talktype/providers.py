@@ -173,9 +173,14 @@ def apply(config: Mapping, profile: Mapping | None = None) -> dict:
     return resolve(config, profile).config
 
 
-def _host(url: str | None) -> str:
+def _host(url) -> str:
+    """The lower-case host of `url`; empty for anything that isn't a URL
+    text (a number in the config, say). Only the host is compared, never
+    port or scheme."""
+    if not isinstance(url, str):
+        return ""
     try:
-        return (urllib.parse.urlsplit(url or "").hostname or "").lower()
+        return (urllib.parse.urlsplit(url).hostname or "").lower()
     except ValueError:
         return ""
 
@@ -187,9 +192,14 @@ def stream_url(resolved: Resolved, engine: str, own_url: str | None = None) -> s
     one the provider names. Without it, the engine's vendor host (that of
     its default URL) must be the host of the provider's `realtime_url`, or,
     when that host is no vendor's, of its `api_url`. ProviderError otherwise:
-    the key would go to a host the provider didn't name."""
+    the key would go to a host the provider didn't name. The check is by
+    host: port and scheme are not compared."""
     if resolved.used is None or engine not in capabilities.STREAM_URLS:
         return None
+    if own_url is not None and not isinstance(own_url, str):
+        raise ProviderError(
+            f"the {engine} URL must be text (provider {resolved.used!r})"
+        )
     default = capabilities.STREAM_URLS[engine][1]
     vendor = _host(default)
     vendors = {_host(d) for _, d in capabilities.STREAM_URLS.values()}

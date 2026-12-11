@@ -442,17 +442,28 @@ def provider_after_args(parser, args, trans: dict) -> None:
                 setattr(args, key, None)
         args.api_url = None
         return
+    # A key flag given alone is the one key source: the provider's other
+    # one (or config's) would otherwise sit next to it.
+    flagged = [k for k in provider_settings.KEY_SOURCES if k in given]
+    if flagged:
+        for key in provider_settings.KEY_SOURCES:
+            if key not in flagged:
+                setattr(args, key, None)
     engine = args.stream_engine
     if resolved.used is None or engine not in capabilities.STREAM_URLS:
         return
     url_key = capabilities.STREAM_URLS[engine][0]
-    own_url = getattr(args, url_key) if url_key in given else trans.get(url_key)
+    flag_given = url_key in given
+    own_url = getattr(args, url_key) if flag_given else trans.get(url_key)
+    if own_url == "":
+        own_url = None
     try:
-        url = provider_settings.stream_url(resolved, engine, own_url or None)
+        url = provider_settings.stream_url(resolved, engine, own_url)
     except provider_settings.ProviderError as e:
         print(f"Config error: {e}")
         sys.exit(1)
-    if not own_url:
+    # An explicit flag, even an empty one, is never replaced.
+    if own_url is None and not flag_given:
         setattr(args, url_key, url)
 
 

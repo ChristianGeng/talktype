@@ -588,6 +588,34 @@ def test_the_vendor_keeps_its_key_for_its_own_stream_engine(home, monkeypatch, c
     assert capsys.readouterr().err == ""
 
 
+def test_a_stream_url_that_is_not_text_is_a_config_error(home, monkeypatch, capsys):
+    (home / "config.yaml").write_text(STREAM_PROVIDER)
+    (home / "profile.yaml").write_text(
+        "transcription:\n  mode: api\n  provider: mistral\n  mistral_realtime_url: 123\n"
+    )
+    monkeypatch.setattr(sys, "argv", ["talktype", "--stream-engine", "mistral-realtime"])
+    with pytest.raises(SystemExit):
+        t.parse_args()
+    assert "must be text" in capsys.readouterr().out
+
+
+def test_a_key_flag_alone_clears_the_providers_other_key_source(home, monkeypatch):
+    args = provider_args(home, monkeypatch, "--api-key-env", "MY_KEY")
+    assert args.api_key_env == "MY_KEY"
+    assert args.api_key_command is None
+    args = provider_args(home, monkeypatch, "--api-key-command", "pass x")
+    assert args.api_key_command == "pass x" and args.api_key_env is None
+
+
+def test_an_empty_stream_url_flag_is_not_replaced_by_the_providers(home, monkeypatch, capsys):
+    # The app refuses an empty URL; the provider's URL must not hide it.
+    with pytest.raises(SystemExit):
+        provider_args(
+            home, monkeypatch, "--stream-engine", "mistral-realtime", "--mistral-realtime-url", ""
+        )
+    assert "mistral_realtime_url must be text" in capsys.readouterr().err
+
+
 def test_an_own_stream_url_on_a_host_the_provider_doesnt_name_is_a_config_error(
     home, monkeypatch, capsys
 ):
