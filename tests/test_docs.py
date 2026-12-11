@@ -88,6 +88,7 @@ SAMPLE_PROFILES = {
     "api/mistral-live": ("mistral-realtime", None, "mistral-api"),
     "api/deepgram-live": ("deepgram-realtime", None, "deepgram-api"),
     "api/elevenlabs-live": ("elevenlabs-realtime", None, "elevenlabs-api"),
+    "api/gemini-live": ("gemini-realtime", None, "whisper"),
     "local/nemotron": ("nemotron", None, "whisper"),
     "local/parakeet": ("parakeet", "parakeet", "whisper"),
     "mixed/nemotron-openai": ("nemotron", None, "openai-api"),

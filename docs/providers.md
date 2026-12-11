@@ -205,6 +205,39 @@ recording is kept for the retry key, which goes to the same account.
 Keyterms cost extra (about $0.05 an hour). A regional language code goes
 as its language part (`en` for `en-GB`).
 
+### Gemini Transcribe Live (`gemini-realtime`)
+
+Google's Gemini Transcribe Live, `gemini-transcribe-live-1` by default
+(`gemini-3.5-transcribe-live` is its predecessor with the same schema).
+It answers with interim hypotheses, which it revises, and final text per
+stretch of speech; TalkType uses the default `VERBATIM` mode, where each
+final piece is appended (`SMART`, with cumulative text, is not supported).
+
+```yaml
+# ~/.config/talktype/profiles/api/gemini-live.yaml: Gemini Transcribe Live
+# while you speak, retry by local Whisper (see Gemini Transcribe Live)
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: gemini-realtime
+  final_engine: whisper
+  api_key_command: gopass show -o api/gemini
+```
+
+Caveats: **the API key is a query parameter of the WebSocket URL**, so
+TalkType never logs, prints or records the URL with its query, and cuts
+key-like text from Google's error messages. A session **lasts at most ten
+minutes**: keep `recording.max_s` below 600 (TalkType warns at start when
+it is 600 or 0). The docs leave open what the server sends after
+`audioStreamEnd`; TalkType ends at a turn's end or by a short wait, and
+keeps the recording for the retry key in the second case. The retry goes
+to local Whisper (this profile needs the `local` extra for it) or to an
+`api_url` you set; a Gemini batch retry is not built. $0.0038 a minute
+for the audio in plus $0.0026 for the text out, about $0.0064 (as of
+2026-12). The protocol was written from the documentation and has not
+been measured live yet. A bare language code goes as a BCP-47 one (`en`
+as `en-US`).
+
 ## APIs after you stop
 
 The whole recording goes to the API once you stop, in mode api (no

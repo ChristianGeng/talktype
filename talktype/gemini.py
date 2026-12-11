@@ -1,0 +1,296 @@
+"""Google's Gemini Transcribe Live (#171), without the network.
+
+`stream_engine: gemini-realtime` sends the recording while you speak over
+a WebSocket and types each final piece of text as it arrives. Interim
+hypotheses, which later ones revise, only go to the Emacs tail, as
+Deepgram's and ElevenLabs' interim results do. This module holds what can
+be tested without network, X11 or audio: the URL, the messages sent
+(setup, audio, the end of the stream) and `Transcript`, which turns the
+server's messages into text to write.
+
+**The API key is part of the URL's query** (`?key=KEY`), not a header. So
+the URL `stream_url` returns without the key is the one that goes to logs
+and messages (`talktype.realtime.redacted` cuts the query anyway), and
+`connect_url` makes the one that is only handed to the WebSocket
+connection. No error text, log line or usage record holds either the key
+or the URL with it: `Transcript` cuts key-like runs from the server's
+error messages, and `realtime.connect` words its errors without the
+query.
+
+As documented (December 2026, from the issue's links; not re-checked live
+by this module's author, see the live test after the merge):
+https://ai.google.dev/gemini-api/docs/live-api/live-transcribe
+https://aistudio.google.com/docs/models/gemini-transcribe-live-1
+(model `gemini-transcribe-live-1`, a setup message with
+`inputAudioTranscription` holding `languageCodes` and `customVocabulary`,
+`realtimeInput.audio` as base64 `audio/pcm;rate=16000`, `audioStreamEnd`,
+and in `serverContent` the `interimInputTranscription`, the
+`inputTranscription` (VERBATIM mode: each final piece is appended), and
+`turnComplete` / `generationComplete`; a session lasts at most ten
+minutes.)
+"""
+
+import base64
+import re
+import urllib.parse
+from dataclasses import dataclass
+
+from talktype.realtime import clean
+
+HOST = "generativelanguage.googleapis.com"
+DEFAULT_URL = (
+    f"wss://{HOST}/ws/google.ai.generativelanguage.v1beta."
+    "GenerativeService.BidiGenerateContent"
+)
+DEFAULT_MODEL = "gemini-transcribe-live-1"
+RATE = 16000  # audio/pcm;rate=16000, the rate TalkType records at: no resampling
+MIME_TYPE = f"audio/pcm;rate={RATE}"
+# "About 100 ms per message": a backlog after a slow connect goes out in
+# messages of this size.
+CHUNK_BYTES = RATE * 2 // 10
+# customVocabulary: "up to 1,000 terms".
+VOCABULARY_TERMS = 1000
+# A session lasts at most ten minutes: the recording's maximum length
+# (autostop) must stay below it, or the server ends the stream.
+SESSION_LIMIT_S = 600
+# The query parameter that carries the key.
+KEY_PARAM = "key"
+# Region added to a bare language code: BCP-47 codes with a region are
+# what the API documents (`de-DE`), so a bare code is completed to its
+# most common region. Another bare code, and every regional one, goes as
+# given. To be checked by the live test.
+REGIONS = {
+    "en": "en-US",
+    "de": "de-DE",
+    "fr": "fr-FR",
+    "es": "es-ES",
+    "pt": "pt-BR",
+    "it": "it-IT",
+    "nl": "nl-NL",
+    "ja": "ja-JP",
+    "ko": "ko-KR",
+    "zh": "zh-CN",
+    "ru": "ru-RU",
+    "pl": "pl-PL",
+    "sv": "sv-SE",
+    "da": "da-DK",
+    "fi": "fi-FI",
+    "tr": "tr-TR",
+    "hi": "hi-IN",
+}
+# Google API keys are "AIza" and 35 more characters; anything as long
+# that looks like a key is cut from messages.
+_KEY_LIKE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9_\-]{24,}(?![A-Za-z0-9_\-])")
+# What an error says about the session's end by the server.
+_QUERY_KEY = re.compile(r"([?&]" + KEY_PARAM + r"=)[^&\s\"']*")
+
+
+def language(code: str | None) -> list[str]:
+    """`languageCodes`: the configured code as BCP-47 (`en` as `en-US`,
+    `pt_BR` as `pt-BR`); empty, which makes the server detect the language,
+    without one."""
+    if not isinstance(code, str) or not code.strip():
+        return []
+    parts = re.split(r"[-_]", code.strip())
+    base = parts[0].lower()
+    if len(parts) == 1:
+        return [REGIONS.get(base, base)]
+    return [f"{base}-{'-'.join(p.upper() if len(p) == 2 else p.title() for p in parts[1:])}"]
+
+
+def vocabulary_that_fit(terms: list[str]) -> list[str]:
+    """The terms Gemini takes: at most VOCABULARY_TERMS, in their order,
+    none empty."""
+    return [t for t in terms if isinstance(t, str) and t.strip()][:VOCABULARY_TERMS]
+
+
+def stream_url(base: str) -> str:
+    """The WebSocket URL without a key: `base` without a `key` parameter
+    in its query. This is the URL that goes into logs."""
+    parts = urllib.parse.urlsplit(base)
+    query = [
+        (k, v)
+        for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+        if k != KEY_PARAM
+    ]
+    return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
+
+
+def connect_url(base: str, key: str) -> str:
+    """The URL to connect to, with the key in its query. Never to be
+    logged, printed or put into a message: hand it to the connection
+    only."""
+    parts = urllib.parse.urlsplit(stream_url(base))
+    query = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    query.append((KEY_PARAM, key))
+    return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
+
+
+def model_name(model: str) -> str:
+    """The model as the setup names it: `models/<model>`."""
+    return model if model.startswith("models/") else f"models/{model}"
+
+
+def setup(model: str, code: str | None, vocabulary: list[str] | None = None) -> dict:
+    """The first message: text responses only, the transcription with the
+    languages (none: detection) and the vocabulary. The default mode,
+    VERBATIM, appends each final piece; SMART's cumulative text is not
+    supported."""
+    transcription: dict = {"languageCodes": language(code)}
+    terms = vocabulary_that_fit(vocabulary or [])
+    if terms:
+        transcription["customVocabulary"] = terms
+    return {
+        "setup": {
+            "model": model_name(model),
+            "generationConfig": {"responseModalities": ["TEXT"]},
+            "inputAudioTranscription": transcription,
+        }
+    }
+
+
+def chunks(pcm: bytes) -> list[dict]:
+    """The realtimeInput messages that send `pcm` (16-bit little-endian
+    mono at RATE), at most CHUNK_BYTES each; none for no audio."""
+    return [
+        {
+            "realtimeInput": {
+                "audio": {
+                    "data": base64.b64encode(pcm[i : i + CHUNK_BYTES]).decode("ascii"),
+                    "mimeType": MIME_TYPE,
+                }
+            }
+        }
+        for i in range(0, len(pcm), CHUNK_BYTES)
+    ]
+
+
+def end() -> dict:
+    """No more audio: the server finishes what it has heard."""
+    return {"realtimeInput": {"audioStreamEnd": True}}
+
+
+def too_long(max_s) -> bool:
+    """Whether a recording of `max_s` seconds (0: no limit) may outlast
+    the session's SESSION_LIMIT_S."""
+    return not max_s or max_s >= SESSION_LIMIT_S
+
+
+@dataclass
+class Transcript:
+    """Gemini's messages as text to write.
+
+    `inputTranscription` pieces are final (VERBATIM): each is written as it
+    arrives, a space before it. `interimInputTranscription` is the
+    hypothesis, kept in `interim` for the Emacs tail. `turnComplete` and
+    `generationComplete` end a turn, and after the stream's end
+    (`audioStreamEnd`) the first of them is the answer.
+
+    The docs leave open what the server sends after `audioStreamEnd` when
+    nothing is left to say, so two waits decide by the `now` clock (the
+    session passes time.monotonic) instead: a final piece after the end is
+    only `settling`, and done() comes `grace` seconds later unless a turn
+    ends first; and with nothing heard at all after the end, done() comes
+    `quiet` seconds after it was sent. An end by either wait is a guess,
+    which `uncertain` says: the session then keeps the recording for the
+    retry key. Same interface as `elevenlabs.Transcript`.
+    """
+
+    grace: float = 0.0
+    quiet: float = 0.0
+    now: object = None  # () -> seconds; the session passes time.monotonic
+    interim: str = ""  # the latest interim hypothesis, "" after a final piece
+    error: str | None = None  # the first error that ends the session
+    refused: bool = False  # the server refused the key: read it again
+    # "no", "sent" (the end), "settling" (a final piece after it), then
+    # "answered"
+    final_commit: str = "no"
+    sent_at: float = 0.0
+    settled_at: float = 0.0
+    uncertain: bool = False  # done() by a wait, not by a turn's end
+
+    def feed(self, event: dict) -> list[tuple[str, bool]]:
+        if self.final_commit == "answered":
+            return []
+        if "error" in event:
+            self.error = self.error or _reason(event.get("error"))
+            self.refused = self.refused or _refused(event.get("error"))
+            return []
+        content = event.get("serverContent")
+        if not isinstance(content, dict):
+            return []
+        out: list[tuple[str, bool]] = []
+        interim = _text(content.get("interimInputTranscription"))
+        if interim is not None:
+            self.interim = interim.strip()
+            if self.interim and self.final_commit == "settling":
+                self.final_commit = "sent"  # more words: their turn ends next
+        final = _text(content.get("inputTranscription"))
+        if final is not None:
+            self.interim = ""
+            if self.final_commit in ("sent", "settling"):
+                self.final_commit = "settling"
+                self.settled_at = self._now()
+            if final.strip():
+                out.append((" " + final.strip(), False))
+        if content.get("turnComplete") or content.get("generationComplete"):
+            self.interim = ""
+            if self.final_commit in ("sent", "settling"):
+                self.final_commit = "answered"
+            out.append(("", True))
+        return out
+
+    def handle(self, event: dict) -> str:
+        """The text to write for the event."""
+        return "".join(text for text, _ in self.feed(event))
+
+    def committing(self):
+        """The end of the stream is sent next; done() waits for its answer."""
+        if self.final_commit == "no":
+            self.final_commit = "sent"
+            self.sent_at = self._now()
+
+    def done(self) -> bool:
+        if self.final_commit == "settling" and self._now() - self.settled_at >= self.grace:
+            self.final_commit, self.uncertain = "answered", True
+        elif self.final_commit == "sent" and self._now() - self.sent_at >= self.quiet:
+            self.final_commit, self.uncertain = "answered", True
+        return self.final_commit == "answered"
+
+    def flush(self) -> str:
+        """Nothing waits: final pieces were written as they arrived, and an
+        interim hypothesis may still be wrong."""
+        return ""
+
+    def _now(self) -> float:
+        return self.now() if self.now else 0.0
+
+
+def _text(piece) -> str | None:
+    """The `text` of a transcription object, cleaned; None if the message
+    has no such object."""
+    if not isinstance(piece, dict):
+        return None
+    return clean(piece.get("text"))
+
+
+def _refused(error) -> bool:
+    if not isinstance(error, dict):
+        return False
+    status = str(error.get("status") or "").upper()
+    return error.get("code") in (401, 403) or status in ("UNAUTHENTICATED", "PERMISSION_DENIED")
+
+
+def _reason(error) -> str:
+    """An error's text and status, for the log: shortened, anything that
+    looks like a key (or a `key=` in a URL) cut out, control characters as
+    spaces."""
+    if not isinstance(error, dict):
+        text = str(error) if error else "unknown error"
+    else:
+        text = str(error.get("message") or "unknown error")
+        status = error.get("status")
+        if status:
+            text = f"{text} ({status})"
+    text = _QUERY_KEY.sub(r"\1[redacted]", text)
+    return clean(_KEY_LIKE.sub("[redacted]", text))[:200].strip()

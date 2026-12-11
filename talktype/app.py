@@ -55,6 +55,7 @@ from talktype import elevenlabs
 from talktype import emacssocket
 from talktype import emacstext
 from talktype import engines
+from talktype import gemini
 from talktype import language as languages
 from talktype import mistral_realtime
 from talktype import modifiers
@@ -588,11 +589,12 @@ Examples:
         choices=engines.ENGINES,
         default=trans.get("stream_engine", "whisper"),
         help="Engine for streaming (default: whisper). parakeet, nemotron, openai-realtime, "
-             "mistral-realtime, deepgram-realtime and elevenlabs-realtime need their extras; "
+             "mistral-realtime, deepgram-realtime, elevenlabs-realtime and gemini-realtime "
+             "need their extras; "
              "nemotron streams natively, each chunk decoded once; openai-realtime, "
-             "mistral-realtime, deepgram-realtime and elevenlabs-realtime send the audio to "
-             "OpenAI's Realtime API, Mistral's Voxtral Realtime, Deepgram or ElevenLabs "
-             "Scribe Realtime while you speak"
+             "mistral-realtime, deepgram-realtime, elevenlabs-realtime and gemini-realtime "
+             "send the audio to OpenAI's Realtime API, Mistral's Voxtral Realtime, Deepgram, "
+             "ElevenLabs Scribe Realtime or Gemini Transcribe Live while you speak"
     )
     parser.add_argument(
         "--stream-output",
@@ -767,6 +769,25 @@ Examples:
              f"(default: {elevenlabs.DEFAULT_URL})"
     )
     parser.add_argument(
+        "--gemini-realtime-model",
+        default=(
+            gemini.DEFAULT_MODEL
+            if trans.get("gemini_realtime_model") is None
+            else trans.get("gemini_realtime_model")
+        ),
+        help=f"Model for --stream-engine gemini-realtime (default: {gemini.DEFAULT_MODEL})"
+    )
+    parser.add_argument(
+        "--gemini-realtime-url",
+        default=(
+            gemini.DEFAULT_URL
+            if trans.get("gemini_realtime_url") is None
+            else trans.get("gemini_realtime_url")
+        ),
+        help="WebSocket URL for --stream-engine gemini-realtime, without the key (TalkType "
+             f"adds it as the key query parameter) (default: {gemini.DEFAULT_URL})"
+    )
+    parser.add_argument(
         "--stream-interval",
         type=float,
         default=trans.get("stream_interval", 1.0),
@@ -851,6 +872,7 @@ Examples:
         "realtime_model", "realtime_url", "mistral_realtime_model", "mistral_realtime_url",
         "deepgram_realtime_model", "deepgram_realtime_url",
         "elevenlabs_realtime_model", "elevenlabs_realtime_url",
+        "gemini_realtime_model", "gemini_realtime_url",
     ):
         value = getattr(args, key)
         if not (isinstance(value, str) and value.strip()):
@@ -860,6 +882,7 @@ Examples:
         "mistral-realtime": "mistral_realtime_url",
         "deepgram-realtime": "deepgram_realtime_url",
         "elevenlabs-realtime": "elevenlabs_realtime_url",
+        "gemini-realtime": "gemini_realtime_url",
     }
     if args.stream_engine in url_key:
         key = url_key[args.stream_engine]
@@ -1606,6 +1629,7 @@ def start_recording():
             "mistral-realtime": MistralRealtimeSession,
             "deepgram-realtime": DeepgramRealtimeSession,
             "elevenlabs-realtime": ElevenLabsRealtimeSession,
+            "gemini-realtime": GeminiRealtimeSession,
         }.get(config.stream_engine, StreamingSession)()
     beep_start()
     set_terminal_title("🎤 RECORDING...")
@@ -1912,6 +1936,16 @@ def elevenlabs_vocabulary_line(label: str, terms: list[str], sent: list[str]) ->
     return f"{label}: {len(sent)} terms as keyterms{rest}"
 
 
+def gemini_vocabulary_line(terms: list[str]) -> str:
+    """The start-up line for text.api_vocabulary with Gemini: the terms
+    sent as customVocabulary."""
+    if not terms:
+        return "Realtime vocabulary: none sent, text.vocabulary is empty"
+    sent = len(gemini.vocabulary_that_fit(terms))
+    rest = f"; the other {len(terms) - sent} don't fit" if sent < len(terms) else ""
+    return f"Realtime vocabulary: {sent} terms as customVocabulary{rest}"
+
+
 def wav_seconds(wav_buffer: io.BytesIO) -> float:
     """The length of the WAV in `wav_buffer`, 0 if it doesn't read as one."""
     position = wav_buffer.tell()
@@ -1939,6 +1973,8 @@ def stream_entry() -> capabilities.Capability:
         "mistral_realtime_url",
         "deepgram_realtime_url",
         "elevenlabs_realtime_url",
+        "gemini_realtime_url",
+        "gemini_realtime_model",
     )
     settings = {key: getattr(config, key, None) for key in keys}
     return capabilities.entry(config.stream_engine, settings)
@@ -4119,6 +4155,101 @@ class ElevenLabsRealtimeSession(DeepgramRealtimeSession):
         return self._transcript.done()
 
 
+GEMINI_SETUP_S = 10.0  # from the setup message to setupComplete
+# After the end of the stream, a final piece may be followed by its turn's
+# end; this long we wait for it, and this long for any answer at all when
+# nothing is left to say (the docs leave it open what the server sends then).
+GEMINI_FINAL_GRACE_S = 0.5
+GEMINI_QUIET_GRACE_S = 2.0
+
+
+class GeminiRealtimeSession(ElevenLabsRealtimeSession):
+    """Types what Google's Gemini Transcribe Live transcribes while you speak (#171).
+
+    ElevenLabsRealtimeSession (the interim text as the Emacs tail, the
+    grace after the stop) with Gemini's protocol: a setup message first
+    (model, languages, vocabulary), 16 kHz PCM16 base64 in JSON, and
+    audioStreamEnd at the stop. Final pieces are typed and never revised;
+    a turn's end releases a held number. An end by a wait, not by a turn's
+    end, is `uncertain_end`: the recording is kept for the retry key.
+
+    The API key is in the URL's query. `_url()` is the URL without it,
+    the only one that is ever logged; the one with the key is made inside
+    `_connect` and handed to the connection, whose errors never name the
+    query (realtime.connect). No other place builds it.
+    """
+
+    ENGINE = "gemini-realtime"
+    RATE = gemini.RATE
+
+    def _url(self) -> str:
+        return gemini.stream_url(config.gemini_realtime_url)
+
+    def _connect(self, url: str, key: str):
+        return realtime.connect(gemini.connect_url(url, key), key, in_url=True)
+
+    def _new_transcript(self):
+        return gemini.Transcript(
+            grace=GEMINI_FINAL_GRACE_S, quiet=GEMINI_QUIET_GRACE_S, now=time.monotonic
+        )
+
+    def _setup(self) -> None:
+        """Send the setup and wait for setupComplete (audio waits for it);
+        returns None: it is sent here, before the receiver thread starts."""
+        self._conn.send(
+            gemini.setup(config.gemini_realtime_model, config.language, self._prompt())
+        )
+        deadline = time.monotonic() + GEMINI_SETUP_S  # for all events together
+        message = f"no setupComplete from the server within {GEMINI_SETUP_S:g} s"
+        while True:
+            if time.monotonic() >= deadline:
+                raise realtime.RealtimeError(message)
+            try:
+                event = self._conn.recv(timeout=max(0.0, deadline - time.monotonic()))
+            except realtime.RealtimeError as e:
+                if not e.timeout:
+                    raise
+                raise realtime.RealtimeError(message) from None
+            if event is None:
+                raise realtime.RealtimeError("the server closed the connection")
+            if "setupComplete" in event:
+                return None
+            self._handle(event)  # an error, say
+            if self.failure is not None:
+                raise realtime.RealtimeError(self.failure)
+
+    def _appends(self, pcm: bytes) -> list[dict]:
+        return gemini.chunks(pcm)
+
+    def _last(self) -> dict:
+        # Nothing may come back after the end when nothing is left to say:
+        # wake finish() once the quiet wait is over.
+        timer = threading.Timer(GEMINI_QUIET_GRACE_S, self._wake)
+        timer.daemon = True
+        timer.start()
+        return gemini.end()
+
+    def _prompt(self) -> list[str]:
+        """The vocabulary as customVocabulary, with text.api_vocabulary."""
+        return gemini.vocabulary_that_fit(api_vocabulary_terms())
+
+    def _handle(self, event: dict):
+        with self._changed:
+            DeepgramRealtimeSession._handle(self, event)
+            transcript = self._transcript
+            if transcript.refused:
+                api_key.forget()  # the key was refused: read it again next time
+            content = event.get("serverContent")
+            if (
+                transcript.final_commit == "settling"
+                and isinstance(content, dict)
+                and "inputTranscription" in content
+            ):
+                timer = threading.Timer(transcript.grace, self._wake)
+                timer.daemon = True
+                timer.start()
+
+
 # === Main Logic ===
 def report_done(live, text: str):
     """Tell the user the dictation is in, or that it went to the history only.
@@ -5059,6 +5190,8 @@ def print_banner(engine_warning: str | None = None):
         elif realtime_streams and config.stream_engine == "elevenlabs-realtime":
             terms = api_vocabulary_terms()
             print(elevenlabs_vocabulary_line("Realtime vocabulary", terms, elevenlabs.keyterms_that_fit(terms)))
+        elif realtime_streams and config.stream_engine == "gemini-realtime":
+            print(gemini_vocabulary_line(api_vocabulary_terms()))
         elif realtime_streams:
             print(realtime_vocabulary_line(api_vocabulary_terms()))
         if uses_api_after_stop():
@@ -5087,6 +5220,18 @@ def print_banner(engine_warning: str | None = None):
             f"Streaming: types while you speak (elevenlabs-realtime, {config.elevenlabs_realtime_model} "
             f"at {redacted(config.elevenlabs_realtime_url)})"
         )
+    elif config.stream and config.stream_engine == "gemini-realtime":
+        # The URL without its query: the key is sent there.
+        print(
+            f"Streaming: types while you speak (gemini-realtime, {config.gemini_realtime_model} "
+            f"at {redacted(config.gemini_realtime_url)})"
+        )
+        if gemini.too_long(config.max_s):
+            print(
+                f"⚠️  gemini-realtime sessions last at most {gemini.SESSION_LIMIT_S // 60} minutes: "
+                f"set recording.max_s below {gemini.SESSION_LIMIT_S} (now "
+                f"{'0, no limit' if not config.max_s else f'{config.max_s:g}'})"
+            )
     elif config.stream:
         print(f"Streaming: types while you speak, every {config.stream_interval:g} s ({config.stream_engine})")
     warn_engines(engine_warning)
