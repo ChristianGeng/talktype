@@ -535,6 +535,7 @@ transcription:
   api_model: whisper-1     # used with OpenAI-compatible APIs; Groq: whisper-large-v3
   # api_key_env: MISTRAL_API_KEY            # variable holding the API key; see API key
   # api_key_command: gopass show -o api/key # or a command printing it, run on first use
+  # provider: mistral      # a name under providers:, below; see Providers, defined once
   model: base              # Whisper: tiny, base, small, medium, large-v3
   # language: en           # default: auto-detect; talktype-profile language sets it on top
   # cpu_threads: 8         # default: min(8, CPU count); local model
@@ -562,6 +563,11 @@ transcription:
   kitten: kitten           # path of kitty's kitten command; default: found on PATH
   emacsclient: emacsclient # path of emacsclient; default: found on PATH
   # emacs_socket: server   # Emacs server socket name or path (emacsclient -s); default: searched
+
+# providers:               # each API provider once: api_url, one of api_key_env / api_key_command,
+#   mistral:               # api_model, realtime_url; see Providers, defined once
+#     api_url: https://api.mistral.ai/v1/audio/transcriptions
+#     api_key_command: gopass show -o api/mistral
 
 ui:
   minimal: false           # show only the status
@@ -918,25 +924,35 @@ transcription:
   provider: mistral
 ```
 
-`transcription.provider` fills `api_url`, `api_key_env` / `api_key_command`
-and `api_model` for the API mode, `final_engine: api`, the retry key and the
-cloud stream engines (their key is the same one). `realtime_url` is the
-WebSocket URL of the configured `stream_engine` (`realtime_url`,
-`mistral_realtime_url`, `deepgram_realtime_url` or `elevenlabs_realtime_url`
-as that engine reads it); a local engine ignores it.
+`transcription.provider` gives the API mode, `final_engine: api` and the
+retry key their `api_url`, key (`api_key_env` or `api_key_command`) and
+`api_model`. `realtime_url` is the WebSocket URL of the `stream_engine` in
+the end, also from `--stream-engine` (`realtime_url`, `mistral_realtime_url`,
+`deepgram_realtime_url` or `elevenlabs_realtime_url` as that engine reads
+it); a local engine ignores it.
 
-- URL and key travel together, so a key never reaches a host its provider
-  didn't name: with its own `api_url` (or `--api URL`) the provider supplies
-  neither URL nor key, and otherwise it supplies both unless the same file
-  (`config.yaml` or the profile) that names it has a key setting of its own;
-  a key from `config.yaml` is never sent to the provider a profile names.
-  `api_key_env` and `api_key_command` count as one.
-- Other settings directly under `transcription` win over the provider's, so
-  existing profiles keep working unchanged. The provider's `realtime_url`
-  is used for the `stream_engine` in the end, also from `--stream-engine`,
-  unless that engine's URL is set in the config or by its own flag.
-- Provider names (defined and chosen) must not start or end with spaces.
-- An unknown provider, or a provider with an unknown key or a value that
+**The rule: URL, key and model come from one place, so a key never reaches
+a host that place didn't name.**
+
+1. An `api_url` set explicitly wins (`--api` over the profile's over
+   `config.yaml`'s), and its key is only the key set in the same place
+   (`--api-key-env` / `--api-key-command` go with `--api`; no key there, no
+   key). Other places' keys and the providers are not used.
+2. Otherwise the provider (the profile's choice over `config.yaml`'s)
+   supplies URL, key and model; keys and models set elsewhere are dropped,
+   except a model set in the file that names the provider.
+3. A provider defines an `api_url` and exactly one of `api_key_env` /
+   `api_key_command`, else it is a config error.
+4. A cloud stream engine gets the provider's key only if the provider has a
+   `realtime_url` (used as the engine's URL unless you set one) or is that
+   engine's vendor (`openai`, `mistral`, `deepgram`, `elevenlabs`); else
+   TalkType warns at start and only a key set directly under `transcription`
+   applies to that engine.
+
+- Without `transcription.provider` nothing changes: config.yaml and the
+  profile merge as before.
+- Provider names (defined and chosen) must not start or end with spaces. An
+  unknown provider, or a definition with an unknown key or a value that
   isn't text, stops TalkType with a config error (the message names keys
   and providers, never their values). The key rules of the
   [API key](#api-key) stay: https only (plain http to this machine), never

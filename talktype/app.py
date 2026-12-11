@@ -19,6 +19,7 @@ Examples:
 
 import argparse
 import atexit
+import copy
 import io
 import json
 import os
@@ -335,10 +336,9 @@ active_profile: str | None = None  # the profile's name, for the start-up lines
 # language.yaml's language (a code or auto), set by `talktype-profile
 # language` on top of the profile (#139); None without one.
 language_override: str | None = None
-# What transcription.provider filled in (#130): the keys, and its realtime_url
-# for the stream engine that is final only after the command line is parsed.
-provider_supplied: frozenset = frozenset()
-provider_realtime_url: str | None = None
+# What transcription.provider resolved to (#130), for parse_args(): the
+# provider's stream URL and which key goes where depend on the command line.
+provider_resolved: "provider_settings.Resolved | None" = None
 
 
 def profile_path() -> tuple[Path | None, bool]:
@@ -360,11 +360,11 @@ def profile_path() -> tuple[Path | None, bool]:
 
 
 def with_providers(config: dict, profile_data: dict | None, wants_help: bool) -> dict:
-    """config.yaml and the profile merged, each with its provider's settings
-    filled in (#130); a config error, as for a broken profile. Sets
-    `provider_supplied` and `provider_realtime_url` for parse_args()."""
-    global provider_supplied, provider_realtime_url
-    provider_supplied, provider_realtime_url = frozenset(), None
+    """config.yaml and the profile merged, the endpoint decided by
+    `providers.resolve` (#130); a config error, as for a broken profile.
+    Sets `provider_resolved` for parse_args()."""
+    global provider_resolved
+    provider_resolved = None
     try:
         resolved = provider_settings.resolve(config, profile_data)
     except provider_settings.ProviderError as e:
@@ -372,8 +372,7 @@ def with_providers(config: dict, profile_data: dict | None, wants_help: bool) ->
         if wants_help:
             return profiles.merge(config, profile_data or {})
         sys.exit(1)
-    provider_supplied = resolved.supplied
-    provider_realtime_url = resolved.realtime_url
+    provider_resolved = resolved
     return resolved.config
 
 
@@ -416,36 +415,49 @@ def load_config_file() -> dict:
 
 
 # === Argument Parsing ===
-def flag_given(flag: str, short: str | None = None) -> bool:
-    """Whether the command line has `flag` (also as `flag=VALUE`) or `short`."""
-    for arg in sys.argv[1:]:
-        if arg == flag or arg.startswith(flag + "="):
-            return True
-        if short and arg.startswith(short) and not arg.startswith("--"):
-            return True
-    return False
+def given_options(parser) -> set[str]:
+    """The options (by dest) the command line gave, abbreviations and a
+    value equal to the default included: parsed again without defaults."""
+    probe = copy.deepcopy(parser)
+    for action in probe._actions:
+        action.default = argparse.SUPPRESS
+    probe._defaults.clear()
+    return set(vars(probe.parse_args()))
 
 
-def provider_after_args(args, trans: dict) -> None:
-    """transcription.provider's settings against the command line (#130):
-    `--api URL` takes the provider's URL and key away (the key would go to a
-    host the provider didn't name), and the provider's realtime_url fills
-    the URL of the final `--stream-engine` unless that engine's URL is set
-    in the config or by its own flag."""
-    url_keys = {engine: key for engine, (key, _) in capabilities.STREAM_URLS.items()}
-    if flag_given("--api", "-a"):
-        for key in provider_supplied & {"api_url", "api_key_env", "api_key_command"}:
-            setattr(args, key, None)
-        for key, default in capabilities.STREAM_URLS.values():
-            if key in provider_supplied:
-                setattr(args, key, default)
+def provider_after_args(parser, args, trans: dict) -> None:
+    """The provider's endpoint against the command line (#130). `--api URL`
+    is an explicit URL: its key source is only the command line's own key
+    flags. Otherwise a provider that supplied the endpoint gives the final
+    stream engine its realtime_url (unless the config or the engine's URL
+    flag sets one) and its key only where `key_for_stream` allows it."""
+    resolved = provider_resolved
+    if resolved is None or resolved.selected is None:
         return
-    key = url_keys.get(args.stream_engine)
-    if key is None or not provider_realtime_url:
+    given = given_options(parser)
+    if "api" in given:
+        for key in provider_settings.KEY_SOURCES:
+            if key not in given:
+                setattr(args, key, None)
+        args.api_url = None
         return
-    own = trans.get(key) is not None and key not in provider_supplied
-    if not own and not flag_given("--" + key.replace("_", "-")):
-        setattr(args, key, provider_realtime_url)
+    engine = args.stream_engine
+    if resolved.used is None or engine not in capabilities.STREAM_URLS:
+        return
+    url_key = capabilities.STREAM_URLS[engine][0]
+    own_url = trans.get(url_key) is not None or url_key in given
+    if resolved.realtime_url and not own_url:
+        setattr(args, url_key, resolved.realtime_url)
+    if not provider_settings.key_for_stream(resolved, engine, own_url):
+        for key in provider_settings.KEY_SOURCES:
+            if key not in given:
+                setattr(args, key, resolved.own_keys.get(key))
+        print(
+            f"Warning: {engine} gets no key from provider {resolved.used!r} "
+            "(it has no realtime_url for it and is not its vendor, or the URL "
+            "is set separately); only a key set directly under transcription applies.",
+            file=sys.stderr,
+        )
 
 
 def parse_args():
@@ -803,7 +815,7 @@ Examples:
             parser.error(f"transcription.{key} must be one of {', '.join(allowed)}, got {value!r}")
     # The API's address also without mode: api, for final_engine: api (#91).
     args.api_url = trans.get("api_url")
-    provider_after_args(args, trans)
+    provider_after_args(parser, args, trans)
     # Recovery and retry may stay unbound; recording needs a key.
     if not args.setup and get_hotkey(args.hotkey) is None:
         parser.error("hotkeys.record must name a key, such as f10")

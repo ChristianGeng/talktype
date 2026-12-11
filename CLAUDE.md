@@ -217,20 +217,23 @@ loads neither pynput, sounddevice nor X11
   pynput or sounddevice (`tests/test_package_imports.py`),
   so it runs beside a running TalkType; the instance lock is the app's.
 - **`talktype/providers.py`** — [providers defined once](README.md#providers-defined-once)
-  (#130): `check` validates the `providers:` section (name → `KEYS`: api_url,
-  api_key_env, api_key_command, api_model, realtime_url; text values; names
-  without padding) and `resolve(config, profile)` applies
-  `transcription.provider` per layer (config.yaml and the profile
-  separately, then merged; `apply` is its `.config`). URL and key travel
-  together: an own `api_url` takes neither from the provider, a layer's own
-  key source takes the provider's key sources away, and a key inherited
-  from config.yaml is dropped when the profile selects a provider or has
-  its own `api_url`. `Resolved.supplied` names what a provider filled and
-  `realtime_url` is its WebSocket URL, which `provider_after_args()` in
-  `talktype/app.py` applies for the final `--stream-engine` (unless the
-  config or the engine's URL flag sets it) and `--api URL` strips the
-  supplied URL and keys. `ProviderError` messages hold names, never values.
-  Applied before `language.apply` by `with_providers()` in
+  (#130): `check` validates the `providers:` section (name without padding →
+  `KEYS`, text values, an `api_url` and exactly one key source) and
+  `resolve(config, profile)` decides the endpoint once: an explicit
+  `api_url` (profile's over config.yaml's) with the key source of its own
+  layer only, else the selected provider's URL, key and model (other
+  layers' key sources and models dropped; a model in the selecting layer
+  wins). Without `transcription.provider` it is `profiles.merge` as before.
+  `Resolved` holds `selected`, `used`, the provider's `realtime_url` and
+  `own_keys`; `key_for_stream` allows the provider's key to a cloud stream
+  engine only with a `realtime_url` or as its vendor (`VENDORS`), never to
+  a separately set URL. `provider_after_args()` in `talktype/app.py` runs
+  after `parse_args()`: `given_options()` parses the command line again
+  without defaults, so abbreviations and values equal to a default count as
+  given; `--api` keeps only the key flags given with it, and the final
+  `--stream-engine` gets the realtime_url or, if the key is not allowed, the
+  `own_keys` and a start-up warning. `ProviderError` messages hold names,
+  never values. Applied before `language.apply` by `with_providers()` in
   `talktype/app.py` (a config error, `--help` still works) and
   `usage.with_providers()` (a `ValueError`; `unused_providers` resolves each
   profile over the raw `usage.read_config`), which `talktype-profile` and

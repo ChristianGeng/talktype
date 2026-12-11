@@ -1,8 +1,8 @@
 """API providers, defined once (#130).
 
 `providers:` in config.yaml (or a profile) names each provider's connection
-settings; `transcription.provider: NAME` in a profile then fills them in,
-so a key or URL changes in one place:
+settings; `transcription.provider: NAME` then fills them in, so a key or
+URL changes in one place:
 
     providers:
       mistral:
@@ -11,35 +11,44 @@ so a key or URL changes in one place:
         api_model: voxtral-mini-latest
         realtime_url: wss://api.mistral.ai/v1/audio/transcriptions/realtime
 
-`resolve` takes config.yaml and the profile as two layers, before the
-language file, in the app and in `usage.load_config` alike, so
-`talktype-profile` and `talktype-usage` see what TalkType runs with.
+One rule: an endpoint (URL + key source + model) comes from exactly one
+place, so a key never reaches a host that place didn't name.
 
-URL and key travel together, so a key never reaches a host its provider
-didn't name: a layer with its own `api_url` gets neither URL nor key from
-its provider; otherwise the provider supplies both, unless that layer has
-a key source of its own (`api_key_env` and `api_key_command` count as one,
-so there are never two). A key inherited from config.yaml is dropped when
-the profile selects a provider or sets its own `api_url`. Other settings
-set directly under `transcription` win. `realtime_url` fills the URL key
-of the `stream_engine` in the merged config (`realtime_url`,
-`mistral_realtime_url`, ...; nothing for a local engine); the app applies
-it again once `--stream-engine` is known.
+1. An `api_url` given explicitly wins, the profile's over config.yaml's
+   (`--api` over both, in the app). Its key source comes from the same
+   layer only; no key there means no key. Providers add nothing.
+2. Else the selected provider (the profile's over config.yaml's) supplies
+   URL, key source and model; key sources and models of other layers are
+   dropped (a model set in the selecting layer wins).
+3. A provider has an `api_url` and exactly one key source.
+4. A cloud stream engine gets the provider's key only if the provider has a
+   `realtime_url` or is that engine's vendor (`key_for_stream`).
+
+Without any `transcription.provider` the config is merged as it always was.
+`resolve` runs before the language file, in the app and in
+`usage.load_config` alike, so `talktype-profile` and `talktype-usage` see
+what TalkType runs with.
 
 Messages name the provider and the keys, never a value (a key command may
 hold a secret). No app, audio or X11 imports.
 """
 
-import copy
 from collections.abc import Mapping
 from typing import NamedTuple
 
 from talktype import capabilities, profiles
 
 # What a provider may set: the `transcription` key of the same name, except
-# `realtime_url`, which fills the URL key of the stream engine in use.
+# `realtime_url`, the WebSocket URL of the stream engine in use.
 KEYS = ("api_url", "api_key_env", "api_key_command", "api_model", "realtime_url")
 KEY_SOURCES = ("api_key_env", "api_key_command")
+# The cloud stream engine each provider is the vendor of.
+VENDORS = {
+    "openai": "openai-realtime",
+    "mistral": "mistral-realtime",
+    "deepgram": "deepgram-realtime",
+    "elevenlabs": "elevenlabs-realtime",
+}
 
 
 class ProviderError(Exception):
@@ -48,28 +57,35 @@ class ProviderError(Exception):
 
 class Resolved(NamedTuple):
     config: dict
-    supplied: frozenset  # transcription keys a provider filled in
-    realtime_url: str | None  # the provider's, for the final stream engine
+    selected: str | None  # the provider named, whether or not it supplies
+    used: str | None  # the provider supplying the endpoint (rule 2)
+    realtime_url: str | None  # the used provider's WebSocket URL
+    own_keys: dict  # key sources set directly under transcription
 
 
 def _is_set(value) -> bool:
     return value is not None and value != ""
 
 
+def _name_ok(what: str, name) -> None:
+    if not isinstance(name, str) or not name.strip():
+        raise ProviderError(f"{what} must be a provider name")
+    if name != name.strip():
+        raise ProviderError(
+            f"{what} {name.strip()!r} must not have leading or trailing spaces"
+        )
+
+
 def check(providers) -> dict:
-    """`providers` as a mapping of name -> mapping of known keys with
-    text values. ProviderError otherwise."""
+    """`providers` as a mapping of name -> mapping of known keys with text
+    values, an `api_url` and exactly one key source. ProviderError
+    otherwise."""
     if providers is None:
         return {}
     if not isinstance(providers, Mapping):
         raise ProviderError("providers must be a mapping of provider names")
     for name, settings in providers.items():
-        if not isinstance(name, str) or not name.strip():
-            raise ProviderError("provider names must be non-empty text")
-        if name != name.strip():
-            raise ProviderError(
-                f"provider name {name.strip()!r} must not have leading or trailing spaces"
-            )
+        _name_ok("provider name", name)
         if not isinstance(settings, Mapping):
             raise ProviderError(f"providers.{name} must be a mapping")
         for key, value in settings.items():
@@ -80,6 +96,13 @@ def check(providers) -> dict:
                 )
             if value is not None and not isinstance(value, str):
                 raise ProviderError(f"providers.{name}.{key} must be text")
+        if not _is_set(settings.get("api_url")):
+            raise ProviderError(f"providers.{name}.api_url is missing")
+        sources = [k for k in KEY_SOURCES if _is_set(settings.get(k))]
+        if len(sources) != 1:
+            raise ProviderError(
+                f"providers.{name} needs exactly one of {' or '.join(KEY_SOURCES)}"
+            )
     return dict(providers)
 
 
@@ -92,99 +115,75 @@ def _chosen(layer: Mapping) -> str | None:
     chosen = _transcription(layer).get("provider")
     if chosen is None:
         return None
-    if not isinstance(chosen, str) or not chosen.strip():
-        raise ProviderError("transcription.provider must be a provider name")
-    if chosen != chosen.strip():
-        raise ProviderError(
-            f"transcription.provider {chosen.strip()!r} must not have "
-            "leading or trailing spaces"
-        )
+    _name_ok("transcription.provider", chosen)
     return chosen
 
 
-def _layer(layer: Mapping, available: dict):
-    """One layer with its provider's URL, key and model filled in: (layer,
-    supplied keys, the provider's realtime_url or None)."""
-    name = _chosen(layer)
-    if name is None:
-        return dict(layer), set(), None
-    if name not in available:
-        known = ", ".join(sorted(available)) or "none defined"
-        raise ProviderError(
-            f"unknown provider {name!r} in transcription.provider "
-            f"(providers: {known})"
-        )
-    provider = available[name]
-    trans = _transcription(layer)
-    filled = dict(trans)
-    supplied: set = set()
-    realtime = None
-    if _is_set(provider.get("api_model")) and not _is_set(trans.get("api_model")):
-        filled["api_model"] = provider["api_model"]
-        supplied.add("api_model")
-    # URL and key travel together: an own api_url takes neither.
-    if not _is_set(trans.get("api_url")):
-        if _is_set(provider.get("api_url")):
-            filled["api_url"] = provider["api_url"]
-            supplied.add("api_url")
-        if _is_set(provider.get("realtime_url")):
-            realtime = provider["realtime_url"]
-        if not any(_is_set(trans.get(k)) for k in KEY_SOURCES):
-            for key in KEY_SOURCES:
-                if _is_set(provider.get(key)):
-                    filled[key] = provider[key]
-                    supplied.add(key)
-    out = dict(layer)
-    out["transcription"] = filled
-    return out, supplied, realtime
-
-
 def resolve(base: Mapping, profile: Mapping | None = None) -> Resolved:
-    """config.yaml (`base`) and the `profile` on top, each with its own
-    provider applied, then merged; neither argument is changed.
+    """config.yaml (`base`) with the `profile` on top, and the endpoint
+    decided once (the rule above); neither argument is changed.
     ProviderError for an unknown provider or invalid settings."""
     profile = profile or {}
-    # Providers merge by name, key by key, like the other sections.
-    available = profiles.merge(
-        check(base.get("providers")), check(profile.get("providers"))
-    )
-    b_layer, b_supplied, b_realtime = _layer(base, available)
-    p_layer, p_supplied, p_realtime = _layer(profile, available)
-    p_trans = _transcription(profile)
-    selects = _chosen(profile) is not None
-    if selects or _is_set(p_trans.get("api_url")):
-        # The profile's URL decides where a key goes: what config.yaml's
-        # provider supplied (its key included) stays behind.
-        trans = dict(_transcription(b_layer))
-        for key in b_supplied - {"api_model"}:
-            trans.pop(key, None)
-        b_layer["transcription"] = trans
-        b_supplied = b_supplied & {"api_model"}
-        b_realtime = None
-    merged = profiles.merge(b_layer, p_layer)
-    trans = dict(_transcription(merged))
-    supplied = set(p_supplied) | {k for k in b_supplied if not _is_set(p_trans.get(k))}
-    realtime = p_realtime if selects else b_realtime
-    if (
-        "api_url" in p_supplied
-        and not any(_is_set(p_trans.get(k)) for k in KEY_SOURCES)
-    ):
-        # A key inherited from config.yaml must not go to this provider's URL.
+    # A profile's definition of a name replaces config.yaml's whole.
+    defined = {**check(base.get("providers")), **check(profile.get("providers"))}
+    b_name, p_name = _chosen(base), _chosen(profile)
+    for name in (b_name, p_name):
+        if name is not None and name not in defined:
+            known = ", ".join(sorted(defined)) or "none defined"
+            raise ProviderError(
+                f"unknown provider {name!r} in transcription.provider "
+                f"(providers: {known})"
+            )
+    merged = profiles.merge(base, profile)
+    own_keys = {
+        k: v for k, v in _transcription(merged).items() if k in KEY_SOURCES and _is_set(v)
+    }
+    selected = p_name or b_name
+    if selected is None or not isinstance(merged.get("transcription"), Mapping):
+        return Resolved(merged, None, None, None, own_keys)
+    b_trans, p_trans = _transcription(base), _transcription(profile)
+    trans = dict(merged["transcription"])
+    for key in KEY_SOURCES:
+        trans.pop(key, None)
+    used = None
+    realtime = None
+    url_layer = next((t for t in (p_trans, b_trans) if _is_set(t.get("api_url"))), None)
+    if url_layer is not None:  # 1: the key only from the layer with the URL
+        trans["api_url"] = url_layer["api_url"]
         for key in KEY_SOURCES:
-            if key not in p_supplied and _is_set(trans.get(key)):
-                trans[key] = None
-    url_key = capabilities.STREAM_URLS.get(str(trans.get("stream_engine") or ""), (None,))[0]
-    if realtime and url_key and not _is_set(trans.get(url_key)):
-        trans[url_key] = realtime
-        supplied.add(url_key)
-    if isinstance(merged.get("transcription"), Mapping):
-        merged = copy.copy(dict(merged))
-        merged["transcription"] = trans
-    return Resolved(merged, frozenset(supplied), realtime)
+            if _is_set(url_layer.get(key)):
+                trans[key] = url_layer[key]
+    else:  # 2: everything from the provider
+        used = selected
+        provider = defined[used]
+        layer = p_trans if p_name else b_trans
+        trans["api_url"] = provider["api_url"]
+        for key in KEY_SOURCES:
+            if _is_set(provider.get(key)):
+                trans[key] = provider[key]
+        trans.pop("api_model", None)
+        for source in (layer, provider):
+            if _is_set(source.get("api_model")):
+                trans["api_model"] = source["api_model"]
+                break
+        if _is_set(provider.get("realtime_url")):
+            realtime = provider["realtime_url"]
+    out = dict(merged)
+    out["transcription"] = trans
+    return Resolved(out, selected, used, realtime, own_keys)
 
 
 def apply(config: Mapping, profile: Mapping | None = None) -> dict:
-    """`resolve(config, profile).config`: a copy; without any
-    `transcription.provider` the config is as it was (the `providers:`
-    sections are still checked)."""
+    """`resolve(config, profile).config`."""
     return resolve(config, profile).config
+
+
+def key_for_stream(resolved: Resolved, engine: str, url_is_own: bool) -> bool:
+    """Whether the provider's key may go to the cloud stream `engine`: only
+    to the URL its `realtime_url` names or to its own vendor's default, never
+    to a URL set separately (`url_is_own`). Other engines: True."""
+    if resolved.used is None or engine not in capabilities.STREAM_URLS:
+        return True
+    return not url_is_own and (
+        bool(resolved.realtime_url) or VENDORS.get(resolved.used) == engine
+    )

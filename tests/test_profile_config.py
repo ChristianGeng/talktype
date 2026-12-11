@@ -386,9 +386,139 @@ def test_the_api_flag_takes_the_providers_url_and_key_away(home, monkeypatch):
 def test_config_yamls_key_does_not_go_to_the_profiles_provider(home):
     (home / "config.yaml").write_text(
         STREAM_PROVIDER.replace("transcription:\n", "transcription:\n  api_key_env: OTHER_KEY\n")
-        .replace("    api_key_command: gopass show -o api/mistral\n", "")
     )
     (home / "profile.yaml").write_text("transcription:\n  provider: mistral\n")
     trans = t.load_config_file()["transcription"]
     assert trans["api_url"].startswith("https://api.mistral.ai/")
     assert not trans.get("api_key_env")
+    assert trans["api_key_command"] == "gopass show -o api/mistral"
+
+
+def provider_args(home, monkeypatch, *argv, profile="transcription:\n  mode: api\n  provider: mistral\n"):
+    (home / "config.yaml").write_text(STREAM_PROVIDER)
+    (home / "profile.yaml").write_text(profile)
+    monkeypatch.setattr(sys, "argv", ["talktype", *argv])
+    return t.parse_args()
+
+
+def test_the_api_flag_as_name_equals_value_is_found_in_the_parsed_args(home, monkeypatch):
+    # argparse takes no shorter abbreviation of --api (--ap is ambiguous).
+    args = provider_args(home, monkeypatch, "--api=http://localhost:8002/t")
+    assert args.api == "http://localhost:8002/t"
+    assert args.api_key_command is None and args.api_key_env is None
+    assert args.api_url is None
+
+
+def test_the_short_api_flag_drops_the_providers_key_too(home, monkeypatch):
+    args = provider_args(home, monkeypatch, "-a", "http://localhost:8002/t")
+    assert args.api_key_command is None
+
+
+def test_an_explicit_key_flag_survives_the_api_flag(home, monkeypatch):
+    args = provider_args(
+        home, monkeypatch, "--api", "http://localhost:8002/t", "--api-key-env", "MY_KEY"
+    )
+    assert args.api_key_env == "MY_KEY"
+    assert args.api_key_command is None
+
+
+def test_a_key_flag_equal_to_the_providers_value_still_counts_as_given(home, monkeypatch):
+    args = provider_args(
+        home,
+        monkeypatch,
+        "--api",
+        "http://localhost:8002/t",
+        "--api-key-command",
+        "gopass show -o api/mistral",
+    )
+    assert args.api_key_command == "gopass show -o api/mistral"
+
+
+def test_the_api_flag_keeps_an_explicit_stream_url_flag(home, monkeypatch):
+    args = provider_args(
+        home,
+        monkeypatch,
+        "--api",
+        "http://localhost:8002/t",
+        "--stream-engine",
+        "mistral-realtime",
+        "--mistral-realtime-url",
+        "wss://example.org/rt",
+    )
+    assert args.mistral_realtime_url == "wss://example.org/rt"
+
+
+def test_an_abbreviated_stream_url_flag_wins_over_the_provider(home, monkeypatch):
+    args = provider_args(
+        home,
+        monkeypatch,
+        "--stream-engine",
+        "mistral-realtime",
+        "--mistral-realtime-u",
+        "wss://example.org/rt",
+    )
+    assert args.mistral_realtime_url == "wss://example.org/rt"
+
+
+def test_without_an_api_flag_the_endpoint_stays_the_providers(home, monkeypatch):
+    args = provider_args(home, monkeypatch)
+    assert args.api_key_command == "gopass show -o api/mistral"
+    assert args.api == "https://api.mistral.ai/v1/audio/transcriptions"
+
+
+def test_a_provider_without_realtime_url_gives_a_foreign_stream_engine_no_key(
+    home, monkeypatch, capsys
+):
+    (home / "config.yaml").write_text(
+        STREAM_PROVIDER.replace(
+            "    realtime_url: wss://api.mistral.ai/v1/audio/transcriptions/realtime\n", ""
+        )
+    )
+    (home / "profile.yaml").write_text("transcription:\n  mode: api\n  provider: mistral\n")
+    for argv in (["--stream-engine", "deepgram-realtime"], ["--stream-engine", "openai-realtime"]):
+        monkeypatch.setattr(sys, "argv", ["talktype", *argv])
+        args = t.parse_args()
+        assert args.api_key_command is None and args.api_key_env is None
+        err = capsys.readouterr().err
+        assert argv[1] in err and "mistral" in err
+        assert "gopass" not in err
+    # config.yaml's stream_engine is the same case
+    (home / "profile.yaml").write_text(
+        "transcription:\n  mode: api\n  provider: mistral\n  stream_engine: deepgram-realtime\n"
+    )
+    monkeypatch.setattr(sys, "argv", ["talktype"])
+    assert t.parse_args().api_key_command is None
+    assert "deepgram-realtime" in capsys.readouterr().err
+
+
+def test_the_vendor_keeps_its_key_for_its_own_stream_engine(home, monkeypatch, capsys):
+    (home / "config.yaml").write_text(
+        STREAM_PROVIDER.replace(
+            "    realtime_url: wss://api.mistral.ai/v1/audio/transcriptions/realtime\n", ""
+        )
+    )
+    (home / "profile.yaml").write_text("transcription:\n  mode: api\n  provider: mistral\n")
+    monkeypatch.setattr(sys, "argv", ["talktype", "--stream-engine", "mistral-realtime"])
+    args = t.parse_args()
+    assert args.api_key_command == "gopass show -o api/mistral"
+    assert capsys.readouterr().err == ""
+
+
+def test_an_own_stream_url_gets_no_provider_key_but_the_own_key_applies(home, monkeypatch, capsys):
+    (home / "config.yaml").write_text(STREAM_PROVIDER)
+    (home / "profile.yaml").write_text(
+        "transcription:\n  mode: api\n  provider: mistral\n  api_key_env: MINE\n"
+        "  mistral_realtime_url: wss://own.example/rt\n  stream_engine: mistral-realtime\n"
+    )
+    monkeypatch.setattr(sys, "argv", ["talktype"])
+    args = t.parse_args()
+    assert args.api_key_command is None
+    assert args.api_key_env == "MINE"
+    assert "mistral-realtime" in capsys.readouterr().err
+
+
+def test_a_config_without_a_provider_keeps_the_key_with_the_api_flag(home, monkeypatch):
+    (home / "config.yaml").write_text(BASE.replace("  language: en\n", "  language: en\n  api_key_env: BASE_KEY\n"))
+    (home / "profile.yaml").write_text("transcription:\n  mode: api\n")
+    monkeypatch.setattr(sys, "argv", ["talktype", "--api", "http://localhost:8002/t"])
+    assert t.parse_args().api_key_env == "BASE_KEY"

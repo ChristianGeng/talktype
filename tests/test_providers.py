@@ -14,212 +14,265 @@ PROFILE_BLOCK = re.compile(
     r"```yaml\n# ~/\.config/talktype/profiles/(\S+)\.yaml.*?```", re.S
 )
 
+MISTRAL_URL = "https://api.mistral.ai/v1/audio/transcriptions"
+OPENAI_URL = "https://api.openai.com/v1/audio/transcriptions"
 PROVIDERS = {
     "mistral": {
-        "api_url": "https://api.mistral.ai/v1/audio/transcriptions",
+        "api_url": MISTRAL_URL,
         "api_key_command": "gopass show -o api/mistral",
         "api_model": "voxtral-mini-latest",
         "realtime_url": "wss://api.mistral.ai/v1/audio/transcriptions/realtime",
     },
-    "openai": {
-        "api_url": "https://api.openai.com/v1/audio/transcriptions",
-        "api_key_env": "OPENAI_API_KEY",
-    },
+    "openai": {"api_url": OPENAI_URL, "api_key_env": "OPENAI_API_KEY"},
 }
 
 
-def config(**transcription):
+def layer(**transcription):
     return {"providers": copy.deepcopy(PROVIDERS), "transcription": transcription}
 
 
-def test_without_a_provider_the_config_is_unchanged():
-    given = config(mode="api", api_url="http://localhost:8002/transcribe")
-    assert providers.apply(given) == given
+def trans(base, profile=None):
+    return providers.resolve(base, profile).config["transcription"]
 
 
-def test_a_provider_fills_its_settings():
-    out = providers.apply(config(provider="mistral", mode="api"))["transcription"]
-    assert out["api_url"] == PROVIDERS["mistral"]["api_url"]
-    assert out["api_key_command"] == "gopass show -o api/mistral"
-    assert out["api_model"] == "voxtral-mini-latest"
-    assert out["mode"] == "api"
+# Without a provider, everything is as it was.
+
+
+def test_without_a_provider_the_merge_is_unchanged():
+    base = {"transcription": {"api_key_env": "BASE", "mode": "api"}}
+    profile = {"transcription": {"api_url": "https://x.example/t"}}
+    assert providers.apply(base, profile) == profiles.merge(base, profile)
+    assert providers.resolve(base, profile).selected is None
 
 
 def test_the_given_config_is_not_changed():
-    given = config(provider="mistral")
-    before = copy.deepcopy(given)
-    providers.apply(given)
-    assert given == before
+    base = layer(provider="mistral")
+    before = copy.deepcopy(base)
+    providers.resolve(base, {"transcription": {"api_url": "https://x.example"}})
+    assert base == before
 
 
-def test_keys_set_in_the_profile_win():
-    out = providers.apply(
-        config(provider="mistral", api_url="https://example.org/v1", api_model="m")
-    )["transcription"]
-    assert out["api_url"] == "https://example.org/v1"
-    assert out["api_model"] == "m"
-    # URL and key travel together: an own api_url gets none of the key.
-    assert "api_key_command" not in out
+# Rule 2: the provider supplies URL, key source and model; nothing else's.
+
+
+def test_a_provider_supplies_url_key_and_model():
+    out = trans(layer(provider="mistral"))
+    assert out["api_url"] == MISTRAL_URL
+    assert out["api_key_command"] == "gopass show -o api/mistral"
+    assert out["api_model"] == "voxtral-mini-latest"
     assert "api_key_env" not in out
 
 
-def test_an_own_url_in_the_profile_takes_the_config_providers_key_away():
-    base = config(provider="mistral")
-    profile = {"transcription": {"api_url": "http://localhost:9000/x"}}
-    out = providers.apply(base, profile)["transcription"]
-    assert out["api_url"] == "http://localhost:9000/x"
-    assert "api_key_command" not in out and "api_key_env" not in out
-
-
-def test_a_provider_the_profile_selects_does_not_get_config_yamls_key():
-    base = config(api_key_env="OPENAI_API_KEY")
-    nokey = {"providers": {"plain": {"api_url": "https://plain.example/v1"}}}
-    profile = {"transcription": {"provider": "plain"}}
-    out = providers.apply({**base, **nokey}, profile)["transcription"]
-    assert out["api_url"] == "https://plain.example/v1"
-    assert not out.get("api_key_env")
-    # The provider's own key replaces it.
-    out = providers.apply(base, {"transcription": {"provider": "mistral"}})[
-        "transcription"
-    ]
-    assert not out.get("api_key_env")
+def test_the_profiles_provider_wins_and_config_yamls_key_and_model_are_dropped():
+    base = layer(provider="openai", api_key_env="OTHER", api_model="whisper-1")
+    out = trans(base, {"transcription": {"provider": "mistral"}})
+    assert out["api_url"] == MISTRAL_URL
     assert out["api_key_command"] == "gopass show -o api/mistral"
+    assert "api_key_env" not in out
+    assert out["api_model"] == "voxtral-mini-latest"
 
 
-def test_a_key_in_the_selecting_profile_is_kept():
-    base = config(api_key_env="OPENAI_API_KEY")
-    profile = {"transcription": {"provider": "mistral", "api_key_command": "echo k"}}
-    out = providers.apply(base, profile)["transcription"]
-    assert out["api_key_command"] == "echo k"
-    assert out["api_url"] == PROVIDERS["mistral"]["api_url"]
+def test_a_key_set_directly_in_config_yaml_does_not_go_to_the_profiles_provider():
+    base = layer(api_key_env="OPENAI_API_KEY")
+    out = trans(base, {"transcription": {"provider": "mistral"}})
+    assert "api_key_env" not in out
 
 
-def test_a_key_in_the_selecting_config_yaml_is_kept():
-    base = config(provider="mistral", api_key_env="MY_KEY")
-    out = providers.apply(base, {"transcription": {"mode": "api"}})["transcription"]
-    assert out["api_key_env"] == "MY_KEY"
+def test_a_key_set_in_the_selecting_layer_is_not_added_to_the_providers():
+    out = trans(layer(provider="mistral", api_key_env="MINE"))
+    assert out["api_key_command"] == "gopass show -o api/mistral"
+    assert "api_key_env" not in out
+
+
+def test_a_model_set_in_the_selecting_layer_wins():
+    out = trans(layer(provider="mistral", api_model="mine"))
+    assert out["api_model"] == "mine"
+    base = layer(provider="openai")
+    out = trans(base, {"transcription": {"provider": "mistral", "api_model": "mine"}})
+    assert out["api_model"] == "mine"
+
+
+def test_a_models_of_another_layer_is_not_kept_for_a_provider_without_one():
+    base = layer(api_model="base-model")
+    out = trans(base, {"transcription": {"provider": "openai"}})
+    assert "api_model" not in out
+
+
+def test_the_profile_may_define_providers_replacing_config_yamls_whole():
+    base = {"providers": {"x": {"api_url": "https://a", "api_key_env": "A"}}}
+    profile = {
+        "providers": {"x": {"api_url": "https://b", "api_key_command": "cmd"}},
+        "transcription": {"provider": "x"},
+    }
+    out = trans(base, profile)
+    assert out["api_url"] == "https://b"
+    assert out["api_key_command"] == "cmd" and "api_key_env" not in out
+
+
+# Rule 1: an explicit URL: the key only from its own layer, no provider.
+
+
+def test_a_profiles_own_url_gets_neither_url_nor_key_from_the_provider():
+    out = trans(layer(provider="mistral"), {"transcription": {"api_url": "http://localhost:8002/t"}})
+    assert out["api_url"] == "http://localhost:8002/t"
+    assert "api_key_command" not in out and "api_key_env" not in out
+    assert "api_model" not in out or out["api_model"] != "voxtral-mini-latest"
+
+
+def test_a_profiles_url_takes_config_yamls_key_away():
+    base = layer(api_key_env="BASE_KEY")
+    profile = {"transcription": {"provider": "mistral", "api_url": "https://proxy.example/x"}}
+    assert "api_key_env" not in trans(base, profile)
+
+
+def test_a_profiles_url_with_its_own_key_keeps_that_key_only():
+    base = layer(provider="openai", api_key_env="BASE_KEY")
+    profile = {"transcription": {"api_url": "https://proxy.example/x", "api_key_command": "mine"}}
+    out = trans(base, profile)
+    assert out["api_key_command"] == "mine" and "api_key_env" not in out
+
+
+def test_config_yamls_url_wins_over_a_provider_selected_by_the_profile():
+    # A key-only inheritance path: URL from config.yaml, provider from the profile.
+    base = layer(api_url="https://proxy.example/x", api_key_env="PROXY_KEY")
+    out = trans(base, {"transcription": {"provider": "mistral"}})
+    assert out["api_url"] == "https://proxy.example/x"
+    assert out["api_key_env"] == "PROXY_KEY"
     assert "api_key_command" not in out
 
 
-def test_a_profile_selecting_another_provider_leaves_nothing_of_the_first():
-    base = config(provider="openai", stream_engine="mistral-realtime")
-    base["providers"]["openai"]["realtime_url"] = "wss://api.openai.com/rt"
-    out = providers.apply(base, {"transcription": {"provider": "mistral"}})
-    trans = out["transcription"]
-    assert trans["api_url"] == PROVIDERS["mistral"]["api_url"]
-    assert "api_key_env" not in trans
-    assert trans["mistral_realtime_url"] == PROVIDERS["mistral"]["realtime_url"]
+def test_a_profile_key_does_not_go_with_config_yamls_url():
+    base = layer(api_url="https://proxy.example/x", api_key_env="PROXY_KEY")
+    out = trans(base, {"transcription": {"provider": "mistral", "api_key_command": "profile-key"}})
+    assert out["api_url"] == "https://proxy.example/x"
+    assert out["api_key_env"] == "PROXY_KEY" and "api_key_command" not in out
 
 
-def test_resolve_names_what_the_provider_supplied():
-    got = providers.resolve(config(provider="mistral", api_key_env="K", mode="api"))
-    assert got.supplied == {"api_url", "api_model"}
-    assert got.realtime_url == PROVIDERS["mistral"]["realtime_url"]
-    got = providers.resolve(config(provider="mistral", stream_engine="mistral-realtime"))
-    assert "mistral_realtime_url" in got.supplied
+def test_the_profiles_url_is_the_more_specific_one():
+    base = layer(api_url="https://base.example", api_key_env="BASE_KEY")
+    profile = {"transcription": {"api_url": "https://profile.example", "provider": "openai"}}
+    out = trans(base, profile)
+    assert out["api_url"] == "https://profile.example"
+    assert "api_key_env" not in out
 
 
-@pytest.mark.parametrize("name", [" mistral", "mistral ", "\tmistral"])
-def test_padded_provider_names_are_errors(name):
-    with pytest.raises(providers.ProviderError, match="spaces"):
-        providers.apply({"providers": {name: {}}})
-    with pytest.raises(providers.ProviderError, match="spaces"):
-        providers.apply(config(provider=name))
+def test_two_key_sources_never_end_up_together():
+    base = layer(provider="openai")  # supplies api_key_env
+    profile = {"transcription": {"provider": "mistral", "api_key_env": "MINE"}}
+    out = trans(base, profile)
+    assert ("api_key_env" in out) != ("api_key_command" in out)
 
 
-def test_an_own_key_source_replaces_the_providers_not_adds_to_it():
-    out = providers.apply(config(provider="mistral", api_key_env="MY_KEY"))
-    assert out["transcription"]["api_key_env"] == "MY_KEY"
-    assert "api_key_command" not in out["transcription"]
-    out = providers.apply(config(provider="openai", api_key_command="echo k"))
-    assert "api_key_env" not in out["transcription"]
+# Rule 3: a definition has api_url and exactly one key source.
 
 
 @pytest.mark.parametrize(
-    "engine, key",
+    "definition, message",
     [
-        ("openai-realtime", "realtime_url"),
-        ("mistral-realtime", "mistral_realtime_url"),
-        ("deepgram-realtime", "deepgram_realtime_url"),
-        ("elevenlabs-realtime", "elevenlabs_realtime_url"),
+        ({"api_key_env": "K"}, "providers.p.api_url is missing"),
+        ({"api_url": "https://a"}, "providers.p needs exactly one of"),
+        (
+            {"api_url": "https://a", "api_key_env": "K", "api_key_command": "c"},
+            "providers.p needs exactly one of",
+        ),
+        ({"api_url": "https://a", "api_key_env": "K", "extra": "x"}, "providers.p.extra"),
+        ({"api_url": "https://a", "api_key_env": 5}, "providers.p.api_key_env must be text"),
     ],
 )
-def test_realtime_url_fills_the_stream_engines_own_key(engine, key):
-    out = providers.apply(config(provider="mistral", stream_engine=engine))
-    assert out["transcription"][key] == PROVIDERS["mistral"]["realtime_url"]
+def test_invalid_definitions_are_errors_even_unused(definition, message):
+    with pytest.raises(providers.ProviderError, match=re.escape(message)):
+        providers.resolve({"providers": {"p": definition}})
 
 
-def test_realtime_url_is_not_used_by_other_engines():
-    out = providers.apply(config(provider="mistral", stream_engine="nemotron"))
-    assert not [k for k in out["transcription"] if "realtime_url" in k]
-    out = providers.apply(config(provider="mistral"))
-    assert not [k for k in out["transcription"] if "realtime_url" in k]
+def test_messages_never_hold_a_value():
+    secret = "hunter2-secret-command"
+    bad = {"api_url": "https://a", "api_key_command": secret, "api_key_env": "ENV_SECRET"}
+    with pytest.raises(providers.ProviderError) as e:
+        providers.resolve({"providers": {"p": bad}})
+    assert secret not in str(e.value) and "ENV_SECRET" not in str(e.value)
+    with pytest.raises(providers.ProviderError) as e:
+        providers.resolve({"providers": {"p": {"api_url": "https://a", "api_key_env": 3}}})
+    assert "https://a" not in str(e.value)
 
 
-def test_a_realtime_url_set_in_the_profile_wins():
-    out = providers.apply(
-        config(
-            provider="mistral",
-            stream_engine="mistral-realtime",
-            mistral_realtime_url="wss://example.org/rt",
-        )
-    )
-    assert out["transcription"]["mistral_realtime_url"] == "wss://example.org/rt"
+def test_providers_must_be_a_mapping_of_mappings():
+    for bad in ("x", ["a"], {"p": "x"}, {1: {"api_url": "u"}}):
+        with pytest.raises(providers.ProviderError):
+            providers.resolve({"providers": bad})
+
+
+# Names: unknown, padded, wrong type.
 
 
 def test_an_unknown_provider_is_an_error_naming_the_choices():
-    with pytest.raises(providers.ProviderError) as e:
-        providers.apply(config(provider="mistrl"))
-    assert "mistrl" in str(e.value)
-    assert "mistral" in str(e.value) and "openai" in str(e.value)
-
-
-def test_a_provider_without_any_defined():
+    with pytest.raises(providers.ProviderError, match="unknown provider 'nope'.*mistral, openai"):
+        providers.resolve(layer(provider="nope"))
     with pytest.raises(providers.ProviderError, match="none defined"):
-        providers.apply({"transcription": {"provider": "x"}})
+        providers.resolve({"transcription": {"provider": "nope"}})
 
 
-@pytest.mark.parametrize("value", [5, "", "  ", ["mistral"]])
-def test_the_provider_name_must_be_text(value):
-    with pytest.raises(providers.ProviderError, match="provider name"):
-        providers.apply(config(provider=value))
+def test_an_unknown_provider_is_an_error_even_if_a_url_makes_it_unused():
+    with pytest.raises(providers.ProviderError, match="unknown provider"):
+        providers.resolve(layer(provider="nope", api_url="https://x.example"))
 
 
-@pytest.mark.parametrize(
-    "bad",
-    [
-        ["not", "a", "mapping"],
-        {"x": "text"},
-        {"x": {"api_urls": "https://a"}},
-        {"x": {"api_url": 5}},
-        {"x": {"api_key_command": ["a"]}},
-    ],
-)
-def test_invalid_providers_are_errors_even_unused(bad):
+@pytest.mark.parametrize("name", [" mistral", "mistral ", " "])
+def test_padded_names_are_errors_in_definitions_and_selections(name):
     with pytest.raises(providers.ProviderError):
-        providers.apply({"providers": bad})
+        providers.resolve({"providers": {name: PROVIDERS["openai"]}})
+    with pytest.raises(providers.ProviderError):
+        providers.resolve(layer(provider=name))
 
 
-def test_messages_never_hold_a_key_value():
-    secret = "gopass show -o SECRET-PATH"
-    bad = {"x": {"api_key_command": secret, "api_urls": secret}}
-    with pytest.raises(providers.ProviderError) as e:
-        providers.apply({"providers": bad, "transcription": {"provider": "x"}})
-    assert secret not in str(e.value) and "SECRET" not in str(e.value)
-    typed = {"x": {"api_key_command": 5}}
-    with pytest.raises(providers.ProviderError) as e:
-        providers.apply({"providers": typed})
-    assert "api_key_command" in str(e.value)
+@pytest.mark.parametrize("value", [5, ["mistral"], ""])
+def test_the_provider_name_must_be_text(value):
+    with pytest.raises(providers.ProviderError, match="must be a provider name"):
+        providers.resolve(layer(provider=value))
 
 
-def test_providers_merge_across_config_and_profile():
-    base = {"providers": {"mistral": {"api_url": "https://a", "api_model": "m"}}}
-    profile = {
-        "providers": {"mistral": {"api_url": "https://b"}},
-        "transcription": {"provider": "mistral"},
-    }
-    out = providers.apply(profiles.merge(base, profile))["transcription"]
-    assert (out["api_url"], out["api_model"]) == ("https://b", "m")
+# Rule 4: the key for a cloud stream engine.
+
+
+def resolved(name, **extra):
+    return providers.resolve(layer(provider=name, **extra))
+
+
+def test_a_provider_with_a_realtime_url_may_key_its_stream_engine():
+    r = resolved("mistral")
+    assert r.realtime_url == PROVIDERS["mistral"]["realtime_url"]
+    assert providers.key_for_stream(r, "mistral-realtime", False)
+    assert providers.key_for_stream(r, "deepgram-realtime", False)  # the URL is the provider's
+
+
+def test_a_vendor_may_key_its_own_engine_only():
+    r = resolved("openai")
+    assert r.realtime_url is None
+    assert providers.key_for_stream(r, "openai-realtime", False)
+    for engine in ("mistral-realtime", "deepgram-realtime", "elevenlabs-realtime"):
+        assert not providers.key_for_stream(r, engine, False)
+
+
+def test_a_url_set_separately_gets_no_provider_key():
+    assert not providers.key_for_stream(resolved("mistral"), "mistral-realtime", True)
+    assert not providers.key_for_stream(resolved("openai"), "openai-realtime", True)
+
+
+def test_local_engines_and_no_provider_are_not_restricted():
+    assert providers.key_for_stream(resolved("openai"), "whisper", False)
+    base = {"transcription": {"api_key_env": "K"}}
+    assert providers.key_for_stream(providers.resolve(base), "deepgram-realtime", True)
+    # an explicit URL: the provider is not in use
+    r = resolved("openai", api_url="https://x.example", api_key_env="K")
+    assert r.used is None and providers.key_for_stream(r, "deepgram-realtime", False)
+
+
+def test_the_resolution_names_the_own_keys():
+    r = providers.resolve(layer(api_key_env="MINE"), {"transcription": {"provider": "openai"}})
+    assert r.own_keys == {"api_key_env": "MINE"}
+    assert (r.selected, r.used) == ("openai", "openai")
+
+
+# The sample profiles in README.md and docs/providers.md are unchanged.
 
 
 def sample_profiles():
@@ -238,8 +291,18 @@ def test_the_sample_profiles_merge_to_the_same_config_as_before():
     assert samples
     for (path, name), profile in samples.items():
         merged = profiles.merge(base, profile)
-        assert providers.apply(merged) == merged, (path, name)
+        assert providers.apply(base, profile) == merged, (path, name)
         assert providers.apply(profile) == profile, (path, name)
+
+
+def test_the_readme_provider_sample_resolves_by_the_rule():
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    blocks = re.findall(r"```yaml\n# config.yaml\nproviders:.*?```", text, re.S)
+    assert blocks
+    config = yaml.safe_load(blocks[0].removeprefix("```yaml\n").removesuffix("```"))
+    out = trans(config, {"transcription": {"mode": "api", "provider": "mistral"}})
+    assert out["api_url"].startswith("https://api.mistral.ai/")
+    assert out["api_key_command"]
 
 
 # talktype-profile and talktype-usage resolve it as the app does.
@@ -253,14 +316,11 @@ def test_usage_load_config_fills_the_provider(tmp_path):
     write_config(
         tmp_path,
         yaml.safe_dump(
-            {
-                "providers": PROVIDERS,
-                "transcription": {"provider": "mistral", "mode": "api"},
-            }
+            {"providers": PROVIDERS, "transcription": {"provider": "mistral", "mode": "api"}}
         ),
     )
     out = usage.load_config(tmp_path, environ={"TALKTYPE_PROFILE": "none"})
-    assert out["transcription"]["api_url"] == PROVIDERS["mistral"]["api_url"]
+    assert out["transcription"]["api_url"] == MISTRAL_URL
     out = usage.load_config(tmp_path, environ={}, with_language=False)
     assert out["transcription"]["api_key_command"] == "gopass show -o api/mistral"
 
@@ -302,7 +362,5 @@ def test_the_profile_listing_resolves_providers(tmp_path):
     (tmp_path / "profiles" / "p.yaml").write_text(
         "transcription:\n  provider: mistral\n", encoding="utf-8"
     )
-    # No more provider error (a missing extra in the test environment may
-    # still be one).
     info = profile_cli.listing(tmp_path)["language"]
     assert "provider" not in (info.get("error") or "")

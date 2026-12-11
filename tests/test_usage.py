@@ -608,7 +608,9 @@ def test_json_has_the_unused_providers(home, capsys):
 PROVIDER_DEFINITIONS = (
     "providers:\n"
     "  openai:\n    api_url: https://api.openai.com/v1/audio/transcriptions\n"
+    "    api_key_env: OPENAI_API_KEY\n"
     "  mistral:\n    api_url: https://api.mistral.ai/v1/audio/transcriptions\n"
+    "    api_key_env: MISTRAL_API_KEY\n"
 )
 
 
