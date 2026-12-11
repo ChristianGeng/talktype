@@ -155,7 +155,7 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
 - New behaviour comes with tests (pytest, and ERT for `talktype.el`).
   Keep logic that can be tested without audio or X11 in its own module in
   `talktype/`, as
-  `apikey.py`, `engines.py`, `capabilities.py`, `comparison.py`, `balance.py`, `usage.py`, `profiles.py`, `profile_cli.py`, `language.py`, `streaming.py`, `numerals.py`,
+  `apikey.py`, `engines.py`, `capabilities.py`, `comparison.py`, `balance.py`, `usage.py`, `profiles.py`, `profile_cli.py`, `providers.py`, `language.py`, `streaming.py`, `numerals.py`,
   `replacements.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py`, `elevenlabs.py`, `emacssocket.py`, `emacstext.py`,
   `modifiers.py` and `wizard_config.py` do.
 - `requirements.txt` is the older all-in-one list: the core dependencies
@@ -216,6 +216,18 @@ loads neither pynput, sounddevice nor X11
   `usage` (with `balance` and `apikey`) and `language`, but no app,
   pynput or sounddevice (`tests/test_package_imports.py`),
   so it runs beside a running TalkType; the instance lock is the app's.
+- **`talktype/providers.py`** — [providers defined once](README.md#providers-defined-once)
+  (#130): `check` validates the `providers:` section (name → `KEYS`: api_url,
+  api_key_env, api_key_command, api_model, realtime_url; text values) and
+  `apply(config)` fills `transcription` from `transcription.provider`
+  (a copy; keys set in `transcription` win; the two key sources count as
+  one; `realtime_url` goes to the configured `stream_engine`'s key in
+  `capabilities.STREAM_URLS`). `ProviderError` messages hold names, never
+  values. Applied to the merged config (config.yaml + profile) before
+  `language.apply`, by `with_providers()` in `talktype/app.py` (a config
+  error, `--help` still works) and `usage.with_providers()` in
+  `usage.load_config` (a `ValueError`), which `talktype-profile` and
+  `talktype-usage` use, so all three see the same settings.
 - **`talktype/language.py`** — the [dictation
   language](README.md#dictation-language) on top of the profile (#139):
   `read` / `write` / `clear` of `~/.config/talktype/language.yaml`

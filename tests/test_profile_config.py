@@ -278,3 +278,55 @@ def test_whisper_gets_a_regional_codes_base(home, monkeypatch):
     assert "language=config.language" not in source.replace(
         "language=config.language)", ""
     )
+
+
+# Providers, defined once (#130).
+
+PROVIDER_CONFIG = (
+    BASE
+    + "providers:\n  mistral:\n"
+    "    api_url: https://api.mistral.ai/v1/audio/transcriptions\n"
+    "    api_key_command: gopass show -o api/mistral\n"
+)
+
+
+def test_a_provider_fills_the_settings_the_profile_leaves_out(home):
+    (home / "config.yaml").write_text(PROVIDER_CONFIG)
+    (home / "profile.yaml").write_text(
+        "transcription:\n  mode: api\n  provider: mistral\n"
+        "  api_model: voxtral-mini-latest\n"
+    )
+    trans = t.load_config_file()["transcription"]
+    assert trans["api_url"] == "https://api.mistral.ai/v1/audio/transcriptions"
+    assert trans["api_key_command"] == "gopass show -o api/mistral"
+
+
+def test_a_provider_is_not_filled_with_profile_none(home, monkeypatch):
+    (home / "config.yaml").write_text(PROVIDER_CONFIG)
+    (home / "profile.yaml").write_text("transcription:\n  provider: mistral\n")
+    monkeypatch.setenv("TALKTYPE_PROFILE", "none")
+    assert "api_url" not in t.load_config_file()["transcription"]
+    monkeypatch.delenv("TALKTYPE_PROFILE")
+    assert "api_url" in t.load_config_file()["transcription"]
+
+
+def test_a_provider_named_in_config_yaml_is_filled_without_a_profile(home, monkeypatch):
+    (home / "config.yaml").write_text(
+        PROVIDER_CONFIG.replace("  mode: local\n", "  mode: local\n  provider: mistral\n")
+    )
+    monkeypatch.setenv("TALKTYPE_PROFILE", "none")
+    assert "api_url" in t.load_config_file()["transcription"]
+
+
+def test_an_unknown_provider_stops_with_a_config_error(home, capsys):
+    (home / "profile.yaml").write_text("transcription:\n  provider: nope\n")
+    with pytest.raises(SystemExit):
+        t.load_config_file()
+    assert "Config error: unknown provider 'nope'" in capsys.readouterr().out
+
+
+def test_help_still_works_with_an_unknown_provider(home, monkeypatch, capsys):
+    (home / "profile.yaml").write_text("transcription:\n  provider: nope\n")
+    monkeypatch.setattr(sys, "argv", ["talktype", "--help"])
+    t.load_config_file()
+    assert "unknown provider" in capsys.readouterr().out

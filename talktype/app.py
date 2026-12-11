@@ -61,6 +61,7 @@ from talktype import nemotron
 from talktype import numerals
 from talktype import parakeet
 from talktype import profiles
+from talktype import providers as provider_settings
 from talktype import realtime
 from talktype import replacements
 from talktype import streaming
@@ -354,6 +355,18 @@ def profile_path() -> tuple[Path | None, bool]:
     return Path(chosen).expanduser(), True
 
 
+def with_providers(config: dict, wants_help: bool) -> dict:
+    """`config` with transcription.provider's settings filled in (#130); a
+    config error, as for a broken profile."""
+    try:
+        return provider_settings.apply(config)
+    except provider_settings.ProviderError as e:
+        print(f"Config error: {e}")
+        if wants_help:
+            return config
+        sys.exit(1)
+
+
 def load_config_file() -> dict:
     """Load config from YAML file if it exists, with the profile on top."""
     global active_profile, language_override
@@ -369,10 +382,10 @@ def load_config_file() -> dict:
     active_profile = None
     language_override = None
     path, named = profile_path()
-    if path is None:  # config.yaml alone: no language.yaml either
-        return config
     # --help still shows the help with a broken profile, after the error.
     wants_help = any(arg in ("-h", "--help") for arg in sys.argv[1:])
+    if path is None:  # config.yaml alone: no language.yaml either
+        return with_providers(config, wants_help)
     try:
         profile = profiles.read(path, CONFIG_PATH.with_name("profiles"))
         if profile is None and named:
@@ -387,7 +400,7 @@ def load_config_file() -> dict:
         active_profile = profile.name
         config = profiles.merge(config, profile.data)
     language_override = override
-    return languages.apply(config, override)
+    return languages.apply(with_providers(config, wants_help), override)
 
 
 # === Argument Parsing ===

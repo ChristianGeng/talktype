@@ -892,6 +892,51 @@ ignores the profile. A profile that can't be read, isn't a mapping, or was
 named with `--profile` but doesn't exist stops TalkType with a config
 error.
 
+### Providers, defined once
+
+Every API setup repeats its provider's URL and key. Define each provider
+once under `providers:` in `config.yaml` (or in a profile; the sections
+merge like the rest), and let a profile name it:
+
+```yaml
+# config.yaml
+providers:
+  openai:
+    api_url: https://api.openai.com/v1/audio/transcriptions
+    api_key_command: gopass show -o api/openai
+  mistral:
+    api_url: https://api.mistral.ai/v1/audio/transcriptions
+    api_key_command: gopass show -o api/mistral
+    api_model: voxtral-mini-latest
+    realtime_url: wss://api.mistral.ai/v1/audio/transcriptions/realtime
+```
+
+```yaml
+# a profile
+transcription:
+  mode: api
+  provider: mistral
+```
+
+`transcription.provider` fills `api_url`, `api_key_env` / `api_key_command`
+and `api_model` for the API mode, `final_engine: api`, the retry key and the
+cloud stream engines (their key is the same one). `realtime_url` is the
+WebSocket URL of the configured `stream_engine` (`realtime_url`,
+`mistral_realtime_url`, `deepgram_realtime_url` or `elevenlabs_realtime_url`
+as that engine reads it); a local engine ignores it.
+
+- A key set directly under `transcription` wins over the provider's, so
+  existing profiles keep working unchanged. `api_key_env` and
+  `api_key_command` count as one: a profile with its own key setting gets
+  none of the provider's.
+- An unknown provider, or a provider with an unknown key or a value that
+  isn't text, stops TalkType with a config error (the message names keys
+  and providers, never their values). The key rules of the
+  [API key](#api-key) stay: https only (plain http to this machine), never
+  logged.
+- `talktype-profile` and `talktype-usage` resolve providers the same way,
+  from `config.yaml` and the profile `profile.yaml` links to.
+
 ### Dictation language
 
 To dictate in another language without a profile per language, set the

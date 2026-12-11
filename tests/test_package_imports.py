@@ -40,6 +40,8 @@ ENGINE = (
     "talktype.usage",
     # talktype-profile language (#139).
     "talktype.language",
+    # usage.load_config resolves providers for them too (#130).
+    "talktype.providers",
 )
 
 

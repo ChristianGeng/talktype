@@ -39,6 +39,7 @@ import yaml
 
 from talktype import apikey, balance, capabilities, profiles
 from talktype import language as languages
+from talktype import providers as provider_settings
 
 FILE_NAME = "usage.jsonl"
 KINDS = ("stream", "final", "retry")
@@ -519,7 +520,7 @@ def load_config(
             raise ValueError(f"{path} must be a mapping")
     chosen = profile if profile is not None else environ.get("TALKTYPE_PROFILE")
     if chosen is not None and chosen.strip().lower() in ("", "none"):
-        return config
+        return with_providers(config)
     profile_path = Path(chosen).expanduser() if chosen else directory / "profile.yaml"
     try:
         profile = profiles.read(profile_path, directory / "profiles")
@@ -530,11 +531,21 @@ def load_config(
         raise ValueError(f"profile {profile_path} does not exist")
     if profile:
         config = profiles.merge(config, profile.data)
+    config = with_providers(config)
     if not with_language:
         return config
     try:
         return languages.apply(config, languages.read(directory))
     except languages.LanguageError as e:
+        raise ValueError(str(e)) from None
+
+
+def with_providers(config: dict) -> dict:
+    """`config` with transcription.provider's settings filled in (#130), as
+    the app does; ValueError for an unknown provider."""
+    try:
+        return provider_settings.apply(config)
+    except provider_settings.ProviderError as e:
         raise ValueError(str(e)) from None
 
 
@@ -581,7 +592,9 @@ def unused_providers(
             )
             if profile is None:
                 continue
-            used = providers_in_use(profiles.merge(base, profile.data))
+            used = providers_in_use(
+                with_providers(profiles.merge(base, profile.data))
+            )
         except Exception:  # one odd profile must not end the report
             continue
         for provider_name in used - skip:
