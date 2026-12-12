@@ -40,16 +40,49 @@ def test_a_lagging_interim_adds_nothing_and_is_not_uncertain():
     assert not t.uncertain and logs == []
 
 
-def test_a_complete_last_turn_is_answered_at_once_by_the_stream_end():
-    t = g.Transcript(grace=0.5, quiet=2, now=Clock())
+def _complete_last_turn(clock):
+    t = g.Transcript(grace=0.5, quiet=2, done_quiet=0.6, now=clock)
     t.handle(interim("We have"))
     t.handle(interim("We have to get"))
     assert t.handle(final("We have to get")) == " We have to get"
     t.feed({"serverContent": {"generationComplete": True}})
     t.feed({"voiceActivity": {"type": "ACTIVITY_END"}})
+    return t
+
+
+def test_a_complete_last_turn_waits_only_the_short_time_and_is_not_uncertain():
+    clock = Clock()
+    t = _complete_last_turn(clock)
     t.committing()  # audioStreamEnd: nothing follows
-    assert t.done() and not t.uncertain  # no clock advance
+    clock.now += 0.5
+    assert not t.done()  # words may still be in flight
+    clock.now += 0.2
+    assert t.done() and not t.uncertain  # 0.7 s, not 2 s
     assert t.flush() == ""
+
+
+def test_a_late_final_without_an_interim_within_the_short_wait_is_written():
+    clock = Clock()
+    t = _complete_last_turn(clock)
+    t.committing()
+    clock.now += 0.3
+    assert not t.done()
+    assert t.handle(final("and more")) == " and more"  # no interim announced it
+    assert not t.done()  # the normal grace for the turn's end applies now
+    assert t.handle(TURN_COMPLETE) == ""
+    assert t.done() and not t.uncertain
+    assert t.flush() == ""
+
+
+def test_a_late_interim_ends_the_short_wait():
+    clock = Clock()
+    t = _complete_last_turn(clock)
+    t.committing()
+    t.handle(interim("and"))
+    clock.now += 1.0
+    assert not t.done()  # the quiet wait (2 s), not the short one
+    clock.now += 1.1
+    assert t.done() and t.uncertain
 
 
 def test_an_interim_after_the_last_turn_end_keeps_the_wait():

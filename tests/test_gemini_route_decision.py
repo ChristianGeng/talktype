@@ -35,8 +35,6 @@ def test_an_activity_end_next_to_a_final_writes_no_text_twice(api, typing):
         wait_for(lambda: typed(api) == " front")
     api.conn.push(with_activity(sfinal("front left")))
     wait_for(lambda: typed(api) == " front left")
-    api.conn.push(sinterim("rear"))  # the next turn began before the stop
-    wait_for(lambda: session._transcript.last_interim == "rear")
     api.conn.at_end = [sfinal("rear"), TURN]
     t.transcribe_and_paste(LOUD, session)
     assert typed(api) == " front left rear"

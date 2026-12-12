@@ -268,6 +268,11 @@ class Transcript:
     # The latest thing heard was a turn's end, after text: nothing is in
     # flight, so the stream's end needs no wait (#177).
     turn_ended: bool = False
+    # committing() after a turn's end: the stream's end waits only this long
+    # (`done_quiet`) for words that no interim announced; any text ends that
+    # short wait, the normal ones apply (#177).
+    done_quiet: float = 0.0
+    short_wait: bool = False
 
     def feed(self, event: dict) -> list[tuple[str, bool]]:
         if self.final_commit == "answered":
@@ -284,7 +289,7 @@ class Transcript:
         if interim is not None:
             self.interim = interim.strip()
             if self.interim:
-                self.turn_ended = False
+                self.turn_ended = self.short_wait = False
                 self.last_interim = self.interim
                 out.extend(self._type_stable(self.interim))
             if self.interim and self.final_commit in ("sent", "settling"):
@@ -299,7 +304,7 @@ class Transcript:
                 self.settled_at = self._now()
                 self.heard_after_end = self.heard_after_end or bool(final.strip())
             if final.strip():
-                self.turn_ended = False
+                self.turn_ended = self.short_wait = False
                 self.finals.append(final.strip())
                 self.turn_finals.append(final.strip())
                 piece = self._final_piece(final.strip())
@@ -427,10 +432,9 @@ class Transcript:
         if self.final_commit == "no":
             self.final_commit = "sent"
             self.sent_at = self._now()
-            if self.turn_ended:
-                # The last turn is complete and nothing came after its end:
-                # the server has nothing more to say, so no wait (#177).
-                self.final_commit = "answered"
+            # The last turn is complete and nothing came after its end: a
+            # short wait for words no interim announced (#177).
+            self.short_wait = self.turn_ended
 
     def end_sent(self):
         """The end of the stream has been sent (the send may have blocked):
@@ -450,6 +454,9 @@ class Transcript:
     def done(self) -> bool:
         if self.final_commit == "settling" and self._now() - self.settled_at >= self.grace:
             self.final_commit, self.uncertain = "answered", True
+        elif self.final_commit == "sent" and self.short_wait:
+            if self._now() - self.sent_at >= self.done_quiet:
+                self.final_commit = "answered"  # nothing came: complete, not a guess
         elif (
             self.final_commit == "sent"
             and self._now() - max(self.sent_at, self.heard_at) >= self.quiet
