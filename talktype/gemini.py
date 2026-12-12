@@ -224,7 +224,11 @@ class Transcript:
     ends first; and with nothing heard at all after the end, done() comes
     `quiet` seconds after it was sent. An end by either wait is a guess,
     which `uncertain` says: the session then keeps the recording for the
-    retry key. Same interface as `elevenlabs.Transcript`.
+    retry key. The exception (#177): when the last turn had ended after its
+    text and nothing came since, the end waits only `done_quiet` seconds
+    (default `quiet`) for words no interim announced and is then answered
+    and **not** `uncertain`; any text in that time brings back the normal
+    waits. Same interface as `elevenlabs.Transcript`.
     """
 
     grace: float = 0.0
@@ -267,6 +271,21 @@ class Transcript:
     typed_ahead: bool = False  # interim words were typed in this turn
     turn_before: list = field(default_factory=list)
     turn_aligned: bool = False  # a final was aligned with typed words (#179)
+    # The latest thing heard was a turn's end, after text: nothing is in
+    # flight, so the stream's end needs no wait (#177).
+    turn_ended: bool = False
+    # Text (interim or final) arrived since the latest turn end: only a turn
+    # end that closes such text sets `turn_ended`; a late end for earlier
+    # speech, after a new phrase began, must not shorten the wait.
+    text_since_end: bool = False
+    turns: int = 0  # turn ends that closed text, for the short-wait log line
+    # committing() after a turn's end: the stream's end waits only this long
+    # (`done_quiet`) for words that no interim announced; any text ends that
+    # short wait, the normal ones apply (#177).
+    # None: the `quiet` value, so a caller that sets only `quiet` never
+    # answers at once.
+    done_quiet: float | None = None
+    short_wait: bool = False
 
     def feed(self, event: dict) -> list[tuple[str, bool]]:
         if self.final_commit == "answered":
@@ -283,6 +302,8 @@ class Transcript:
         if interim is not None:
             self.interim = interim.strip()
             if self.interim:
+                self.turn_ended = self.short_wait = False
+                self.text_since_end = True
                 self.last_interim = self.interim
                 out.extend(self._type_stable(self.interim))
             if self.interim and self.final_commit in ("sent", "settling"):
@@ -292,17 +313,21 @@ class Transcript:
         final = _text(content.get("inputTranscription"))
         if final is not None:
             self.interim = ""
-            if self.final_commit in ("sent", "settling"):
+            if self.final_commit in ("sent", "settling") and final.strip():
+                # An empty or whitespace-only piece is no text: it changes
+                # no wait and does not make the end a guess (#177).
                 self.final_commit = "settling"
                 self.settled_at = self._now()
-                self.heard_after_end = self.heard_after_end or bool(final.strip())
+                self.heard_after_end = True
             if final.strip():
+                self.turn_ended = self.short_wait = False
+                self.text_since_end = True
                 self.finals.append(final.strip())
                 self.turn_finals.append(final.strip())
                 piece = self._final_piece(final.strip())
                 if piece:
                     out.append((" " + piece, False))
-                if completion([self.last_interim], " ".join(self.turn_finals)) is not None:
+                if _continues([self.last_interim], " ".join(self.turn_finals)) is not None:
                     # An older, shorter hypothesis than the finals: stale.
                     self.last_interim = ""
         if content.get("turnComplete") or content.get("generationComplete"):
@@ -329,7 +354,13 @@ class Transcript:
         if not isinstance(activity, dict):
             return []
         kind = activity.get("type", activity.get("voiceActivityType"))
-        if kind != "ACTIVITY_END":  # ACTIVITY_START changes nothing
+        if kind == "ACTIVITY_START":
+            # New speech: its text is in flight, so the last turn is no
+            # longer the end and the short wait gives way to the normal ones
+            # (#177). The current turn's buffers stay.
+            self.turn_ended = self.short_wait = False
+            return []
+        if kind != "ACTIVITY_END":
             return []
         waiting = self.final_commit in ("sent", "settling") and self.heard_after_end
         if waiting or not self.turn_finals:
@@ -351,6 +382,9 @@ class Transcript:
             self.turn_finals, self.turn_words = [], []
             self.turn_prev, self.turn_before = [], []
             self.last_interim, self.typed_ahead, self.turn_aligned = "", False, False
+            self.turn_ended = self.text_since_end and bool(self.finals)
+            self.turns += self.turn_ended
+            self.text_since_end = False
         out.append(("", True))
         return out
 
@@ -414,11 +448,9 @@ class Transcript:
             return piece
         whole = " ".join(self.turn_finals)
         rest = completion(self.turn_words, whole)
-        if rest is not None:
+        if rest is not None:  # "" when the final stops short of what was typed
             self.turn_words.extend(rest.split())
             return rest
-        if completion(whole.split(), " ".join(self.turn_words)) is not None:
-            return ""  # the final stops short of what was typed: later text decides
         self.uncertain = True
         words = whole.split()
         at = aligned(self.turn_words, words)
@@ -443,6 +475,9 @@ class Transcript:
         if self.final_commit == "no":
             self.final_commit = "sent"
             self.sent_at = self._now()
+            # The last turn is complete and nothing came after its end: a
+            # short wait for words no interim announced (#177).
+            self.short_wait = self.turn_ended
 
     def end_sent(self):
         """The end of the stream has been sent (the send may have blocked):
@@ -462,6 +497,15 @@ class Transcript:
     def done(self) -> bool:
         if self.final_commit == "settling" and self._now() - self.settled_at >= self.grace:
             self.final_commit, self.uncertain = "answered", True
+        elif self.final_commit == "sent" and self.short_wait:
+            wait = self.quiet if self.done_quiet is None else self.done_quiet
+            if self._now() - self.sent_at >= wait:
+                self.final_commit = "answered"  # nothing came: complete, not a guess
+                words = sum(len(f.split()) for f in self.finals)
+                self._log(
+                    f"gemini: answered after the short wait ({self.turns} turns, "
+                    f"{words} words), nothing after the last turn"
+                )
         elif (
             self.final_commit == "sent"
             and self._now() - max(self.sent_at, self.heard_at) >= self.quiet
@@ -538,9 +582,19 @@ def aligned(typed: list, final: list) -> int:
 
 def completion(finals: list, interim: str) -> str | None:
     """The part of `interim` after the words of `finals` ("" if nothing
-    follows), None if the interim's words don't start with the finals'
-    words, compared word by word without case and punctuation. Without
-    interim text nothing is known to be missing: ""."""
+    follows), None if a word differs, compared word by word without case
+    and punctuation. An interim that runs out before the finals' words do
+    lags behind them (#177): nothing is missing, "". Without interim text
+    nothing is known to be missing: ""."""
+    rest = _continues(finals, interim)
+    if rest is None and _continues([interim], " ".join(finals)) is not None:
+        return ""
+    return rest
+
+
+def _continues(finals: list, interim: str) -> str | None:
+    """`completion` for an interim that must hold all of the finals' words:
+    None if it runs out first or a word differs."""
     heard = interim.split()
     i = 0
     for word in " ".join(finals).split():

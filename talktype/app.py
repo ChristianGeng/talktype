@@ -4203,6 +4203,9 @@ GEMINI_SETUP_S = 10.0  # from the setup message to setupComplete
 # nothing is left to say (the docs leave it open what the server sends then).
 GEMINI_FINAL_GRACE_S = 0.5
 GEMINI_QUIET_GRACE_S = 2.0
+# After a complete last turn (#177) the stream's end waits only this long for
+# words no interim announced; nothing then answers it, not uncertain.
+GEMINI_DONE_QUIET_S = 0.6
 
 
 class GeminiRealtimeSession(ElevenLabsRealtimeSession):
@@ -4288,6 +4291,7 @@ class GeminiRealtimeSession(ElevenLabsRealtimeSession):
         return gemini.Transcript(
             grace=GEMINI_FINAL_GRACE_S,
             quiet=GEMINI_QUIET_GRACE_S,
+            done_quiet=GEMINI_DONE_QUIET_S,
             now=time.monotonic,
             log=log_stream_safely,
         )
@@ -4334,9 +4338,10 @@ class GeminiRealtimeSession(ElevenLabsRealtimeSession):
         # send may have blocked); wake finish() once it is over.
         with self._changed:
             self._transcript.end_sent()
-        timer = threading.Timer(GEMINI_QUIET_GRACE_S, self._wake)
-        timer.daemon = True
-        timer.start()
+        for delay in (GEMINI_DONE_QUIET_S, GEMINI_QUIET_GRACE_S):
+            timer = threading.Timer(delay, self._wake)
+            timer.daemon = True
+            timer.start()
 
     def _closed_complete(self) -> bool:
         # A clean close while the last words settle, without a turn end:

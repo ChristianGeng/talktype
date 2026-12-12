@@ -1687,8 +1687,11 @@ transcription:
   closes the connection cleanly after a final piece (kept for the retry
   key as below), or after 0.5 s following a final piece that
   no turn end followed, or after 2 s without any text (counted from the latest interim or final
-  text, not from the end message). A dictation that ended by
-  one of those waits keeps its recording for the retry key, in case words
+  text, not from the end message). If the last phrase had already ended
+  (its turn end came, nothing after it), the dictation ends after only
+  0.6 s instead, and is complete: words that arrive in that time are still
+  written, and the recording is not kept. A dictation that ended by
+  one of the other waits keeps its recording for the retry key, in case words
   came later; the next recording replaces it.
 - **Turns, and a shorter pause that ends them.** The server cuts the
   speech into turns at an end of speech it detects, and sends a final per
