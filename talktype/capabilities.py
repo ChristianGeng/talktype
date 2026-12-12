@@ -59,6 +59,10 @@ LOCATIONS = ("local", "cloud")
 # context_bias, Deepgram's keyterm, ElevenLabs' keyterms, Gemini's
 # customVocabulary; None: no hint.
 HINTS = ("hotwords", "prompt", "context_bias", "keyterm", "keyterms", "customVocabulary")
+# The provider's own switch for filler words and disfluencies, which
+# text.verbatim false turns on (#188): ElevenLabs' no_verbatim, Deepgram's
+# filler_words; None: the provider has none TalkType sends.
+VERBATIM_SWITCHES = ("no_verbatim", "filler_words")
 
 # The list prices below, in USD per minute of audio, as of this month.
 PRICE_DATE = "2026-12"
@@ -98,6 +102,7 @@ class Capability:
     model_key: str | None = None
     balance: Balance | None = None
     vocabulary_hint: str | None = None  # HINTS
+    verbatim_switch: str | None = None  # VERBATIM_SWITCHES
 
 
 def _local(name, label, output, languages, hint=None) -> Capability:
@@ -180,6 +185,7 @@ ENTRIES: dict[str, Capability] = {
             model_key="deepgram_realtime_model",
             balance=balance.deepgram,
             vocabulary_hint="keyterm",
+            verbatim_switch="filler_words",
         ),
         # Committed transcripts per stretch of speech (VAD); partial ones
         # only to the Emacs tail.
@@ -197,6 +203,7 @@ ENTRIES: dict[str, Capability] = {
             model_key="elevenlabs_realtime_model",
             balance=balance.elevenlabs,
             vocabulary_hint="keyterms",
+            verbatim_switch="no_verbatim",
         ),
         # Final pieces per stretch of speech; interim hypotheses only to the
         # Emacs tail. $0.0038 audio in plus $0.0026 text out a minute.
@@ -267,6 +274,7 @@ ENTRIES: dict[str, Capability] = {
             model_key="api_model",
             balance=balance.deepgram,
             vocabulary_hint="keyterm",
+            verbatim_switch="filler_words",
         ),
         Capability(
             "elevenlabs-api",
@@ -282,6 +290,7 @@ ENTRIES: dict[str, Capability] = {
             model_key="api_model",
             balance=balance.elevenlabs,
             vocabulary_hint="keyterms",
+            verbatim_switch="no_verbatim",
         ),
         # The price depends on the model routed to.
         Capability(

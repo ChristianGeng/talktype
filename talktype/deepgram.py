@@ -63,6 +63,10 @@ DEFAULTS = {
     "endpointing": "300",
     "utterance_end_ms": "1000",
 }
+# text.verbatim false (#188): no "uh", "um". Deepgram's default already,
+# sent so a change of default doesn't change TalkType. A URL's own value
+# is kept.
+NO_FILLERS = {"filler_words": "false"}
 # Deepgram keys are 40 hex digits; anything as long that looks like one is cut.
 _KEY_LIKE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9]{24,}(?![A-Za-z0-9])")  # also after "_"
 
@@ -88,12 +92,18 @@ def _with(base: str, fixed: dict, defaults: dict, keyterms: list[str]) -> str:
 
 
 def stream_url(
-    base: str, model: str, code: str | None, keyterms: list[str] | None = None
+    base: str,
+    model: str,
+    code: str | None,
+    keyterms: list[str] | None = None,
+    verbatim: bool = True,
 ) -> str:
     """The WebSocket URL: model, language, the audio format and the defaults
-    in the query, the URL's other parameters kept."""
+    in the query, the URL's other parameters kept; without `verbatim`,
+    `filler_words=false` unless the URL sets it."""
     fixed = {"model": model, "language": language(code), **FIXED}
-    return _with(base, fixed, DEFAULTS, keyterms_that_fit(keyterms or []))
+    defaults = DEFAULTS if verbatim else {**DEFAULTS, **NO_FILLERS}
+    return _with(base, fixed, defaults, keyterms_that_fit(keyterms or []))
 
 
 def keyterms_that_fit(terms: list[str]) -> list[str]:
@@ -207,12 +217,18 @@ def is_deepgram(url: str | None) -> bool:
 
 
 def listen_url(
-    base: str, model: str | None, code: str | None, keyterms: list[str] | None = None
+    base: str,
+    model: str | None,
+    code: str | None,
+    keyterms: list[str] | None = None,
+    verbatim: bool = True,
 ) -> str:
     """The pre-recorded request's URL: model, language and smart_format in the
-    query, the URL's other parameters kept. The WAV body says its format."""
+    query, the URL's other parameters kept; `filler_words=false` without
+    `verbatim`, as for the stream. The WAV body says its format."""
     fixed = {"model": model or DEFAULT_MODEL, "language": language(code)}
-    return _with(base, fixed, {"smart_format": "true"}, keyterms_that_fit(keyterms or []))
+    defaults = {"smart_format": "true"} if verbatim else {"smart_format": "true", **NO_FILLERS}
+    return _with(base, fixed, defaults, keyterms_that_fit(keyterms or []))
 
 
 def error_message(body: str) -> str:

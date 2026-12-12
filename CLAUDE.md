@@ -282,7 +282,13 @@ loads neither pynput, sounddevice nor X11
 - **`talktype/capabilities.py`** — each engine's and API provider's
   capabilities in one place (#137): `ENTRIES` (output word / phrase /
   correcting / after-stop, local or cloud, languages and detection,
-  `cost_per_min` as of `PRICE_DATE`, `balance`, `vocabulary_hint`),
+  `cost_per_min` as of `PRICE_DATE`, `balance`, `vocabulary_hint`,
+  `verbatim_switch`: which filler switch the provider's request builder
+  sends for `text.verbatim: false`, #188; metadata for the README table
+  and `verbatim_line()`: the builders in `deepgram.py` and
+  `elevenlabs.py` hard-code the parameter, given the bool `verbatim()`
+  in `talktype/app.py`, and `tests/test_verbatim_requests.py` keeps the
+  two in step),
   `for_api` (the provider from `api_url`, in `transcribe_api`'s order)
   and `capabilities_for` (the stream, final and retry entries a merged
   config uses, through
@@ -464,7 +470,8 @@ loads neither pynput, sounddevice nor X11
   endpoint for the retry: `stream_url` (the settings in the query:
   model, language or `multi`, linear16 at 16 kHz, interim results,
   smart_format/endpointing/utterance_end_ms defaults a URL may change,
-  `keyterm`), `media` (binary messages, at most one second, never empty),
+  `keyterm`; `NO_FILLERS`, `filler_words=false`, as a default when not
+  `verbatim`, in `listen_url` too, #188), `media` (binary messages, at most one second, never empty),
   `close_stream`, `Transcript` (only `is_final` results are written;
   `interim` keeps the latest interim result; `UtteranceEnd` ends a turn,
   `speech_final` doesn't (300 ms); the Metadata after CloseStream ends it),
@@ -480,14 +487,16 @@ loads neither pynput, sounddevice nor X11
   `pcm_16000`, `commit_strategy=vad`, `language_code` as the language
   part of the code, the `vad_silence_threshold_secs` default a URL may
   change, `keyterms` within `keyterms_that_fit`: 100 terms, 1000
-  characters), `chunks` (base64 in JSON, at most one second), `commit`
+  characters; `NO_VERBATIM`, `no_verbatim=true`, as a default when not
+  `verbatim`, #188), `chunks` (base64 in JSON, at most one second), `commit`
   (an empty chunk with `commit: true`), `Transcript` (committed
   transcripts are written, each ending a turn; `interim` keeps the latest
   partial one; the error message types in `ERRORS` end the stream,
   `auth_error` sets `refused`; after the last commit an empty committed
   transcript is the answer, a non-empty one only `settling` for `grace`
   seconds by the `now` clock, since a VAD commit may cross the last one),
-  `is_elevenlabs`, `form`, `batch_keyterms`, `error_message` and
+  `is_elevenlabs`, `form` (not `verbatim`: `BATCH_NO_VERBATIM`, also
+  `tag_audio_events=false`), `batch_keyterms`, `error_message` and
   `transcript` (the batch answer). `ElevenLabsRealtimeSession` in
   `talktype/app.py` is `DeepgramRealtimeSession` (the partial transcript
   as the Emacs tail) with these hooks plus `_connect`
