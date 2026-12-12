@@ -343,7 +343,7 @@ class Transcript:
         for flush()."""
         out: list[tuple[str, bool]] = []
         if self.final_commit != "answered":
-            rest = "" if self.turn_bad else self._completion()
+            rest = "" if self.turn_bad or self.failed else self._completion()
             if rest:
                 out.append((" " + rest, False))
             self.turn_finals, self.turn_words, self.turn_prev = [], [], []

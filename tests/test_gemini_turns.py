@@ -96,6 +96,15 @@ def test_a_failure_adds_nothing():
     assert tr.flush() == ""  # nothing completed after a failure
 
 
+def test_a_turn_ending_after_a_failure_is_not_completed():
+    # A turn that ends while recording (not the answer) after a failure.
+    tr = g.Transcript(failed=True)
+    assert tr.handle(interim("a b")) == ""
+    assert tr.handle(final("a")) == " a"
+    assert tr.handle(GENERATION_COMPLETE) == ""  # no " b" after a failure
+    assert tr.flush() == ""
+
+
 # --- the VAD silence in the setup ---
 
 
