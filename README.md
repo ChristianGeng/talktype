@@ -1695,8 +1695,11 @@ transcription:
   interim text, word by word without case and punctuation. If the interim
   words start with the final words, the remaining interim words are
   written too (numbers and replacements apply) and a log line gives the
-  word counts. If they don't, nothing extra is written and the recording is
-  kept for the retry key. After a failure nothing is added.
+  word counts. If they don't (a later turn's interim that restarts, or
+  final text longer than the interim), nothing extra is written, a log line
+  gives the word counts, and the recording is kept for the retry key. A
+  dictation that ended by a wait is completed the same way and still keeps
+  its recording. After a failure nothing is added.
 - **Tail.** With `stream_tail` (default on) and the emacs route, the
   latest interim hypothesis shows as the dimmed tail, which the next final
   piece replaces. Other routes get only the final text.

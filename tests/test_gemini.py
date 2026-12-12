@@ -357,3 +357,49 @@ def test_flush_completes_only_after_the_end():
     tr.final_commit = "answered"
     assert tr.flush() == " b c"
     assert tr.flush() == ""  # once
+
+
+def _answered(*events, **kwargs):
+    tr = g.Transcript(**kwargs)
+    for event in events:
+        tr.handle(event)
+    tr.final_commit = "answered"
+    return tr
+
+
+def test_a_failure_after_the_answer_adds_nothing():
+    tr = _answered(interim("a b c"), final("a"))
+    tr.failed = True
+    assert tr.flush() == ""
+    assert not tr.uncertain
+
+
+def test_a_log_that_raises_costs_neither_the_completion_nor_the_uncertainty():
+    def boom(_):
+        raise OSError("stdout closed")
+
+    assert _answered(interim("a b c"), final("a"), log=boom).flush() == " b c"
+    other = _answered(interim("x y"), final("a"), log=boom)
+    assert other.flush() == "" and other.uncertain
+
+
+def test_a_later_turns_interim_that_restarts_is_uncertain():
+    tr = _answered(
+        final("front left"), TURN_COMPLETE, interim("this is the end"), final("this is")
+    )
+    assert tr.flush() == "" and tr.uncertain
+
+
+def test_finals_longer_than_the_interim_are_uncertain():
+    tr = _answered(final("a b"), interim("a"))  # a lagging interim
+    assert tr.flush() == "" and tr.uncertain
+
+
+def test_both_log_lines_name_counts_and_no_dictated_text():
+    lines = []
+    _answered(interim("alpha beta gamma"), final("alpha"), log=lines.append).flush()
+    _answered(interim("zeta omega"), final("alpha"), log=lines.append).flush()
+    assert len(lines) == 2
+    for line in lines:
+        assert not any(w in line for w in ("alpha", "beta", "gamma", "zeta", "omega"))
+        assert any(c.isdigit() for c in line)

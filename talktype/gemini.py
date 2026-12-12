@@ -226,6 +226,7 @@ class Transcript:
     last_interim: str = ""
     log: object = None  # (text) -> None; one line when the interim completes the finals
     completed: bool = False
+    failed: bool = False  # the session failed: flush() adds nothing
 
     def feed(self, event: dict) -> list[tuple[str, bool]]:
         if self.final_commit == "answered":
@@ -304,28 +305,39 @@ class Transcript:
 
     def flush(self) -> str:
         """The words the server's final text left out (#173), once the stream
-        has ended (a turn's end or a wait; not after a failure or a timeout).
+        has ended: by a turn's end or by a wait (a wait completes too, and
+        stays `uncertain`). Never after a failure.
 
         After a pause the final text stops at the first pause while the
         interim text holds everything. If the interim's words start with
         the finals' words (case and punctuation aside), its remaining words
         are the completion; if not, nothing is added and the end is
-        `uncertain`, so the recording stays for the retry key. Otherwise
-        final pieces were written as they arrived and an interim hypothesis
-        may be wrong."""
-        if self.final_commit != "answered" or self.completed:
+        `uncertain`, so the recording stays for the retry key."""
+        if self.final_commit != "answered" or self.completed or self.failed:
             return ""
-        self.completed = True
         rest = completion(self.finals, self.last_interim)
+        self.completed = True  # only once the words are known
+        counts = f"{sum(len(f.split()) for f in self.finals)} final words"
         if rest is None:
             self.uncertain = True
+            self._log(
+                f"gemini: the interim text ({len(self.last_interim.split())} words) "
+                f"does not continue the {counts}; nothing added"
+            )
             return ""
-        if rest and self.log:
-            self.log(
-                f"gemini: completed the final text from the interim: {len(rest.split())} "
-                f"words added to {sum(len(f.split()) for f in self.finals)}"
+        if rest:
+            self._log(
+                f"gemini: completed the final text from the interim: "
+                f"{len(rest.split())} words added to {counts}"
             )
         return " " + rest if rest else ""
+
+    def _log(self, message: str) -> None:
+        if self.log:
+            try:
+                self.log(message)
+            except Exception:
+                pass  # a diagnostic never costs the completion
 
     def _now(self) -> float:
         return self.now() if self.now else 0.0

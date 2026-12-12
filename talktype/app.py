@@ -4199,6 +4199,7 @@ class GeminiRealtimeSession(ElevenLabsRealtimeSession):
     def _fail(self, reason: str):
         # Whatever its source, the key never reaches the log, the status
         # line or the failure text.
+        self._transcript.failed = True  # flush() adds nothing after a failure
         super()._fail(gemini.scrub(reason, self._secret))
 
     def _new_transcript(self):
@@ -4206,7 +4207,7 @@ class GeminiRealtimeSession(ElevenLabsRealtimeSession):
             grace=GEMINI_FINAL_GRACE_S,
             quiet=GEMINI_QUIET_GRACE_S,
             now=time.monotonic,
-            log=log_stream,
+            log=log_stream_safely,
         )
 
     def _setup(self) -> None:

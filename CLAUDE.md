@@ -518,8 +518,11 @@ loads neither pynput, sounddevice nor X11
   which is cumulative while the server's final text may stop at the first
   pause, #173: `completion(finals, interim)` gives the interim's words
   after the finals' words (case and punctuation aside), or None, which
-  writes nothing and sets `uncertain`; once, only when answered, never
-  after a failure; `log` names word counts, no text;
+  writes nothing and sets `uncertain`; once, only when answered (by a
+  turn's end or a wait: a wait completes too and stays `uncertain`, the
+  recording kept for the retry key), never after a failure (`failed`,
+  set by the session's `_fail`); `log` (`log_stream_safely`) names word
+  counts for the completed and the uncertain case, no text;
   `inputTranscription` is final and written, `interimInputTranscription`
   is `interim`, `turnComplete` / `generationComplete` end a turn and
   answer only once text arrived after the end message (a turn end of

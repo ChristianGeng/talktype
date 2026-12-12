@@ -639,3 +639,53 @@ def test_nothing_is_completed_after_a_failure(api):
     api.conn.at_end = [final("front left"), {"error": {"message": "boom"}}]
     session.finish()
     assert typed(api) == " front left" and session.failure
+
+
+def test_a_failure_after_the_answer_adds_nothing(api, monkeypatch):
+    session = t.GeminiRealtimeSession()
+    api.conn.push(*cumulative("front left and then more"))
+    api.conn.at_end = [final("front left"), TURN]
+    close = api.conn.close
+
+    def failing_close():
+        session._fail("the close failed")  # after the answer, before flush()
+        close()
+
+    monkeypatch.setattr(api.conn, "close", failing_close)
+    monkeypatch.setattr(api.conn, "abort", failing_close)
+    session.finish()
+    assert session.failure == "the close failed"
+    assert typed(api) == " front left"
+
+
+def test_a_log_that_raises_neither_loses_the_completion_nor_the_cleanup(api, monkeypatch):
+    log_stream = t.log_stream
+
+    def closed(message):  # only the diagnostic fails
+        if message.startswith("gemini:"):
+            raise ValueError("I/O operation on closed file")
+        log_stream(message)
+
+    session = t.GeminiRealtimeSession()
+    api.conn.push(*cumulative("front left and then more"))
+    api.conn.at_end = [final("front left"), TURN]
+    monkeypatch.setattr(t, "log_stream", closed)
+    session.finish()
+    assert typed(api) == " front left and then more"
+    assert not session.uncertain_end
+
+
+def test_the_log_lines_hold_counts_and_no_dictated_text(api, capsys):
+    session = t.GeminiRealtimeSession()
+    api.conn.push(*cumulative("front left zebra giraffe"))
+    api.conn.at_end = [final("front left"), TURN]
+    session.finish()
+    other = t.GeminiRealtimeSession()
+    api.conn.push(*cumulative("kangaroo wombat"))
+    api.conn.at_end = [final("front left"), TURN]
+    other.finish()
+    out = capsys.readouterr().out
+    assert "completed the final text from the interim: 2 words added to 2" in out
+    assert "nothing added" in out
+    assert "zebra" not in out and "giraffe" not in out
+    assert "kangaroo" not in out and "wombat" not in out
