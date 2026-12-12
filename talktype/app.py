@@ -1534,6 +1534,8 @@ def focus_left(window_id) -> bool:
     manager). XTimeout raises if xdotool doesn't answer: the keys would
     go out blind, and the user is told X hangs, not that the focus moved.
     """
+    if not window_id:
+        return False  # no window was taken (no id): nothing to have left (#181)
     try:
         focused = active_window()
     except XTimeout:
@@ -2200,7 +2202,8 @@ def write_text(text: str) -> str:
     check_target()
     if window_is_kitty(target_window) and focus_left(target_window):
         # emacs_route() reads the focused kitty pane: the recording's
-        # window gets the focus back first, as a late stream write does.
+        # window gets the focus back first (#92; the non-streamed paste keeps
+        # this, a streamed write never activates since #181).
         focus_window(target_window)
     route = emacs_route() or "paste"
     print(f"[paste] {len(text)} chars by {route_label(route)} into {window_label(target_window)}", flush=True)
@@ -2261,7 +2264,8 @@ def paste_now(
     try:
         send_paste_keys(focus)
     except FocusLeft:
-        restore_later(text, old_clipboard)  # nothing pasted: the user's text comes back
+        if restore_clipboard:  # nothing pasted: the user's text comes back
+            restore_later(text, old_clipboard)
         raise
     except XTimeout:
         if not keep_on_failure:
@@ -3007,7 +3011,7 @@ def choose_route() -> str:
         keyboard (ü, ß, €) by remapping a spare key, which kitty misses, so
         "type-or-paste" pastes those chunks instead.
     paste: the clipboard and Ctrl+V per chunk, as before. Each chunk means a
-        new xclip owning the clipboard, re-activating the window, and in kitty
+        new xclip owning the clipboard (no window activation since #181), and in kitty
         a synchronous clipboard read (up to 2 s, stalling all its windows); on
         a GNOME desktop the terminal stayed blocked until recording stopped.
     terminal-paste: auto's route for the terminals in PASTE_TERMINALS (GNOME
@@ -4600,7 +4604,7 @@ def transcribe_and_paste(
         if on_screen or text:
             rest = streaming.final_remainder(typed, text.split())
             if live:
-                live.late = True  # the first write gives the focus back
+                live.late = True  # the first write checks the focus (require_focus, #181)
                 live.type_words(rest)
                 live.flush()
             elif rest:

@@ -482,7 +482,8 @@ def test_the_rescue_decides_the_focus_by_the_window(
     focused,  # noqa: F811
 ):
     # Devin Review on #92: the real choose_route(); kitty only answers for
-    # the pane that has the focus, so a late refocus misroutes it.
+    # the pane that has the focus; since #181 the focus is checked, never
+    # taken back.
     env.config.stream_output = output
     env.config.emacs_socket = None
     focus = {"active": b"chat"}  # the user moved on during the request

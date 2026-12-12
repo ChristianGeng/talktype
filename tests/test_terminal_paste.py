@@ -485,8 +485,8 @@ def test_xdotool_hanging_on_the_focus_check_says_x11_not_focus(terminal, monkeyp
 
 
 def test_a_late_focus_query_x_timed_out_stops_the_writing(terminal, monkeypatch):
-    """refocus() must not read a timed-out query as "some other window" and
-    write after a windowactivate that fails fast (no EWMH)."""
+    """require_focus() must not read a timed-out query as "the focus moved":
+    X didn't answer, so the writing stops with the X11 status."""
     t.config.stream_output = "type"
     statuses = []
     monkeypatch.setattr(t, "show_status", lambda *a: statuses.append(a[0]))

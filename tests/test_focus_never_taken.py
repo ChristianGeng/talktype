@@ -237,3 +237,49 @@ def test_the_history_keeps_the_whole_text(browser, monkeypatch):  # noqa: F811
     assert saved and saved[-1].endswith("drei vier") and "eins" in saved[-1]
     assert t.recovery_rest is not None and t.recovery_rest[1].endswith("drei vier")
     assert not t.recovery_rest[1].startswith("eins")
+
+
+# --- review on #182 ---
+
+
+def test_no_window_id_is_not_a_focus_move(browser, monkeypatch):  # noqa: F811
+    # take_target() may get no id (no EWMH window manager): the focus can't
+    # have moved away from a window nobody knows.
+    monkeypatch.setattr(t, "target_window", None)
+    monkeypatch.setattr(t, "active_window", lambda: b"0x5")  # some window has the focus
+    assert not t.focus_left(None)
+    session = t.StreamingSession()
+    session.write(" plain")
+    session.stop()
+    assert session.route != "none" and session.wrote_any
+
+
+def test_paste_mode_stops_on_a_focus_move_and_leaves_the_clipboard_to_the_session(
+    browser, monkeypatch  # noqa: F811
+):
+    t.config.stream_output = "paste"
+    session = t.StreamingSession()
+    monkeypatch.setattr(t, "active_window", lambda: b"0x2")
+    session.write(" schön")
+    session.stop()
+    pending = t._pending_clipboard  # what the stopped paste left scheduled
+    assert "key" not in ran(browser) and "windowactivate" not in ran(browser)
+    assert session.route == "none"
+    # Paste mode saved nothing per chunk: the stopped paste schedules no
+    # restore of its own; the session's one restore brings the text back.
+    assert pending is None or pending[1] is not None
+
+
+def test_a_cloud_sessions_paste_thread_stops_on_a_focus_move(browser, monkeypatch):  # noqa: F811
+    # Nemotron and the cloud sessions write from their own thread through
+    # StreamingSession.write: the same stop, status and route.
+    monkeypatch.setattr(t.NemotronSession, "_run", lambda self: None)  # no model
+    monkeypatch.setattr(t, "active_window", lambda: b"0x2")
+    session = t.NemotronSession()
+    session._queue.put(" schön")
+    session._queue.put(" drei")
+    session._queue.put(None)
+    session._paster.join(5)
+    assert session.route == "none" and session.focus_moved
+    assert "key" not in ran(browser) and "windowactivate" not in ran(browser)
+    assert [s[0] for s in browser.statuses].count("⚠️ FOCUS") == 1
