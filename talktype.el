@@ -730,6 +730,7 @@ provider is asked."
 (defvar talktype-mode)                  ; the minor mode below
 (declare-function file-notify-add-watch "filenotify")
 (declare-function file-notify-rm-watch "filenotify")
+(declare-function file-notify-valid-p "filenotify")
 
 (defcustom talktype-service-command
   '("systemctl" "--user" "is-active" "talktype")
@@ -741,9 +742,15 @@ service state is not asked."
   :type '(choice (repeat string) (const :tag "Don't ask" nil))
   :group 'talktype)
 
+(defun talktype--positive-number-p (value)
+  "Non-nil if VALUE is a number above 0."
+  (and (numberp value) (> value 0)))
+
 (defcustom talktype-status-interval 30
-  "Seconds between two checks of the service state in `talktype-mode'."
-  :type 'number
+  "Seconds between two checks of the service state in `talktype-mode'.
+A number above 0; `talktype-mode' refuses to start with another value."
+  :type '(restricted-sexp :tag "Seconds, above 0"
+                          :match-alternatives (talktype--positive-number-p))
   :group 'talktype)
 
 (defcustom talktype-config-directory "~/.config/talktype"
@@ -774,6 +781,13 @@ config.yaml reads the profile and language again."
 (defvar talktype--status-watch nil
   "The `file-notify' watch on `talktype-config-directory', or nil.")
 
+(defvar talktype--status-reported nil
+  "Commands whose failure to start `talktype-mode' has reported already.")
+
+(defconst talktype--service-running
+  '("active" "activating" "reloading" "refreshing")
+  "Service states that count as running, as `profile_cli.RUNNING' has them.")
+
 (defconst talktype--status-element '(:eval (talktype--status-lighter))
   "Element of `global-mode-string' while `talktype-mode' is on.")
 
@@ -783,7 +797,7 @@ Never runs a process: the mode line asks for it at every redisplay."
   (let ((service talktype--service-state)
         (listing talktype--status-listing))
     (cond
-     ((and service (not (member service '("active" "activating" "reloading"))))
+     ((and service (not (member service talktype--service-running)))
       " TT:off")
      ((not listing) " TT:?")
      (t
@@ -852,9 +866,10 @@ not started again but once more after it has ended."
       (cl-pushnew name talktype--status-again)
     (let ((buffer (generate-new-buffer (format " *talktype-%s*" name)))
           (errors (generate-new-buffer (format " *talktype-%s-errors*" name))))
-      (condition-case nil
-          (setf (alist-get name talktype--status-processes)
-                (make-process
+      (condition-case err
+          (process-put
+           (setf (alist-get name talktype--status-processes)
+                 (make-process
                  :name (format "talktype-%s" name)
                  :buffer buffer
                  :stderr errors
@@ -883,9 +898,14 @@ not started again but once more after it has ended."
                              (setq talktype--status-again
                                    (delq name talktype--status-again))
                              (talktype--status-run name command handler)))))))))
+           'talktype-errors errors)
         (error
          (kill-buffer buffer)
          (kill-buffer errors)
+         (unless (member command talktype--status-reported)
+           (push command talktype--status-reported)
+           (message "TalkType: can't run %s for the mode line: %s"
+                    (car command) (error-message-string err)))
          (funcall handler nil nil))))))
 
 (defun talktype--status-refresh (&optional service-only)
@@ -899,9 +919,27 @@ With SERVICE-ONLY, only the service state."
       (talktype--status-run 'service talktype-service-command
                             #'talktype--status-take-service))))
 
+(defun talktype--status-watch-start ()
+  "Watch `talktype-config-directory', unless a live watch does already.
+Nil when it does not exist or cannot be watched."
+  (unless (and talktype--status-watch
+               (file-notify-valid-p talktype--status-watch))
+    (when talktype--status-watch
+      (ignore-errors (file-notify-rm-watch talktype--status-watch)))
+    (setq talktype--status-watch
+          (and (file-directory-p talktype-config-directory)
+               (require 'filenotify nil t)
+               (condition-case nil
+                   (file-notify-add-watch
+                    (expand-file-name talktype-config-directory)
+                    '(change) #'talktype--status-file-changed)
+                 (error nil)))))
+  talktype--status-watch)
+
 (defun talktype--status-tick ()
-  "The timer's check: the service; the profile too when no watch tells."
-  (talktype--status-refresh talktype--status-watch))
+  "The timer's check: the service; the profile too when no watch tells.
+A directory made since, or a watch that died, is watched again."
+  (talktype--status-refresh (and (talktype--status-watch-start) t)))
 
 (defun talktype--status-file-changed (event)
   "Read the status again if EVENT concerns one of `talktype--status-files'."
@@ -940,22 +978,28 @@ With SERVICE-ONLY, only the service state."
           talktype--service-state nil
           talktype--status-listing nil)
     (dolist (entry processes)
-      (when (process-live-p (cdr entry))
-        (delete-process (cdr entry)))))
+      (let* ((process (cdr entry))
+             (buffer (process-buffer process))
+             (errors (process-get process 'talktype-errors)))
+        (when (process-live-p process)
+          (delete-process process))
+        ;; The stderr pipe is a process of its own: it goes with its buffer.
+        (dolist (b (list buffer errors))
+          (when (buffer-live-p b)
+            (let ((pipe (get-buffer-process b)))
+              (when pipe (delete-process pipe)))
+            (kill-buffer b))))))
   (talktype--global-remove talktype--status-element)
   (force-mode-line-update t))
 
 (defun talktype--status-start ()
   "Start `talktype-mode': mode-line element, watch, timer, first reading."
+  (unless (talktype--positive-number-p talktype-status-interval)
+    (user-error "TalkType: `talktype-status-interval' must be a number \
+above 0, not %S" talktype-status-interval))
+  (setq talktype--status-reported nil)
   (talktype--global-add talktype--status-element)
-  (setq talktype--status-watch
-        (and (file-directory-p talktype-config-directory)
-             (require 'filenotify nil t)
-             (condition-case nil
-                 (file-notify-add-watch
-                  (expand-file-name talktype-config-directory)
-                  '(change) #'talktype--status-file-changed)
-               (error nil))))
+  (talktype--status-watch-start)
   (setq talktype--status-timer
         (run-with-timer talktype-status-interval talktype-status-interval
                         #'talktype--status-tick))
@@ -992,7 +1036,13 @@ need this mode: TalkType's emacsclient calls work with it off."
   :keymap talktype-mode-map
   (talktype--status-stop)
   (when talktype-mode
-    (talktype--status-start)))
+    ;; A start that fails leaves nothing half-started, and the mode off.
+    (condition-case err
+        (talktype--status-start)
+      (error
+       (talktype--status-stop)
+       (setq talktype-mode nil)
+       (signal (car err) (cdr err))))))
 
 (provide 'talktype)
 ;;; talktype.el ends here

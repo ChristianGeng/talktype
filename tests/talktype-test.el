@@ -1382,3 +1382,104 @@ stub: no test reads the user's files or asks the real systemd."
   (should (eq (lookup-key talktype-command-map "z") #'talktype-undo-last))
   ;; Unbound by default: the mode's own map stays empty.
   (should (equal talktype-mode-map (make-sparse-keymap))))
+
+;; Review of #184
+
+(ert-deftest talktype-test-mode-refuses-a-bad-interval-cleanly ()
+  (talktype-test--status
+    (let ((before (copy-sequence (default-value 'global-mode-string))))
+      (dolist (interval '(0 -5 nil "30"))
+        (let ((talktype-status-interval interval))
+          (should-error (talktype-mode 1) :type 'user-error)
+          (should-not talktype-mode)
+          (should-not talktype--status-timer)
+          (should-not talktype--status-watch)
+          (should-not talktype--status-processes)
+          (should (equal (default-value 'global-mode-string) before)))))
+    (should-not (widget-apply (widget-convert (get 'talktype-status-interval
+                                                   'custom-type))
+                              :match 0))
+    (should (widget-apply (widget-convert (get 'talktype-status-interval
+                                               'custom-type))
+                          :match 30))))
+
+(ert-deftest talktype-test-status-text-counts-refreshing-as-running ()
+  (talktype-test--status
+    (talktype--status-take-listing talktype-test--listing 0)
+    (dolist (state '("active" "activating" "reloading" "refreshing"))
+      (talktype--status-take-service state 0)
+      (should (equal (talktype--status-text) " TT:gemini-live/de")))))
+
+(ert-deftest talktype-test-mode-tick-watches-a-directory-made-later ()
+  (skip-unless (and (require 'filenotify nil t) file-notify--library))
+  (talktype-test--status
+    (let* ((parent talktype-config-directory)
+           (talktype-config-directory (expand-file-name "later" parent))
+           (refreshed nil))
+      (cl-letf (((symbol-function 'talktype--status-refresh)
+                 (lambda (&optional service-only) (push service-only refreshed))))
+        (talktype-mode 1)
+        (should-not talktype--status-watch)
+        (talktype--status-tick)
+        ;; No watch: the tick reads the profile too.
+        (should (equal (car refreshed) nil))
+        (make-directory talktype-config-directory)
+        (talktype--status-tick)
+        (should talktype--status-watch)
+        (should (file-notify-valid-p talktype--status-watch))
+        ;; The watch dies with its directory: the next tick sets it up again.
+        (let ((old talktype--status-watch))
+          (file-notify-rm-watch old)
+          (talktype--status-tick)
+          (should talktype--status-watch)
+          (should-not (eq talktype--status-watch old))
+          (should (file-notify-valid-p talktype--status-watch)))
+        (setq refreshed nil)
+        (talktype--status-tick)
+        (should (equal refreshed '(t)))))))
+
+(ert-deftest talktype-test-mode-off-leaves-no-stderr-process ()
+  (talktype-test--status
+    (let ((talktype-service-command '("sh" "-c" "sleep 5; echo active")))
+      (talktype-mode 1)
+      (should (seq-some (lambda (p) (string-prefix-p "talktype-" (process-name p)))
+                        (process-list)))
+      (talktype-mode -1)
+      (should-not (seq-some (lambda (p) (string-prefix-p "talktype-" (process-name p)))
+                            (process-list)))
+      (should-not (seq-some (lambda (b) (string-prefix-p " *talktype-" (buffer-name b)))
+                            (buffer-list))))))
+
+(ert-deftest talktype-test-mode-names-a-missing-command-once ()
+  (talktype-test--status
+    (let ((messages nil)
+          (talktype-service-command '("talktype-no-such-systemctl" "is-active")))
+      (cl-letf (((symbol-function 'message)
+                 (lambda (format-string &rest args)
+                   (push (apply #'format format-string args) messages))))
+        (talktype-mode 1)
+        (talktype--status-refresh)
+        (talktype--status-refresh))
+      (should (= 1 (cl-count-if (lambda (m) (string-match-p "talktype-no-such-systemctl" m))
+                                messages)))
+      (should (= 1 (cl-count-if (lambda (m) (string-match-p "talktype-profile-does-not-exist" m))
+                                messages)))
+      (should (equal (talktype--status-text) " TT:?")))))
+
+(ert-deftest talktype-test-status-click-without-daemons-shows-a-message ()
+  (talktype-test--status
+    (let ((shown nil))
+      (cl-letf (((symbol-function 'fboundp)
+                 (lambda (f) (and (not (eq f 'daemons)) (functionp f))))
+                ((symbol-function 'message)
+                 (lambda (format-string &rest args)
+                   (setq shown (apply #'format format-string args)))))
+        (talktype--status-take-service "inactive" 3)
+        (talktype-status-click))
+      (should (string-match-p "service inactive" shown)))))
+
+(ert-deftest talktype-test-status-text-shows-off-for-inactive-with-exit-3 ()
+  (talktype-test--status
+    (talktype--status-take-listing talktype-test--listing 0)
+    (talktype--status-take-service "inactive\n" 3)
+    (should (equal (talktype--status-text) " TT:off"))))

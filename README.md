@@ -2028,8 +2028,10 @@ or stops it. It reads `talktype-profile --json` in the background when
 `talktype-config-directory` changes (also when switched from a shell)
 and after `talktype-switch-profile` and `talktype-set-language`, and
 asks `systemctl --user is-active talktype` (`talktype-service-command`)
-every `talktype-status-interval` seconds (30). Dictation does not need
-the mode. `talktype-command-map` holds the commands for a prefix key of
+every `talktype-status-interval` seconds (30; it must be above 0). A
+directory made later is watched from the next check on. A command that
+can't be run is named once in the echo area, and the mode line shows
+` TT:?`. Dictation does not need the mode. `talktype-command-map` holds the commands for a prefix key of
 your choice (`p` profile, `l` language, `t` toggle language, `u` usage,
 `z` undo):
 

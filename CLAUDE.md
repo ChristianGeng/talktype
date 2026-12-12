@@ -646,9 +646,16 @@ In the repository root:
   one each at a time (asked again while running: once more after it),
   on a `file-notify` watch of `talktype-config-directory`
   (`talktype--status-files`), after the profile/language sentinel and on
-  a `talktype-status-interval` timer (the service only, unless no watch);
-  turning it off cancels the timer, removes the watch and kills the
-  processes, whose sentinels then change nothing. The emacsclient
+  a `talktype-status-interval` timer (a number above 0, checked before
+  anything starts). The timer reads the service state, and the profile
+  and language too while no watch is live; each tick sets the watch up
+  again if the directory appeared or the watch died. Running service
+  states are `talktype--service-running`, as `profile_cli.RUNNING`. A
+  command that can't start is named once in the echo area and leaves the
+  value unknown (` TT:?`). Turning it off cancels the timer, removes the
+  watch and kills the processes with their stderr pipes, whose sentinels
+  then change nothing; a failed start leaves the mode off and nothing
+  started. The emacsclient
   functions never depend on it. `talktype-command-map` is unbound
   (`talktype-mode-map` stays empty).
 - **`install.sh`** — Linux installer: system packages per distro
