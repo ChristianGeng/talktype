@@ -283,9 +283,12 @@ loads neither pynput, sounddevice nor X11
   capabilities in one place (#137): `ENTRIES` (output word / phrase /
   correcting / after-stop, local or cloud, languages and detection,
   `cost_per_min` as of `PRICE_DATE`, `balance`, `vocabulary_hint`,
-  `verbatim_switch`: the provider's filler switch `text.verbatim: false`
-  sends, #188; `verbatim()` in `talktype/app.py` passes it to the
-  Deepgram and ElevenLabs request builders),
+  `verbatim_switch`: which filler switch the provider's request builder
+  sends for `text.verbatim: false`, #188; metadata for the README table
+  and `verbatim_line()`: the builders in `deepgram.py` and
+  `elevenlabs.py` hard-code the parameter, given the bool `verbatim()`
+  in `talktype/app.py`, and `tests/test_verbatim_requests.py` keeps the
+  two in step),
   `for_api` (the provider from `api_url`, in `transcribe_api`'s order)
   and `capabilities_for` (the stream, final and retry entries a merged
   config uses, through

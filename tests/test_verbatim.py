@@ -75,3 +75,40 @@ def test_elevenlabs_retry_sends_no_verbatim(rest):  # noqa: F811
 def test_elevenlabs_retry_without_the_option_is_as_before(rest):  # noqa: F811
     t.transcribe_api(io.BytesIO(b"RIFF"), kind="retry")
     assert rest.calls[0][2] == [("model_id", "scribe_v2"), ("language_code", "en")]
+
+
+from test_deepgram_session import rest as deepgram_rest  # noqa: E402,F401
+from test_final_api import api  # noqa: E402,F401
+
+
+def test_deepgram_retry_asks_for_no_filler_words(deepgram_rest):  # noqa: F811
+    t.config.verbatim = False
+    t.transcribe_api(io.BytesIO(b"RIFF"), kind="retry")
+    assert query(deepgram_rest.calls[0][0])["filler_words"] == "false"
+
+
+def test_deepgram_retry_without_the_option_is_as_before(deepgram_rest):  # noqa: F811
+    t.transcribe_api(io.BytesIO(b"RIFF"), kind="retry")
+    assert "filler_words" not in query(deepgram_rest.calls[0][0])
+
+
+def test_the_start_up_line_names_the_switches_sent(api, env, capsys):  # noqa: F811
+    env.config.verbatim = False
+    env.config.stream = True
+    env.config.stream_engine = "elevenlabs-realtime"
+    env.config.api_url = "https://api.deepgram.com/v1/listen"
+    assert t.verbatim_line() == "Verbatim: off: no_verbatim (stream), filler_words (API)"
+
+
+def test_the_start_up_line_says_when_nothing_has_a_switch(api, env, capsys):  # noqa: F811
+    env.config.verbatim = False
+    env.config.stream = False  # final_engine api at OpenAI
+    t.print_banner()
+    out = capsys.readouterr().out
+    assert "Verbatim: off, but no engine in use has a switch for it" in out
+
+
+def test_no_start_up_line_while_verbatim(api, env, capsys):  # noqa: F811
+    env.config.stream = False
+    t.print_banner()
+    assert "Verbatim" not in capsys.readouterr().out

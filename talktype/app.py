@@ -1900,6 +1900,23 @@ def verbatim() -> bool:
     return getattr(config, "verbatim", True) is not False
 
 
+def verbatim_line() -> str:
+    """The start-up line for text.verbatim false: the switches the engines in
+    use send (capabilities' verbatim_switch), or that none has one."""
+    sent = []
+    if config.stream and config.stream_engine in engines.CLOUD:
+        switch = capabilities.ENTRIES[config.stream_engine].verbatim_switch
+        if switch:
+            sent.append(f"{switch} (stream)")
+    if uses_api_after_stop():
+        switch = capabilities.for_api(api_endpoint()).verbatim_switch
+        if switch:
+            sent.append(f"{switch} (API)")
+    if not sent:
+        return "Verbatim: off, but no engine in use has a switch for it"
+    return "Verbatim: off: " + ", ".join(sent)
+
+
 def api_vocabulary_terms() -> list[str]:
     """The terms that go with each API request: none unless text.api_vocabulary."""
     if not getattr(config, "api_vocabulary", False):
@@ -5414,6 +5431,8 @@ def print_banner(engine_warning: str | None = None):
             print(f"Retry and recordings the stream wrote nothing for: {where}")
         else:
             print(f"Final pass and retry: {where}")
+    if not verbatim():
+        print(verbatim_line())
     if getattr(config, "api_vocabulary", False):
         realtime_streams = config.stream and config.stream_engine in engines.CLOUD
         if realtime_streams and config.stream_engine == "mistral-realtime":

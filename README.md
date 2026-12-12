@@ -507,7 +507,9 @@ A switch set in the stream URL itself (`?no_verbatim=…` in
 `elevenlabs_realtime_url`, `?filler_words=…` in `deepgram_realtime_url`
 or in a Deepgram `api_url`) is kept as given. What a provider still
 writes (an ellipsis "…" for a pause, say) can be removed with
-[replacements](#replacements). The `verbatim: false` column of the
+[replacements](#replacements). At start-up a `Verbatim:` line names the
+switches sent (`no_verbatim (stream)`, `filler_words (API)`), or says
+that no engine in use has one. The `verbatim: false` column of the
 [engine table](#choosing-an-engine) shows the switch each engine has.
 
 ### Options
