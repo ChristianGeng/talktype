@@ -124,3 +124,45 @@ def test_the_short_wait_logs_counts_only_once_answered():
     assert logs == [
         "gemini: answered after the short wait (2 turns, 3 words), nothing after the last turn"
     ]
+
+
+def test_an_activity_start_after_a_completed_turn_gives_the_normal_wait():
+    clock = Clock()
+    t = _complete_last_turn(clock)
+    t.feed({"voiceActivity": {"type": "ACTIVITY_START"}})  # new speech, no text yet
+    t.committing()
+    clock.now += 0.7
+    assert not t.done()  # not the short wait
+    clock.now += 1.4
+    assert t.done() and t.uncertain
+
+
+def test_an_empty_final_after_the_end_does_not_settle_or_make_it_uncertain():
+    clock = Clock()
+    t = _complete_last_turn(clock)
+    t.committing()
+    t.handle(final("   "))
+    assert t.final_commit == "sent"
+    clock.now += 0.7
+    assert t.done() and not t.uncertain
+
+
+def test_an_empty_final_alone_is_no_text_after_the_end():
+    clock = Clock()
+    t = g.Transcript(grace=0.5, quiet=2, now=clock)
+    t.committing()
+    t.handle(final(""))
+    assert t.final_commit == "sent" and not t.heard_after_end
+    t.feed(TURN_COMPLETE)  # an earlier turn's end: not the answer
+    assert not t.done()
+
+
+def test_done_quiet_defaults_to_quiet_not_to_zero():
+    clock = Clock()
+    t = g.Transcript(grace=0.5, quiet=2, now=clock)  # done_quiet not given
+    t.handle(final("One."))
+    t.feed(TURN_COMPLETE)
+    t.committing()
+    assert not t.done()
+    clock.now += 2.1
+    assert t.done() and not t.uncertain

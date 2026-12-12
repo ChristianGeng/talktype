@@ -225,7 +225,11 @@ class Transcript:
     ends first; and with nothing heard at all after the end, done() comes
     `quiet` seconds after it was sent. An end by either wait is a guess,
     which `uncertain` says: the session then keeps the recording for the
-    retry key. Same interface as `elevenlabs.Transcript`.
+    retry key. The exception (#177): when the last turn had ended after its
+    text and nothing came since, the end waits only `done_quiet` seconds
+    (default `quiet`) for words no interim announced and is then answered
+    and **not** `uncertain`; any text in that time brings back the normal
+    waits. Same interface as `elevenlabs.Transcript`.
     """
 
     grace: float = 0.0
@@ -276,7 +280,9 @@ class Transcript:
     # committing() after a turn's end: the stream's end waits only this long
     # (`done_quiet`) for words that no interim announced; any text ends that
     # short wait, the normal ones apply (#177).
-    done_quiet: float = 0.0
+    # None: the `quiet` value, so a caller that sets only `quiet` never
+    # answers at once.
+    done_quiet: float | None = None
     short_wait: bool = False
 
     def feed(self, event: dict) -> list[tuple[str, bool]]:
@@ -305,10 +311,12 @@ class Transcript:
         final = _text(content.get("inputTranscription"))
         if final is not None:
             self.interim = ""
-            if self.final_commit in ("sent", "settling"):
+            if self.final_commit in ("sent", "settling") and final.strip():
+                # An empty or whitespace-only piece is no text: it changes
+                # no wait and does not make the end a guess (#177).
                 self.final_commit = "settling"
                 self.settled_at = self._now()
-                self.heard_after_end = self.heard_after_end or bool(final.strip())
+                self.heard_after_end = True
             if final.strip():
                 self.turn_ended = self.short_wait = False
                 self.text_since_end = True
@@ -344,7 +352,13 @@ class Transcript:
         if not isinstance(activity, dict):
             return []
         kind = activity.get("type", activity.get("voiceActivityType"))
-        if kind != "ACTIVITY_END":  # ACTIVITY_START changes nothing
+        if kind == "ACTIVITY_START":
+            # New speech: its text is in flight, so the last turn is no
+            # longer the end and the short wait gives way to the normal ones
+            # (#177). The current turn's buffers stay.
+            self.turn_ended = self.short_wait = False
+            return []
+        if kind != "ACTIVITY_END":
             return []
         waiting = self.final_commit in ("sent", "settling") and self.heard_after_end
         if waiting or not self.turn_finals:
@@ -464,7 +478,8 @@ class Transcript:
         if self.final_commit == "settling" and self._now() - self.settled_at >= self.grace:
             self.final_commit, self.uncertain = "answered", True
         elif self.final_commit == "sent" and self.short_wait:
-            if self._now() - self.sent_at >= self.done_quiet:
+            wait = self.quiet if self.done_quiet is None else self.done_quiet
+            if self._now() - self.sent_at >= wait:
                 self.final_commit = "answered"  # nothing came: complete, not a guess
                 words = sum(len(f.split()) for f in self.finals)
                 self._log(
