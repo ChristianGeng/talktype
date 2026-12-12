@@ -4256,8 +4256,11 @@ class GeminiRealtimeSession(ElevenLabsRealtimeSession):
             self._transcript.type_interim = route not in ("emacs", "none")
 
     def write(self, text: str, tail: str | None = None, route: str | None = None):
-        if route is None and self.route is None:
-            route = self._hint  # the one decision, never a second choose_route()
+        if route is None and self.route is None and (self._typing_asked or self._hint == "emacs"):
+            # The one decision, never a second choose_route(). Without typing
+            # a tail-only update's non-Emacs hint is not taken: that route is
+            # chosen at the first write, after the refocus (#92).
+            route = self._hint
         super().write(text, tail=tail, route=route)
 
     _secret = ""

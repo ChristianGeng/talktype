@@ -72,8 +72,9 @@ def test_activity_end_ends_a_turn_too():
 def test_activity_end_inside_server_content_ends_a_turn():
     tr = g.Transcript()
     tr.handle(interim("a b"))
+    tr.handle(final("a b"))
     tr.handle({"serverContent": {"voiceActivity": ACTIVITY_END["voiceActivity"]}})
-    assert tr.last_interim == "" and tr.turn_words == []
+    assert tr.turn_finals == [] and tr.turn_words == []
 
 
 def test_the_answers_turn_survives_an_activity_end_after_the_stream_end():
@@ -89,10 +90,10 @@ def test_the_answers_turn_survives_an_activity_end_after_the_stream_end():
 def test_a_failure_adds_nothing():
     tr = g.Transcript(failed=True)
     tr.committing()
-    tr.handle(interim("a b"))
-    tr.handle(final("a"))
-    tr.handle(GENERATION_COMPLETE)
-    assert tr.flush() == ""
+    assert tr.handle(interim("a b")) == ""
+    assert tr.handle(final("a")) == " a"  # handle() maps events; the session stops writing
+    assert tr.handle(GENERATION_COMPLETE) == ""
+    assert tr.flush() == ""  # nothing completed after a failure
 
 
 # --- the VAD silence in the setup ---
@@ -205,9 +206,86 @@ def test_the_flush_after_typing_adds_the_held_back_last_word():
 def test_typing_stops_after_a_failure():
     tr = typing(failed=True)
     assert tr.handle(interim("a b")) == "" and tr.handle(interim("a b c")) == ""
+    assert tr.handle(final("a b c")) == " a b c"  # nothing typed ahead: the whole final
 
 
 def test_the_probe_with_typing_writes_each_word_once():
     tr, out = probe(type_interim=True)
     assert "".join(out) + tr.flush() == " front left front right rear center"
     assert not tr.uncertain
+
+
+# --- turn ends (#175): ACTIVITY_END before the final, each turn completed ---
+
+
+def test_activity_end_before_the_final_keeps_the_turn():
+    tr = g.Transcript()
+    tr.handle(interim("a b"))
+    assert tr.feed(ACTIVITY_END) == []  # no final yet: nothing resets
+    assert tr.last_interim == "a b"
+    assert tr.handle(final("a b")) == " a b"
+    assert tr.turn_finals == ["a b"] and not tr.uncertain
+
+
+def test_activity_end_before_the_final_loses_and_repeats_nothing_with_typing():
+    tr = typing()
+    out = [tr.handle(e) for e in (interim("a"), interim("a b"), interim("a b"))]
+    assert tr.handle(ACTIVITY_END) == ""
+    assert tr.turn_words == ["a"] and tr.typed_ahead
+    out.append(tr.handle(final("a b c")))
+    out.append(tr.handle(GENERATION_COMPLETE))
+    assert "".join(out) == " a b c" and not tr.uncertain
+
+
+def test_a_turn_end_writes_the_interim_words_the_final_left_out():
+    tr = g.Transcript()
+    out = [tr.handle(e) for e in (interim("a"), interim("a b c"), final("a"))]
+    assert out == ["", "", " a"]
+    assert tr.handle(GENERATION_COMPLETE) == " b c"  # before the next turn's text
+    assert tr.handle(interim("d")) == "" and tr.handle(final("d")) == " d"
+    assert not tr.uncertain
+
+
+def test_an_activity_end_after_the_final_completes_the_turn_too():
+    tr = g.Transcript()
+    for e in (interim("a b c"), final("a")):
+        tr.handle(e)
+    assert tr.handle(ACTIVITY_END) == " b c"
+    assert tr.flush() == "" and not tr.uncertain
+
+
+def test_a_turn_end_whose_interim_contradicts_the_final_is_uncertain():
+    lines = []
+    tr = g.Transcript(log=lines.append)
+    tr.handle(interim("x y z"))
+    tr.handle(final("a"))
+    assert tr.handle(GENERATION_COMPLETE) == "" and tr.uncertain
+    assert len(lines) == 1 and "x y z" not in lines[0]
+
+
+def test_every_turn_end_returns_the_marker():
+    tr = g.Transcript()
+    tr.handle(final("a"))
+    assert tr.feed(GENERATION_COMPLETE)[-1] == ("", True)
+    tr.handle(final("b"))
+    assert tr.feed(ACTIVITY_END) == [("", True)]
+    assert tr.feed(ACTIVITY_END) == []  # no final in this turn: no reset, no marker
+
+
+def test_the_live_replay_with_and_without_typing():
+    for typed_ahead in (False, True):
+        tr = g.Transcript(type_interim=typed_ahead)
+        out = []
+        for e in (
+            interim("front"), interim("front left"), interim("front left"), final("front left"),
+            GENERATION_COMPLETE, ACTIVITY_END, ACTIVITY_START,
+            interim("front"), interim("front right"), interim("front right"), final(" front right"),
+            GENERATION_COMPLETE, ACTIVITY_END, ACTIVITY_START,
+            interim(" rear"),
+        ):
+            out.append(tr.handle(e))
+        tr.committing()
+        for e in (final(" rear center"), GENERATION_COMPLETE, ACTIVITY_END):
+            out.append(tr.handle(e))
+        assert "".join(out) + tr.flush() == " front left front right rear center", typed_ahead
+        assert not tr.uncertain

@@ -101,7 +101,21 @@ def test_a_tail_only_update_pins_no_kitty_window_and_decides_once(api, monkeypat
     monkeypatch.setattr(t, "refocus", lambda *a, **k: pinned.append(k))
     session = t.GeminiRealtimeSession()
     api.conn.at_end = []
-    api.conn.push(sinterim("a"), sinterim("a b"))
+    api.conn.push(sinterim("a"))  # one interim: nothing is stable, so no text is queued
     wait_for(lambda: session._hint == "kitty")
     assert calls == [1] and pinned == [] and session.route is None
     session.finish()
+
+
+@pytest.mark.parametrize("hint, taken", [("kitty", False), ("type", False), ("emacs", True)])
+def test_without_typing_only_an_emacs_hint_goes_to_the_first_write(api, monkeypatch, hint, taken):
+    api.env.config.gemini_type_interim = False
+    session = t.GeminiRealtimeSession()
+    session._hint = hint  # what a tail-only update's decision left
+    seen = []
+    monkeypatch.setattr(
+        t.DeepgramRealtimeSession, "write",
+        lambda self, text, tail=None, route=None: seen.append(route),
+    )
+    session.write("a")
+    assert seen == [hint if taken else None]

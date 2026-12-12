@@ -30,10 +30,10 @@ GENERATION_COMPLETE = {"serverContent": {"generationComplete": True}}
 
 
 def test_the_setup_asks_for_the_configured_silence(api):
-    api.env.config.gemini_silence_ms = 300
+    api.env.config.gemini_silence_ms = 750  # not the default
     t.GeminiRealtimeSession().finish()
     vad = api.conn.sent[0]["setup"]["realtimeInputConfig"]["automaticActivityDetection"]
-    assert vad == {"endOfSpeechSensitivity": "END_SENSITIVITY_HIGH", "silenceDurationMs": 300}
+    assert vad == {"endOfSpeechSensitivity": "END_SENSITIVITY_HIGH", "silenceDurationMs": 750}
 
 
 @pytest.mark.parametrize("value", [0, None])
@@ -43,18 +43,26 @@ def test_no_silence_sends_nothing(api, value):
     assert "realtimeInputConfig" not in api.conn.sent[0]["setup"]
 
 
-def test_turn_wise_finals_end_not_uncertain_and_are_written_once(api):
+ACTIVITY_START = {"serverContent": {}, "voiceActivity": {"type": "ACTIVITY_START", "audioOffset": "0.100s"}}
+
+
+@pytest.mark.parametrize("typing", [False, True])
+def test_turn_wise_finals_end_not_uncertain_and_are_written_once(api, typing):
+    api.env.config.gemini_type_interim = typing
     session = t.GeminiRealtimeSession()
     add_audio()
+    api.conn.push(interim("front"))
+    if typing:
+        wait_for(lambda: session._transcript.type_interim)  # the route is decided
     api.conn.push(
-        interim("front"), interim("front left"), final("front left"),
-        GENERATION_COMPLETE, ACTIVITY_END,
-        interim("front"), interim("front right"), final(" front right"),
-        GENERATION_COMPLETE, ACTIVITY_END,
+        interim("front left"), interim("front left"), final("front left"),
+        GENERATION_COMPLETE, ACTIVITY_END, ACTIVITY_START,
+        interim("front"), interim("front right"), interim("front right"), final(" front right"),
+        GENERATION_COMPLETE, ACTIVITY_END, ACTIVITY_START,
         interim(" rear"),
     )
     wait_for(lambda: typed(api) == " front left front right")
-    api.conn.at_end = [final(" rear center"), GENERATION_COMPLETE]
+    api.conn.at_end = [final(" rear center"), GENERATION_COMPLETE, ACTIVITY_END]
     t.transcribe_and_paste(LOUD, session)
     assert typed(api) == " front left front right rear center"
     assert not session.uncertain_end and session.failure is None
@@ -166,3 +174,34 @@ def test_null_and_zero_send_nothing_and_flags_override(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["talktype", "--gemini-silence-ms", "0", "--gemini-type-interim"])
     args = t.parse_args()
     assert args.gemini_silence_ms == 0 and args.gemini_type_interim is True
+
+
+@pytest.mark.parametrize("typing", [False, True])
+def test_activity_end_before_the_final_loses_and_repeats_nothing(api, typing):
+    api.env.config.gemini_type_interim = typing
+    session = t.GeminiRealtimeSession()
+    add_audio()
+    api.conn.push(interim("a"))
+    if typing:
+        wait_for(lambda: session._transcript.type_interim)
+    api.conn.push(interim("a b"), interim("a b"), ACTIVITY_END, final("a b c"), GENERATION_COMPLETE)
+    wait_for(lambda: typed(api).startswith(" a b"))  # the last word may be held back
+    api.conn.at_end = [final("d"), TURN]
+    t.transcribe_and_paste(LOUD, session)
+    assert typed(api) == " a b c d" and not session.uncertain_end
+
+
+@pytest.mark.parametrize("typing", [False, True])
+def test_a_turn_end_writes_the_words_its_final_left_out_before_the_next_turn(api, typing):
+    api.env.config.gemini_type_interim = typing
+    session = t.GeminiRealtimeSession()
+    add_audio()
+    api.conn.push(interim("a"))
+    if typing:
+        wait_for(lambda: session._transcript.type_interim)
+    api.conn.push(interim("a b c"), interim("a b c"), final("a"), GENERATION_COMPLETE, ACTIVITY_END,
+                  interim("d"), final("d"), GENERATION_COMPLETE)
+    wait_for(lambda: typed(api).startswith(" a b c"))  # turn 1's words before turn 2's
+    api.conn.at_end = [final("e"), TURN]
+    t.transcribe_and_paste(LOUD, session)
+    assert typed(api) == " a b c d e" and not session.uncertain_end

@@ -26,8 +26,9 @@ def test_voice_activity_type_is_read_and_the_old_key_is_a_fallback():
     for key in ("type", "voiceActivityType"):
         tr = g.Transcript()
         tr.handle(interim("a b"))
+        tr.handle(final("a b"))
         tr.handle({"serverContent": {}, "voiceActivity": {key: "ACTIVITY_END"}})
-        assert tr.last_interim == "" and tr.turn_prev == [], key
+        assert tr.last_interim == "" and tr.turn_prev == [] and tr.turn_finals == [], key
 
 
 def test_activity_start_changes_nothing():

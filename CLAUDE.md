@@ -529,6 +529,13 @@ loads neither pynput, sounddevice nor X11
   `voiceActivity.type` `ACTIVITY_END`, `voiceActivityType` as a fallback;
   the answering end keeps them for `flush()`), and
   `completion` compares the interim with the current turn's words only.
+  `_turn_end()` first writes the interim words after the turn's finals
+  (`_completion()`, also `flush()`'s rule: a mismatch sets `uncertain`),
+  then resets, and every turn end returns the `("", True)` marker, so held
+  numbers and replacements are released at that boundary. An
+  `ACTIVITY_END` ends a turn only once its final has arrived
+  (`turn_finals` non-empty): before it nothing resets, so the turn's
+  interim and typed words stay for the final.
   The live server sends `voiceActivity` top level, usually as a message of
   its own with an empty `serverContent`, `ACTIVITY_START` the same way
   (it changes nothing); `feed` handles it **after** the message's
@@ -550,8 +557,11 @@ loads neither pynput, sounddevice nor X11
   and the paste thread's `_typing_decision` calls `_decide()` (one
   `choose_route()`, kept as `_hint` and also what the tail-only branch of
   `_paste_loop` uses), then sets `type_interim` (not on `emacs` or `none`).
-  `write` hands `_hint` to the first write, so the two never disagree, and
-  a tail-only update still pins no kitty window before the refocus.
+  `write` hands `_hint` to the first write only when typing was asked for
+  (`_typing_asked`) or the hint is `emacs`; without typing, a tail-only
+  update's non-Emacs hint is not taken (that route is chosen at the first
+  write, after the refocus), and a tail-only update still pins no kitty
+  window before the refocus.
   Interims arriving before the decision type nothing.
   `inputTranscription` is final and written, `interimInputTranscription`
   is `interim`, `turnComplete` / `generationComplete` end a turn and

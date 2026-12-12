@@ -275,8 +275,7 @@ class Transcript:
             return []
         content = event.get("serverContent")
         if not isinstance(content, dict):
-            self._voice_activity(event)  # a message without content
-            return []
+            return self._voice_activity(event)  # a message without content
         out: list[tuple[str, bool]] = []
         interim = _text(content.get("interimInputTranscription"))
         if interim is not None:
@@ -308,37 +307,69 @@ class Transcript:
             self.interim = ""
             if self.final_commit in ("sent", "settling") and self.heard_after_end:
                 self.final_commit = "answered"  # else an earlier turn's end
-            self._turn_end()
-            out.append(("", True))
+            out.extend(self._turn_end())
         # After the text it came with: an ACTIVITY_END next to a final must
         # not reset the turn before that final is handled. The server sends
         # it top level, usually with an empty serverContent; inside is
         # accepted too.
-        self._voice_activity(content)
-        self._voice_activity(event)
+        out.extend(self._voice_activity(content))
+        out.extend(self._voice_activity(event))
         return out
 
-    def _voice_activity(self, holder: dict) -> None:
+    def _voice_activity(self, holder: dict) -> list[tuple[str, bool]]:
         """`ACTIVITY_END` (a `voiceActivity` in the message or in
-        `serverContent`) ends the turn too, unless the answer's text is
-        still being collected."""
+        `serverContent`) ends the turn whose final has arrived, unless the
+        answer's text is still being collected. Before the final it changes
+        nothing: the turn's words and interim stay for it (the server's
+        order is final, generationComplete, ACTIVITY_END, but nothing relies
+        on it)."""
         activity = holder.get("voiceActivity")
         if not isinstance(activity, dict):
-            return
+            return []
         kind = activity.get("type", activity.get("voiceActivityType"))
-        if kind == "ACTIVITY_END":  # ACTIVITY_START changes nothing
-            waiting = self.final_commit in ("sent", "settling") and self.heard_after_end
-            if not waiting:
-                self._turn_end()
+        if kind != "ACTIVITY_END":  # ACTIVITY_START changes nothing
+            return []
+        waiting = self.final_commit in ("sent", "settling") and self.heard_after_end
+        if waiting or not self.turn_finals:
+            return []
+        return self._turn_end()
 
-    def _turn_end(self) -> None:
-        """A new turn starts: its interim text restarts, so the finals and
-        words of the one before are no longer compared with it. The answer
-        keeps them for flush()."""
-        if self.final_commit == "answered":
-            return
-        self.turn_finals, self.turn_words, self.turn_prev = [], [], []
-        self.last_interim, self.typed_ahead, self.turn_bad = "", False, False
+    def _turn_end(self) -> list[tuple[str, bool]]:
+        """A turn ends. Its interim words after its finals are written (the
+        server's final text may stop at a pause, #173), then the turn is
+        forgotten: the next interim restarts, so the finals and words of
+        this one are no longer compared with it. The turn-end marker
+        releases held numbers and replacements. The answer keeps its state
+        for flush()."""
+        out: list[tuple[str, bool]] = []
+        if self.final_commit != "answered":
+            rest = "" if self.turn_bad else self._completion()
+            if rest:
+                out.append((" " + rest, False))
+            self.turn_finals, self.turn_words, self.turn_prev = [], [], []
+            self.last_interim, self.typed_ahead, self.turn_bad = "", False, False
+        out.append(("", True))
+        return out
+
+    def _completion(self) -> str:
+        """The interim's words after the words written for this turn. An
+        interim that does not continue them adds nothing and sets
+        `uncertain`. Logs counts only."""
+        rest = completion(self.turn_words, self.last_interim)
+        counts = f"{len(self.turn_words)} written words"
+        if rest is None:
+            self.uncertain = True
+            self._log(
+                f"gemini: the interim text ({len(self.last_interim.split())} words) "
+                f"does not continue the {counts}; nothing added"
+            )
+            return ""
+        if rest:
+            self._log(
+                f"gemini: completed the final text from the interim: "
+                f"{len(rest.split())} words added to {counts}"
+            )
+        return rest
 
     def _type_stable(self, interim: str) -> list[tuple[str, bool]]:
         """With `type_interim`: the words of this turn's interim that the
@@ -433,21 +464,8 @@ class Transcript:
         if self.turn_bad:
             self.completed = True  # already uncertain: nothing more for this turn
             return ""
-        rest = completion(self.turn_words, self.last_interim)
+        rest = self._completion()
         self.completed = True  # only once the words are known
-        counts = f"{len(self.turn_words)} written words"
-        if rest is None:
-            self.uncertain = True
-            self._log(
-                f"gemini: the interim text ({len(self.last_interim.split())} words) "
-                f"does not continue the {counts}; nothing added"
-            )
-            return ""
-        if rest:
-            self._log(
-                f"gemini: completed the final text from the interim: "
-                f"{len(rest.split())} words added to {counts}"
-            )
         return " " + rest if rest else ""
 
     def _log(self, message: str) -> None:

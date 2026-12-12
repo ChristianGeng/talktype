@@ -1702,17 +1702,19 @@ transcription:
   the stream ends.
 - **Final text after a pause is incomplete; TalkType completes it from
   the interim text, per turn.** The final text of a turn may stop at the
-  first pause while its interim text holds everything. When the
-  dictation ends, TalkType compares the words written for the last turn
-  (a turn ends at `generationComplete`, `turnComplete` or a
-  `voiceActivity` of type `ACTIVITY_END`)
-  with that turn's latest interim text, word by word without case and
-  punctuation. If the interim words start with them, the remaining
-  interim words are written too (numbers and replacements apply) and a log
-  line gives the word counts. If they don't (final text longer than the
-  interim), nothing extra is written, a log line gives the word counts,
-  and the recording is kept for the retry key. A dictation that ended by a
-  wait is completed the same way and still keeps its recording. After a
+  first pause while its interim text holds everything. When a turn ends
+  (`generationComplete`, `turnComplete`, or a `voiceActivity` of type
+  `ACTIVITY_END` once the turn's final has arrived; an `ACTIVITY_END`
+  before the final changes nothing), TalkType compares the words written
+  for that turn with the turn's latest interim text, word by word without
+  case and punctuation. If the interim words start with them, the
+  remaining interim words are written at that point, before the next
+  turn's text (numbers and replacements apply), and a log line gives the
+  word counts. If they don't (final text longer than the interim),
+  nothing extra is written, a log line gives the word counts, and the
+  recording is kept for the retry key. The last turn, which ends after
+  the stop, is completed the same way when the dictation ends; one ended
+  by a wait is completed too and still keeps its recording. After a
   failure nothing is added.
 - **Typing interim words outside Emacs (`gemini_type_interim`, default
   off).** Without it, kitty, terminal-paste, `type` and `paste` get
