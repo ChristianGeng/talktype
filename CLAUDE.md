@@ -518,7 +518,10 @@ loads neither pynput, sounddevice nor X11
   which is cumulative while the server's final text may stop at the first
   pause, #173: `completion(finals, interim)` gives the interim's words
   after the finals' words (case and punctuation aside), or None, which
-  writes nothing and sets `uncertain`; once, only when answered (by a
+  writes nothing and sets `uncertain` (#177: an interim that runs out
+  before the finals' words lags behind them, nothing missing, `""`, not
+  None; `_continues` is the strict form `feed` uses to drop a stale
+  `last_interim`); once, only when answered (by a
   turn's end or a wait: a wait completes too and stays `uncertain`, the
   recording kept for the retry key), never after a failure (`failed`,
   set by the session's `_fail`); `log` (`log_stream_safely`) names word
@@ -583,7 +586,20 @@ loads neither pynput, sounddevice nor X11
   `ElevenLabsRealtimeSession` with these hooks plus `_setup` (sends the
   setup and waits for `setupComplete`, `GEMINI_SETUP_S`), `_last_sent`
   (after the end message was sent: `end_sent` and the quiet timer;
-  `RealtimeSession._run` calls it) and `_closed_complete`. The start-up
+  `RealtimeSession._run` calls it) and `_closed_complete`.
+  **No 2 s wait after a done turn (#177):** `turn_ended` is set by a turn's
+  end that closed text (`text_since_end`: an interim or final arrived since
+  the previous turn end; a late end for earlier speech after a new phrase
+  began does not count) and cleared by any interim or final and by an
+  `ACTIVITY_START` (new speech). `committing()` with `turn_ended` sets
+  `short_wait`: `done()` then answers after `done_quiet`
+  (`GEMINI_DONE_QUIET_S`, 0.6 s, from `end_sent()`; `None` means `quiet`),
+  **not** `uncertain`, instead of the quiet/grace, and logs one count-only
+  line (`turns`, finals' words; no text, no key). Any text in that time
+  clears `short_wait` and the normal waits and completion apply, so a late
+  final without an interim is still written. An empty or whitespace-only
+  `inputTranscription` is no text: it neither settles nor answers.
+  `_last_sent` wakes `finish()` at both delays. The start-up
   line warns when `max_s` is 0 or above `SESSION_LIMIT_S` less
   `SESSION_MARGIN_S`.
 - **`talktype/setup_wizard.py`** — first-run wizard (mode, hotkey by key press,

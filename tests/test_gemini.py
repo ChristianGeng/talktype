@@ -346,7 +346,8 @@ def test_completion_compares_words_without_case_and_punctuation():
     assert g.completion([], "all of it") == "all of it"
     assert g.completion(["a"], "") == ""
     assert g.completion(["front left"], "front right more") is None
-    assert g.completion(["front left now"], "front left") is None
+    assert g.completion(["front left now"], "front left") == ""  # a lagging interim
+    assert g.completion(["front left now"], "front right") is None
 
 
 def test_flush_completes_only_after_the_end():
@@ -397,9 +398,9 @@ def test_a_turns_interim_that_does_not_continue_its_finals_is_uncertain():
     assert tr.flush() == "" and tr.uncertain
 
 
-def test_finals_longer_than_the_interim_are_uncertain():
-    tr = _answered(final("a b"), interim("a"))  # a lagging interim
-    assert tr.flush() == "" and tr.uncertain
+def test_finals_longer_than_the_interim_are_not_uncertain():
+    tr = _answered(final("a b"), interim("a"))  # a lagging interim (#177)
+    assert tr.flush() == "" and not tr.uncertain
 
 
 def test_both_log_lines_name_counts_and_no_dictated_text():
