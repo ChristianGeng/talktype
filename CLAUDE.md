@@ -637,6 +637,20 @@ In the repository root:
   before it, and `talktype-end` deletes it inside the change group before
   remembering the text for `talktype-undo-last`. `talktype-read-file`
   returns a file's UTF-8 text and deletes it (`talktype/emacstext.py`).
+  `talktype-mode` (#183, global, off by default) puts
+  `talktype--status-element` into `global-mode-string`:
+  `talktype--status-text` builds ` TT:PROFILE/LANGUAGE` or ` TT:off` from
+  the cache (`talktype--status-listing`, `talktype--service-state`) and
+  never runs a process; `talktype--status-run` runs
+  `talktype-profile --json` and `talktype-service-command` asynchronously,
+  one each at a time (asked again while running: once more after it),
+  on a `file-notify` watch of `talktype-config-directory`
+  (`talktype--status-files`), after the profile/language sentinel and on
+  a `talktype-status-interval` timer (the service only, unless no watch);
+  turning it off cancels the timer, removes the watch and kills the
+  processes, whose sentinels then change nothing. The emacsclient
+  functions never depend on it. `talktype-command-map` is unbound
+  (`talktype-mode-map` stays empty).
 - **`install.sh`** — Linux installer: system packages per distro
   (apt/dnf/pacman/zypper), uv via the official installer if missing, then
   `uv tool install --force --managed-python --python 3.13 'talktype[<extras>] @ git+…'`

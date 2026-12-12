@@ -2017,6 +2017,26 @@ buffer `*TalkType usage*` (`q` closes it); with a prefix argument
 (`C-u M-x talktype-usage`) it asks no provider for its balance.
 `talktype-usage-command` names the command, as for profiles.
 
+`M-x talktype-mode` (global; `(talktype-mode 1)` in your init file)
+shows TalkType in the mode line: ` TT:gemini-live/de` (the active
+profile's name and the dictation language, `auto` when the engine
+detects it), ` TT:off` while TalkType's service is not running, ` TT:?`
+until it has been read. mouse-1 on it opens `M-x daemons` if installed,
+where the service is started and stopped; the mode itself never starts
+or stops it. It reads `talktype-profile --json` in the background when
+`language.yaml`, `profile.yaml` or `config.yaml` in
+`talktype-config-directory` changes (also when switched from a shell)
+and after `talktype-switch-profile` and `talktype-set-language`, and
+asks `systemctl --user is-active talktype` (`talktype-service-command`)
+every `talktype-status-interval` seconds (30). Dictation does not need
+the mode. `talktype-command-map` holds the commands for a prefix key of
+your choice (`p` profile, `l` language, `t` toggle language, `u` usage,
+`z` undo):
+
+```elisp
+(define-key talktype-mode-map (kbd "C-c t") talktype-command-map)
+```
+
 The five functions TalkType calls are also commands, so `M-x
 talktype-begin`, `talktype-append`, `talktype-set-tail`,
 `talktype-replace-region` and `talktype-end` try the region by hand; `M-x talktype-undo-last` is the

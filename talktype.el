@@ -63,6 +63,7 @@
 (require 'json)
 (require 'seq)
 (require 'subr-x)
+(require 'cl-lib)
 
 (defgroup talktype nil
   "Dictation from TalkType through emacsclient."
@@ -555,7 +556,9 @@ move it away to switch profiles")))
                       (format "%s exited with %d" talktype-profile-command
                               (process-exit-status process)))
                      (t (format "%s %s" talktype-profile-command
-                                (process-status process))))))))
+                                (process-status process))))))
+    ;; The switch changed the profile or the language: show it.
+    (talktype--status-refresh)))
 
 ;;;###autoload
 (defun talktype-switch-profile (name)
@@ -721,6 +724,275 @@ provider is asked."
        (user-error "TalkType: can't run %s: %s"
                    talktype-usage-command (error-message-string err)))))
   (message "TalkType: reading usage..."))
+
+;;; Status in the mode line (#183)
+
+(defvar talktype-mode)                  ; the minor mode below
+(declare-function file-notify-add-watch "filenotify")
+(declare-function file-notify-rm-watch "filenotify")
+
+(defcustom talktype-service-command
+  '("systemctl" "--user" "is-active" "talktype")
+  "The command that prints the state of TalkType's service.
+`talktype-mode' runs it in the background every
+`talktype-status-interval' seconds; \"active\" shows the profile and
+language, \"inactive\" or \"failed\" shows `TT:off'.  nil: the
+service state is not asked."
+  :type '(choice (repeat string) (const :tag "Don't ask" nil))
+  :group 'talktype)
+
+(defcustom talktype-status-interval 30
+  "Seconds between two checks of the service state in `talktype-mode'."
+  :type 'number
+  :group 'talktype)
+
+(defcustom talktype-config-directory "~/.config/talktype"
+  "TalkType's config directory, where `talktype-mode' watches for changes.
+A change of language.yaml, profile.yaml (the active profile's link) or
+config.yaml reads the profile and language again."
+  :type 'directory
+  :group 'talktype)
+
+(defconst talktype--status-files '("language.yaml" "profile.yaml" "config.yaml")
+  "Files in `talktype-config-directory' whose change `talktype-mode' reads.")
+
+(defvar talktype--service-state nil
+  "The service state as `talktype-service-command' printed it; nil if unknown.")
+
+(defvar talktype--status-listing nil
+  "What `talktype-profile --json' printed last, as an alist; nil if unknown.")
+
+(defvar talktype--status-processes nil
+  "The status processes `talktype-mode' runs, as (NAME . PROCESS).")
+
+(defvar talktype--status-again nil
+  "Names of status processes asked for again while they ran.")
+
+(defvar talktype--status-timer nil
+  "The timer that asks for the service state while `talktype-mode' is on.")
+
+(defvar talktype--status-watch nil
+  "The `file-notify' watch on `talktype-config-directory', or nil.")
+
+(defconst talktype--status-element '(:eval (talktype--status-lighter))
+  "Element of `global-mode-string' while `talktype-mode' is on.")
+
+(defun talktype--status-text ()
+  "The status as the mode line shows it, from what was read last.
+Never runs a process: the mode line asks for it at every redisplay."
+  (let ((service talktype--service-state)
+        (listing talktype--status-listing))
+    (cond
+     ((and service (not (member service '("active" "activating" "reloading"))))
+      " TT:off")
+     ((not listing) " TT:?")
+     (t
+      (let* ((state (alist-get 'state listing))
+             (active (alist-get 'active listing))
+             (info (alist-get 'language listing))
+             (profile (if (or (null active) (member state '("none" "missing")))
+                          "none"
+                        (file-name-nondirectory active)))
+             (language (cond ((alist-get 'error info) "?")
+                             ((alist-get 'language info))
+                             (t "auto"))))
+        (format " TT:%s/%s" profile language))))))
+
+(defvar talktype--status-mouse-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map [mode-line mouse-1] #'talktype-status-click)
+    map)
+  "Keymap of the status in the mode line.")
+
+(defun talktype--status-lighter ()
+  "The status for the mode line, clickable."
+  (propertize (talktype--status-text)
+              'help-echo "TalkType: profile/language; mouse-1: the services"
+              'mouse-face 'mode-line-highlight
+              'local-map talktype--status-mouse-map))
+
+(defun talktype-status-click ()
+  "Show the user's services (`daemons'), where TalkType's is started and stopped."
+  (interactive)
+  (if (fboundp 'daemons)
+      (call-interactively #'daemons)
+    (message "TalkType: service %s, profile/language%s"
+             (or talktype--service-state "unknown")
+             (talktype--status-text))))
+
+(defun talktype--status-take-listing (output code)
+  "Keep the profile and language from OUTPUT, `talktype-profile --json'.
+CODE is its exit code; anything but 0, or OUTPUT that is no JSON
+object, makes them unknown."
+  (setq talktype--status-listing
+        (and (eq code 0) output
+             (condition-case nil
+                 (let ((json-object-type 'alist)
+                       (json-array-type 'list)
+                       (json-key-type 'symbol)
+                       (json-null nil)
+                       (json-false nil))
+                   (let ((data (json-read-from-string output)))
+                     (and (consp data) data)))
+               (error nil))))
+  (force-mode-line-update t))
+
+(defun talktype--status-take-service (output _code)
+  "Keep the service state, the first word of OUTPUT; nil OUTPUT: unknown."
+  (setq talktype--service-state
+        (and output (car (split-string output))))
+  (force-mode-line-update t))
+
+(defun talktype--status-run (name command handler)
+  "Run COMMAND in the background as status process NAME.
+HANDLER gets its output and exit code (nil unless it exited) once it
+has ended, if `talktype-mode' is still on.  While NAME runs, it is
+not started again but once more after it has ended."
+  (if (process-live-p (alist-get name talktype--status-processes))
+      (cl-pushnew name talktype--status-again)
+    (let ((buffer (generate-new-buffer (format " *talktype-%s*" name)))
+          (errors (generate-new-buffer (format " *talktype-%s-errors*" name))))
+      (condition-case nil
+          (setf (alist-get name talktype--status-processes)
+                (make-process
+                 :name (format "talktype-%s" name)
+                 :buffer buffer
+                 :stderr errors
+                 :command command
+                 :connection-type 'pipe
+                 :noquery t
+                 :sentinel
+                 (lambda (process _event)
+                   (unless (process-live-p process)
+                     (let ((output (and (buffer-live-p buffer)
+                                        (with-current-buffer buffer
+                                          (buffer-string))))
+                           (code (and (eq (process-status process) 'exit)
+                                      (process-exit-status process))))
+                       (when (buffer-live-p buffer) (kill-buffer buffer))
+                       (when (buffer-live-p errors) (kill-buffer errors))
+                       (when (eq (alist-get name talktype--status-processes)
+                                 process)
+                         (setf (alist-get name talktype--status-processes
+                                          nil t)
+                               nil)
+                         (when talktype-mode
+                           (with-demoted-errors "TalkType status: %S"
+                             (funcall handler output code))
+                           (when (memq name talktype--status-again)
+                             (setq talktype--status-again
+                                   (delq name talktype--status-again))
+                             (talktype--status-run name command handler)))))))))
+        (error
+         (kill-buffer buffer)
+         (kill-buffer errors)
+         (funcall handler nil nil))))))
+
+(defun talktype--status-refresh (&optional service-only)
+  "Read the status again in the background, if `talktype-mode' is on.
+With SERVICE-ONLY, only the service state."
+  (when talktype-mode
+    (unless service-only
+      (talktype--status-run 'profile (list talktype-profile-command "--json")
+                            #'talktype--status-take-listing))
+    (when talktype-service-command
+      (talktype--status-run 'service talktype-service-command
+                            #'talktype--status-take-service))))
+
+(defun talktype--status-tick ()
+  "The timer's check: the service; the profile too when no watch tells."
+  (talktype--status-refresh talktype--status-watch))
+
+(defun talktype--status-file-changed (event)
+  "Read the status again if EVENT concerns one of `talktype--status-files'."
+  (when (seq-some (lambda (file)
+                    (and (stringp file)
+                         (member (file-name-nondirectory file)
+                                 talktype--status-files)))
+                  (nthcdr 2 event))
+    (talktype--status-refresh)))
+
+(defun talktype--global-add (element)
+  "Add ELEMENT to the default `global-mode-string', once."
+  (let ((global (default-value 'global-mode-string)))
+    (unless (listp global)
+      (setq global (list global)))
+    (unless (member element global)
+      (set-default 'global-mode-string (append global (list element))))))
+
+(defun talktype--global-remove (element)
+  "Remove ELEMENT from the default `global-mode-string'."
+  (let ((global (default-value 'global-mode-string)))
+    (when (listp global)
+      (set-default 'global-mode-string (delete element global)))))
+
+(defun talktype--status-stop ()
+  "Stop what `talktype-mode' started: timer, watch, processes, element."
+  (when (timerp talktype--status-timer)
+    (cancel-timer talktype--status-timer))
+  (when talktype--status-watch
+    (ignore-errors (file-notify-rm-watch talktype--status-watch)))
+  (let ((processes talktype--status-processes))
+    (setq talktype--status-processes nil
+          talktype--status-again nil
+          talktype--status-timer nil
+          talktype--status-watch nil
+          talktype--service-state nil
+          talktype--status-listing nil)
+    (dolist (entry processes)
+      (when (process-live-p (cdr entry))
+        (delete-process (cdr entry)))))
+  (talktype--global-remove talktype--status-element)
+  (force-mode-line-update t))
+
+(defun talktype--status-start ()
+  "Start `talktype-mode': mode-line element, watch, timer, first reading."
+  (talktype--global-add talktype--status-element)
+  (setq talktype--status-watch
+        (and (file-directory-p talktype-config-directory)
+             (require 'filenotify nil t)
+             (condition-case nil
+                 (file-notify-add-watch
+                  (expand-file-name talktype-config-directory)
+                  '(change) #'talktype--status-file-changed)
+               (error nil))))
+  (setq talktype--status-timer
+        (run-with-timer talktype-status-interval talktype-status-interval
+                        #'talktype--status-tick))
+  (talktype--status-refresh))
+
+(defvar talktype-command-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map "p" #'talktype-switch-profile)
+    (define-key map "l" #'talktype-set-language)
+    (define-key map "t" #'talktype-toggle-language)
+    (define-key map "u" #'talktype-usage)
+    (define-key map "z" #'talktype-undo-last)
+    map)
+  "TalkType's commands, for a prefix key of your choice:
+  (define-key talktype-mode-map (kbd \"C-c t\") talktype-command-map)")
+(fset 'talktype-command-map talktype-command-map)
+
+(defvar talktype-mode-map (make-sparse-keymap)
+  "Keymap of `talktype-mode'; empty, see `talktype-command-map'.")
+
+;;;###autoload
+(define-minor-mode talktype-mode
+  "Show TalkType's profile and language in the mode line.
+The status, ` TT:PROFILE/LANGUAGE', or ` TT:off' while TalkType's
+service is not running, goes into `global-mode-string'; mouse-1 on it
+opens `daemons', where the service is started and stopped.  It is
+read in the background: the profile and language when a file in
+`talktype-config-directory' changes and after
+`talktype-switch-profile' and `talktype-set-language', the service
+state every `talktype-status-interval' seconds.  Dictation does not
+need this mode: TalkType's emacsclient calls work with it off."
+  :global t
+  :group 'talktype
+  :keymap talktype-mode-map
+  (talktype--status-stop)
+  (when talktype-mode
+    (talktype--status-start)))
 
 (provide 'talktype)
 ;;; talktype.el ends here

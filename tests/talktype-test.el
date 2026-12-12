@@ -1167,3 +1167,218 @@ Return the messages it showed, once the process has ended."
                (lambda (&rest _) (error "no"))))
       (should-error (talktype-read-file file)))
     (should-not (file-exists-p file))))
+
+;;; talktype-mode: the status in the mode line (#183)
+
+(defconst talktype-test--listing
+  "{\"active\": \"api/gemini-live\", \"state\": \"link\", \"profiles\": [], \"groups\": {},
+    \"language\": {\"language\": \"de\", \"override\": \"de\", \"choices\": [\"de\", \"en\"]}}"
+  "What `talktype-profile --json' prints, shortened.")
+
+(defmacro talktype-test--status (&rest body)
+  "Run BODY with an empty status and `talktype-mode' off afterwards.
+The config directory is a fresh temporary one, the service command a
+stub: no test reads the user's files or asks the real systemd."
+  (declare (indent 0))
+  `(let ((talktype-config-directory (make-temp-file "talktype-config-" t))
+         (talktype-service-command '("sh" "-c" "echo active"))
+         (talktype-profile-command "talktype-profile-does-not-exist")
+         (talktype-status-interval 3600)
+         (talktype--service-state nil)
+         (talktype--status-listing nil))
+     (unwind-protect
+         (progn ,@body)
+       (talktype-mode -1)
+       (delete-directory talktype-config-directory t))))
+
+(defun talktype-test--wait-for-status ()
+  "Wait until no status process runs any more and their sentinels ran."
+  (let ((deadline (+ (float-time) 10)))
+    (while (and (seq-some (lambda (entry) (process-live-p (cdr entry)))
+                          talktype--status-processes)
+                (< (float-time) deadline))
+      (accept-process-output nil 0.05))
+    (accept-process-output nil 0.05)))
+
+(ert-deftest talktype-test-status-text-shows-profile-and-language ()
+  (talktype-test--status
+    (should (equal (talktype--status-text) " TT:?"))
+    (talktype--status-take-listing talktype-test--listing 0)
+    (should (equal (talktype--status-text) " TT:gemini-live/de"))
+    (talktype--status-take-service "active\n" 0)
+    (should (equal (talktype--status-text) " TT:gemini-live/de"))
+    (talktype--status-take-service "inactive\n" 3)
+    (should (equal (talktype--status-text) " TT:off"))
+    (talktype--status-take-service "failed\n" 3)
+    (should (equal (talktype--status-text) " TT:off"))))
+
+(ert-deftest talktype-test-status-text-names-auto-none-and-unknown ()
+  (talktype-test--status
+    (talktype--status-take-listing
+     "{\"active\": null, \"state\": \"none\", \"language\": {\"language\": null}}" 0)
+    (should (equal (talktype--status-text) " TT:none/auto"))
+    (talktype--status-take-listing
+     "{\"active\": \"api\", \"state\": \"missing\", \"language\": {\"language\": \"en\"}}" 0)
+    (should (equal (talktype--status-text) " TT:none/en"))
+    (talktype--status-take-listing
+     "{\"active\": \"api\", \"state\": \"link\", \"language\": {\"language\": null, \"error\": \"bad\"}}" 0)
+    (should (equal (talktype--status-text) " TT:api/?"))
+    ;; A command that fails or prints no JSON: unknown, never an error.
+    (talktype--status-take-listing "not json" 0)
+    (should (equal (talktype--status-text) " TT:?"))
+    (talktype--status-take-listing talktype-test--listing 1)
+    (should (equal (talktype--status-text) " TT:?"))
+    ;; No systemctl: the service state is unknown, the rest still shows.
+    (talktype--status-take-listing talktype-test--listing 0)
+    (talktype--status-take-service nil nil)
+    (should (equal (talktype--status-text) " TT:gemini-live/de"))))
+
+(ert-deftest talktype-test-status-lighter-opens-daemons-on-a-click ()
+  (talktype-test--status
+    (let ((lighter (talktype--status-lighter)))
+      (should (equal (substring-no-properties lighter) " TT:?"))
+      (should (eq (lookup-key (get-text-property 1 'local-map lighter)
+                              [mode-line mouse-1])
+                  #'talktype-status-click)))
+    (let (called)
+      (cl-letf (((symbol-function 'daemons) (lambda () (interactive) (setq called t))))
+        (talktype-status-click))
+      (should called))))
+
+(ert-deftest talktype-test-mode-adds-and-removes-its-mode-line-element ()
+  (talktype-test--status
+    (let ((before (default-value 'global-mode-string)))
+      (talktype-mode 1)
+      (should (member talktype--status-element (default-value 'global-mode-string)))
+      (talktype-mode 1)                 ; twice on: still one element
+      (should (= 1 (cl-count talktype--status-element
+                             (default-value 'global-mode-string) :test #'equal)))
+      (talktype-mode -1)
+      (should-not (member talktype--status-element
+                          (default-value 'global-mode-string)))
+      (should (equal (delete talktype--status-element
+                             (copy-sequence (default-value 'global-mode-string)))
+                     (if (listp before) before (list before)))))))
+
+(ert-deftest talktype-test-mode-reads-the-status-in-the-background ()
+  (talktype-test--status
+    (let ((script (make-temp-file "talktype-profile-" nil ".sh"
+                                  (format "#!/bin/sh\ncat <<'END'\n%s\nEND\n"
+                                          talktype-test--listing))))
+      (unwind-protect
+          (let ((talktype-profile-command script)
+                (talktype-service-command '("sh" "-c" "echo inactive; exit 3")))
+            (set-file-modes script #o700)
+            (talktype-mode 1)
+            (talktype-test--wait-for-status)
+            (should (equal (talktype--status-text) " TT:off"))
+            (let ((talktype-service-command '("sh" "-c" "echo active")))
+              (talktype--status-refresh)
+              (talktype-test--wait-for-status))
+            (should (equal (talktype--status-text) " TT:gemini-live/de")))
+        (delete-file script)))))
+
+(ert-deftest talktype-test-mode-runs-no-status-process-twice-at-once ()
+  (talktype-test--status
+    (let ((started nil))
+      (cl-letf* ((make (symbol-function 'make-process))
+                 ((symbol-function 'make-process)
+                  (lambda (&rest args)
+                    (push (plist-get args :command) started)
+                    (apply make args))))
+        (let ((talktype-service-command '("sh" "-c" "sleep 0.3; echo active")))
+          (talktype-mode 1)
+          (talktype--status-refresh)
+          (talktype--status-refresh)
+          (should (= 1 (cl-count talktype-service-command started :test #'equal)))
+          ;; Asked again while it ran: it runs once more afterwards.
+          (talktype-test--wait-for-status)
+          (talktype-test--wait-for-status)
+          (should (= 2 (cl-count talktype-service-command started :test #'equal))))))))
+
+(ert-deftest talktype-test-mode-off-leaves-no-timer-watch-or-process ()
+  (talktype-test--status
+    (let ((talktype-service-command '("sh" "-c" "sleep 5; echo active")))
+      (talktype-mode 1)
+      (should (timerp talktype--status-timer))
+      (when (featurep 'file-notify)
+        (should talktype--status-watch))
+      (let ((processes (mapcar #'cdr talktype--status-processes)))
+        (should (seq-some #'process-live-p processes))
+        (talktype-mode -1)
+        (should-not talktype--status-timer)
+        (should-not talktype--status-watch)
+        (should-not talktype--status-processes)
+        (should-not (seq-some #'process-live-p processes))
+        (should-not (memq talktype--status-timer timer-list))
+        ;; What a killed process reports afterwards changes nothing.
+        (accept-process-output nil 0.1)
+        (should-not talktype--service-state)))))
+
+(ert-deftest talktype-test-mode-starts-without-the-config-directory ()
+  (talktype-test--status
+    (let ((talktype-config-directory "/nonexistent/talktype"))
+      (talktype-mode 1)
+      (should talktype-mode)
+      (should-not talktype--status-watch))))
+
+(ert-deftest talktype-test-mode-refreshes-when-a-watched-file-changes ()
+  (talktype-test--status
+    (let ((refreshed 0))
+      (cl-letf (((symbol-function 'talktype--status-refresh)
+                 (lambda (&rest _) (cl-incf refreshed))))
+        (talktype--status-file-changed
+         (list 'descriptor 'changed
+               (expand-file-name "language.yaml" talktype-config-directory)))
+        (talktype--status-file-changed
+         (list 'descriptor 'renamed
+               (expand-file-name "tmp123" talktype-config-directory)
+               (expand-file-name "profile.yaml" talktype-config-directory)))
+        (talktype--status-file-changed
+         (list 'descriptor 'changed
+               (expand-file-name "history.jsonl" talktype-config-directory)))
+        (should (= refreshed 2))))))
+
+(ert-deftest talktype-test-mode-refreshes-after-a-profile-switch ()
+  (talktype-test--status
+    (let ((refreshed 0))
+      (cl-letf (((symbol-function 'talktype--status-refresh)
+                 (lambda (&rest _) (cl-incf refreshed)))
+                ((symbol-function 'message) #'ignore))
+        (talktype-test--switch-with-script "#!/bin/sh\necho switched\n"))
+      (should (= refreshed 1)))))
+
+(ert-deftest talktype-test-mode-file-notify-reaches-the-refresh ()
+  (skip-unless (and (require 'filenotify nil t) file-notify--library))
+  (talktype-test--status
+    (let ((refreshed 0))
+      (cl-letf (((symbol-function 'talktype--status-refresh)
+                 (lambda (&rest _) (cl-incf refreshed))))
+        (talktype-mode 1)
+        (setq refreshed 0)
+        (write-region "language: de\n" nil
+                      (expand-file-name "language.yaml" talktype-config-directory))
+        (let ((deadline (+ (float-time) 5)))
+          ;; file-notify events are special events: read-event handles
+          ;; them, accept-process-output does not in batch mode.
+          (while (and (= refreshed 0) (< (float-time) deadline))
+            (read-event nil nil 0.05)))
+        (should (> refreshed 0))))))
+
+(ert-deftest talktype-test-dictation-works-with-the-mode-off ()
+  (talktype-mode -1)
+  (talktype-test--in-buffer "Hallo "
+    (talktype-begin)
+    (talktype-append "Welt")
+    (talktype-set-tail " und")
+    (talktype-end)
+    (should (equal (buffer-string) "Hallo Welt"))))
+
+(ert-deftest talktype-test-command-map-binds-the-commands ()
+  (should (eq (lookup-key talktype-command-map "p") #'talktype-switch-profile))
+  (should (eq (lookup-key talktype-command-map "l") #'talktype-set-language))
+  (should (eq (lookup-key talktype-command-map "t") #'talktype-toggle-language))
+  (should (eq (lookup-key talktype-command-map "u") #'talktype-usage))
+  (should (eq (lookup-key talktype-command-map "z") #'talktype-undo-last))
+  ;; Unbound by default: the mode's own map stays empty.
+  (should (equal talktype-mode-map (make-sparse-keymap))))
