@@ -512,15 +512,14 @@ def test_a_tail_writes_by_the_route_it_was_shown_for(api, emacs, monkeypatch):
 
 
 def test_an_interim_result_pins_no_kitty_window(api, emacs, monkeypatch):
-    # The recording's kitty window lost the focus; the words must still go
-    # there, so only the first text after the stop pins the window, after
-    # refocusing.
+    # Only the first text after the stop pins the kitty window, after the
+    # focus check (#92; since #181 a check that never activates).
     events = []
     monkeypatch.setattr(t, "choose_route", lambda: events.append("route") or "kitty")
     monkeypatch.setattr(t, "kitty_window", lambda *a: events.append("pin") or (None, "s", 9))
     monkeypatch.setattr(t, "window_is_kitty", lambda window: True)
     monkeypatch.setattr(
-        t, "refocus", lambda session, pinning=False: events.append(("refocus", pinning))
+        t, "require_focus", lambda session, pinning=False: events.append(("focus", pinning))
     )
     session = t.DeepgramRealtimeSession()
     api.conn.push(interim("Hello"))
@@ -529,7 +528,7 @@ def test_an_interim_result_pins_no_kitty_window(api, emacs, monkeypatch):
     time.sleep(0.2)
     api.conn.at_commit = [results("Hello there."), METADATA]
     session.finish()
-    assert events == ["route", ("refocus", True), "route", "pin"]
+    assert events == ["route", ("focus", True), "route", "pin"]
     assert emacs == [(" Hello there.", None)]
 
 

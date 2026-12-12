@@ -1459,29 +1459,24 @@ def release_stuck_modifiers():
         pass
 
 
-def refocus(live, pinning: bool = False):
-    """Give the recording's window the focus back before a late write.
+def require_focus(live, pinning: bool = False):
+    """FocusLeft if a late write would need the focus the user took away.
 
     Called by the session's first write after the final pass, so a pass
-    that writes nothing leaves the focus alone. An API request or a long
-    final pass may end after the user moved on; keystrokes and Ctrl+V go
-    to the focus (#92). Emacs and kitty write by
-    buffer and window id, so their windows are left alone, and so is a
-    focus that never moved (terminal-paste activates no window per chunk).
-    With pinning, the route was just chosen or is about to be: kitty's
-    Emacs check and kitty_window() read the focused pane, so a kitty
-    window needs the focus back too.
+    that writes nothing checks nothing. An API request or a long final
+    pass may end after the user moved on; keystrokes and Ctrl+V go to the
+    focus (#92). The recording's window is never activated again (#181):
+    the user may have switched on purpose, so the writing stops and the
+    history keeps the text. Emacs and kitty write by buffer and window
+    id, so they need no focus. With pinning, the route was just chosen or
+    is about to be: kitty's Emacs check and kitty_window() read the
+    focused pane, so a kitty window needs the focus too. A focus nobody
+    can tell (no EWMH) is taken as kept.
     """
     if not target_window or live.route in ("emacs", "none") + (() if pinning else ("kitty",)):
         return
-    try:
-        focused = active_window()  # XTimeout raises: write() stops (#117)
-    except XTimeout:
-        raise  # before the broad except: a timeout is not "focus unknown"
-    except Exception:
-        focused = None
-    if focused != target_window:
-        focus_window(target_window)
+    if focus_left(target_window):  # XTimeout raises: write() stops (#117)
+        raise FocusLeft
 
 
 def get_active_window():
@@ -1539,6 +1534,8 @@ def focus_left(window_id) -> bool:
     manager). XTimeout raises if xdotool doesn't answer: the keys would
     go out blind, and the user is told X hangs, not that the focus moved.
     """
+    if not window_id:
+        return False  # no window was taken (no id): nothing to have left (#181)
     try:
         focused = active_window()
     except XTimeout:
@@ -2137,13 +2134,19 @@ def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = Non
 
 # === Paste ===
 def paste_text(
-    text: str, restore_clipboard: bool = True, debounce: bool = True, keep_on_failure: bool = True
+    text: str,
+    restore_clipboard: bool = True,
+    debounce: bool = True,
+    keep_on_failure: bool = True,
+    focus: bool = True,
 ):
     """Paste text into the target window.
 
     Streaming pastes several times per recording, so it turns off the
     debounce and restores the clipboard once at the end instead: a delayed
     restore from one paste would otherwise overwrite the next one's text.
+    Without focus (a streamed chunk, #181) the window is never activated:
+    FocusLeft raises if another window has the focus.
     """
     global _last_paste_time
 
@@ -2162,7 +2165,7 @@ def paste_text(
         print(f"[DEBUG] call stack:\n{''.join(traceback.format_stack()[-4:-1])}")
 
     try:
-        paste_now(text, restore_clipboard, keep_on_failure)
+        paste_now(text, restore_clipboard, keep_on_failure, focus)
     except BaseException:
         # Nothing was pasted: a retry right after must not be dropped as a
         # duplicate, or its caller would take the text as written.
@@ -2199,7 +2202,8 @@ def write_text(text: str) -> str:
     check_target()
     if window_is_kitty(target_window) and focus_left(target_window):
         # emacs_route() reads the focused kitty pane: the recording's
-        # window gets the focus back first, as a late stream write does.
+        # window gets the focus back first (#92; the non-streamed paste keeps
+        # this, a streamed write never activates since #181).
         focus_window(target_window)
     route = emacs_route() or "paste"
     print(f"[paste] {len(text)} chars by {route_label(route)} into {window_label(target_window)}", flush=True)
@@ -2224,7 +2228,9 @@ def write_text(text: str) -> str:
     return route
 
 
-def paste_now(text: str, restore_clipboard: bool, keep_on_failure: bool = True):
+def paste_now(
+    text: str, restore_clipboard: bool, keep_on_failure: bool = True, focus: bool = True
+):
     """paste_text without the debounce.
 
     A paste that X doesn't answer (XTimeout) leaves the text on the
@@ -2236,8 +2242,11 @@ def paste_now(text: str, restore_clipboard: bool, keep_on_failure: bool = True):
     """
     check_target()
     if types_instead(target_window, text):
-        focus_window(target_window)
-        time.sleep(0.05)
+        if focus:
+            focus_window(target_window)
+            time.sleep(0.05)
+        elif focus_left(target_window):
+            raise FocusLeft
         type_text(text)
         return
     # Save old clipboard: a restore still waiting holds it (#119)
@@ -2253,7 +2262,11 @@ def paste_now(text: str, restore_clipboard: bool, keep_on_failure: bool = True):
         raise
     time.sleep(0.05)
     try:
-        send_paste_keys()
+        send_paste_keys(focus)
+    except FocusLeft:
+        if restore_clipboard:  # nothing pasted: the user's text comes back
+            restore_later(text, old_clipboard)
+        raise
     except XTimeout:
         if not keep_on_failure:
             restore_later(text, old_clipboard)
@@ -2261,11 +2274,17 @@ def paste_now(text: str, restore_clipboard: bool, keep_on_failure: bool = True):
     restore_later(text, old_clipboard)
 
 
-def send_paste_keys():
-    """Focus target_window and send its paste shortcut (paste_now's keys)."""
-    # Focus original window
-    focus_window(target_window)
-    time.sleep(0.05)
+def send_paste_keys(focus: bool = True):
+    """Focus target_window and send its paste shortcut (paste_now's keys).
+
+    Without focus (a streamed chunk, #181) the window is not activated;
+    FocusLeft raises, before any key, if another window has the focus.
+    """
+    if focus:
+        focus_window(target_window)
+        time.sleep(0.05)
+    elif focus_left(target_window):  # checked last, just before the keys
+        raise FocusLeft
 
     # Determine paste shortcut
     is_terminal = is_terminal_window(target_window) if target_window else False
@@ -2992,7 +3011,7 @@ def choose_route() -> str:
         keyboard (ü, ß, €) by remapping a spare key, which kitty misses, so
         "type-or-paste" pastes those chunks instead.
     paste: the clipboard and Ctrl+V per chunk, as before. Each chunk means a
-        new xclip owning the clipboard, re-activating the window, and in kitty
+        new xclip owning the clipboard (no window activation since #181), and in kitty
         a synchronous clipboard read (up to 2 s, stalling all its windows); on
         a GNOME desktop the terminal stayed blocked until recording stopped.
     terminal-paste: auto's route for the terminals in PASTE_TERMINALS (GNOME
@@ -3140,13 +3159,17 @@ def stream_write(
     if route == "type-or-paste":
         route = "type" if text.isascii() else "paste"
     if route == "type" and SYSTEM == "Linux":
+        # Keys go to the focus: never activate the window, stop if it moved (#181).
+        if focus_left(target_window):
+            raise FocusLeft
         type_text(text)
     else:
         # In paste mode the session restores the clipboard once at the end;
-        # an occasional fallback paste restores it itself.
+        # an occasional fallback paste restores it itself. No activation:
+        # FocusLeft if the user switched away (#181).
         paste_text(
             text, restore_clipboard=config.stream_output != "paste", debounce=False,
-            keep_on_failure=False,
+            keep_on_failure=False, focus=False,
         )
 
 
@@ -3155,7 +3178,35 @@ class ClipboardUnavailable(Exception):
 
 
 class FocusLeft(Exception):
-    """A window other than target_window has the focus; Ctrl+Shift+V would go there."""
+    """A window other than target_window has the focus; keys would go there."""
+
+
+def focus_moved_detail() -> str:
+    """The status when a dictation stopped because the focus moved (#181):
+    the text is in the history, and the re-paste key, if bound, pastes it."""
+    key = getattr(config, "recovery_hotkey", None)
+    if key and get_hotkey(key):
+        return f"Focus moved; the text is in the history, {hotkey_label(key)} pastes the rest"
+    return "Focus moved; the text is in the history"
+
+
+# (whole text, rest): after a dictation stopped because the focus moved
+# (#181), the re-paste key pastes only the rest, while that text is still
+# the history's last entry.
+recovery_rest: tuple[str, str] | None = None
+
+
+def note_unwritten_rest(live, text: str):
+    """Remember the part of `text` the session did not write, if it stopped
+    because the focus moved; otherwise forget it (the re-paste key pastes
+    the whole text). Not knowing what was written means the whole text."""
+    global recovery_rest
+    recovery_rest = None
+    if live is None or not getattr(live, "focus_moved", False):
+        return
+    rest = streaming.rest_after(getattr(live, "written", ""), text)
+    if rest is not None:
+        recovery_rest = (text, rest)
 
 
 def paste_into_terminal(text: str):
@@ -3264,10 +3315,12 @@ class StreamingSession:
         self._stop = threading.Event()
         self.clipboard = None  # saved once the route is known
         self.route = None  # chosen on the first write, not in the hotkey callback
-        self.late = False  # written after the final pass: refocus() first
+        self.late = False  # written after the final pass: require_focus() first
         self.emacs_open = False  # talktype-begin succeeded, talktype-end pending
         self.error_beeped = False  # write() played the error beep already
         self.wrote_any = False  # some text reached the window
+        self.written = ""  # the text that reached the window, for the re-paste key
+        self.focus_moved = False  # stopped because the user switched away (#181)
         self.kitty_window = None  # the kitty route's window: every chunk goes there
         self._replacing = text_stream()
         # Routes that may turn out to be emacs; with stream_output kitty,
@@ -3366,6 +3419,12 @@ class StreamingSession:
         """
         try:
             StreamingSession._write(self, text, tail, route)
+        except FocusLeft:
+            # The user switched away: never take the focus back (#181).
+            log_stream("focus moved to another window; stopped writing")
+            self.route = "none"
+            self.focus_moved = True
+            show_status("⚠️ FOCUS", focus_moved_detail())
         except XTimeout as error:
             log_stream(f"{error}; stopped writing")
             self.route = "none"
@@ -3379,11 +3438,11 @@ class StreamingSession:
         if late:
             self.late = False
             if self.route is not None:
-                refocus(self)
+                require_focus(self)
             elif config.stream_output == "auto" and window_is_kitty(target_window):
                 # Before choosing: auto tells Emacs from a shell in kitty by
                 # kitty's focused pane.
-                refocus(self, pinning=True)
+                require_focus(self, pinning=True)
             else:
                 # The route doesn't depend on the focus; Emacs and "none"
                 # need none, the others get it before writing or pinning.
@@ -3392,7 +3451,7 @@ class StreamingSession:
             started = time.monotonic()
             self.route = route or choose_route()
             if after_route:
-                refocus(self, pinning=True)
+                require_focus(self, pinning=True)
             self.clipboard = save_clipboard(self.route)
             note = ""
             if self.route == "emacs":
@@ -3438,10 +3497,12 @@ class StreamingSession:
             self.route = "type"
             written = stream_write(text, self.route, getattr(self, "kitty_window", None))
         except FocusLeft:
-            # Like Emacs stopping: nothing more is written for this recording.
-            log_stream("focus left the terminal; stopped writing")
+            # Like Emacs stopping: nothing more is written for this recording,
+            # and the window is never activated again (#181).
+            log_stream("focus moved to another window; stopped writing")
             self.route = "none"
-            show_status("⚠️ FOCUS", "Left the terminal; the text is in the history")
+            self.focus_moved = True
+            show_status("⚠️ FOCUS", focus_moved_detail())
             return
         took = time.monotonic() - started
         if took > SLOW_WRITE_S:
@@ -3460,6 +3521,7 @@ class StreamingSession:
             self.error_beeped = True
         elif self.route != "none":
             self.wrote_any = True
+            self.written = getattr(self, "written", "") + text
             route = self.route
             if route == "kitty" and written is not True:
                 route = "paste"  # kitty didn't answer; stream_write pasted
@@ -3516,10 +3578,12 @@ class NemotronSession:
         self._queue: queue.Queue[str | None] = queue.Queue()
         self.clipboard = None  # saved once the route is known
         self.route = None  # chosen on the first write, not in the hotkey callback
-        self.late = False  # written after the final pass: refocus() first
+        self.late = False  # written after the final pass: require_focus() first
         self.emacs_open = False  # talktype-begin succeeded, talktype-end pending
         self.error_beeped = False  # write() played the error beep already
         self.wrote_any = False  # some text reached the window
+        self.written = ""  # the text that reached the window, for the re-paste key
+        self.focus_moved = False  # stopped because the user switched away (#181)
         self.kitty_window = None  # the kitty route's window: every chunk goes there
         self._paster = threading.Thread(target=self._paste_loop, daemon=True)
         self._paster.start()
@@ -3647,7 +3711,7 @@ class RealtimeSession:
         self._queue: queue.Queue[str | None] = queue.Queue()
         self.clipboard = None  # saved once the route is known
         self.route = None  # chosen on the first write, not in the hotkey callback
-        self.late = False  # written after the final pass: refocus() first
+        self.late = False  # written after the final pass: require_focus() first
         self.emacs_open = False  # talktype-begin succeeded, talktype-end pending
         self.error_beeped = False  # write() or a failure played the error beep already
         self.wrote_any = False  # some text reached the window
@@ -4105,7 +4169,7 @@ class DeepgramRealtimeSession(RealtimeSession):
             if not text and tail is not None and self.route is None:
                 # Only Emacs shows a tail. Another route waits for text, so
                 # a kitty window is pinned (and a clipboard saved) only then,
-                # after the refocus a write after the stop does (#92). The
+                # after the focus check a write after the stop does (#92, #181). The
                 # route asked here is the one write() takes: the focus may
                 # move between two calls.
                 route = self._decide()
@@ -4240,7 +4304,7 @@ class GeminiRealtimeSession(ElevenLabsRealtimeSession):
         (`_typing_decision`, `_decide()`: outside the lock, off the receiver
         thread) and interim words are typed from then on. The route decided
         is the one the first write takes (`write`), as for a tail-only
-        update, which pins no kitty window before the refocus."""
+        update, which pins no kitty window before the focus check."""
         if self._typing_asked or not getattr(config, "gemini_type_interim", False):
             return
         content = event.get("serverContent")
@@ -4270,7 +4334,7 @@ class GeminiRealtimeSession(ElevenLabsRealtimeSession):
         if route is None and self.route is None and (self._typing_asked or self._hint == "emacs"):
             # The one decision, never a second choose_route(). Without typing
             # a tail-only update's non-Emacs hint is not taken: that route is
-            # chosen at the first write, after the refocus (#92).
+            # chosen at the first write, after the focus check (#92, #181).
             route = self._hint
         super().write(text, tail=tail, route=route)
 
@@ -4387,7 +4451,7 @@ def report_done(live, text: str):
     """Tell the user the dictation is in, or that it went to the history only.
 
     A session whose route ended as "none" (no Emacs server, Emacs refused or
-    stopped taking words, focus left the terminal) wrote nothing or not
+    stopped taking words, the focus moved) wrote nothing or not
     everything: the error beep plays once, unless write() played it already,
     and neither the success beep nor DONE follows.
     """
@@ -4540,7 +4604,7 @@ def transcribe_and_paste(
         if on_screen or text:
             rest = streaming.final_remainder(typed, text.split())
             if live:
-                live.late = True  # the first write gives the focus back
+                live.late = True  # the first write checks the focus (require_focus, #181)
                 live.type_words(rest)
                 live.flush()
             elif rest:
@@ -4567,6 +4631,7 @@ def transcribe_and_paste(
                 # words: retrying the pending audio would type them again.
                 history.clear_pending_audio()
                 history.add(text, raw=raw)
+            note_unwritten_rest(live, text)
             if unpasted:
                 report_unpasted(unpasted if isinstance(unpasted, Exception) else None)
             else:
@@ -4818,6 +4883,15 @@ def create_recovery_handler(recovery_key):
             beep_error()
             show_status("❌ NO HISTORY", "Nothing to recover")
             return
+        rest_only = recovery_rest is not None and recovery_rest[0] == last_text
+        if rest_only:
+            # The dictation stopped part way when the focus moved (#181):
+            # what reached the window is not pasted a second time.
+            last_text = recovery_rest[1]
+            if not last_text:
+                beep_error()
+                show_status("❌ NOTHING LEFT", "The whole dictation was written")
+                return
 
         # Store the current window so we know where to paste back
         take_target()
@@ -4837,7 +4911,7 @@ def create_recovery_handler(recovery_key):
         last_dictation.wrote(route, " " + last_text)
         beep_success()
         set_terminal_title("TalkType ↩️")
-        show_status("↩️ RECOVERED", last_text[:50])
+        show_status("↩️ RECOVERED", ("The rest: " if rest_only else "") + last_text[:50])
 
     return on_press
 

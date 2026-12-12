@@ -48,7 +48,9 @@ Built for developers who want:
 - **Local models**: faster-whisper, Parakeet and Nemotron run on your machine
 - **API mode**: connect to any Whisper-compatible API server
 - **Smart paste**: detects terminals vs other apps (Ctrl+Shift+V vs Ctrl+V)
-- **Window focus**: remembers where you started — switch apps while speaking
+- **Window focus**: remembers where you started, and never pulls you back:
+  switch apps while speaking and the streamed text stops there, the rest
+  waits for the re-paste key
 - **Configurable**: hotkeys, model, language, streaming engine and route
 
 ## Installation
@@ -1792,9 +1794,23 @@ recording:
   umlauts get lost there.
 - `paste`: the clipboard and Ctrl+V per chunk (Ctrl+Shift+V in terminals,
   as for the final text). Each chunk hands the
-  clipboard to a new xclip, re-activates the window, and makes kitty read
+  clipboard to a new xclip, and makes kitty read
   the clipboard synchronously (up to 2 s, stalling all its windows); on a
   GNOME desktop the terminal stayed blocked until recording stopped.
+
+**Switching windows while dictating.** A streamed dictation never
+activates a window: keys and Ctrl+V go out only while the window you
+started in still has the focus, while you speak and after you stop. If
+you switch to another window, the writing stops there, the status says
+`⚠️ FOCUS`, and the whole text is in the history; the re-paste key
+(`hotkeys.recovery`, see [Recovery Hotkeys](#recovery-hotkeys)) pastes
+the rest, the words that did not reach the window, where you want (the
+whole text if TalkType can't tell what was written). Emacs (through its server) and a kitty window (by
+its id) keep getting the words whatever has the focus; only before the
+first words, while TalkType tells Emacs from a shell in kitty by
+kitty's focused pane, does a kitty window need the focus. Without
+streaming, the text is pasted after the stop into the window you
+started in, as before.
 
 In GNOME Terminal, Tilix, Terminator, Alacritty, foot, Konsole, Xfce
 Terminal, MATE Terminal, LXTerminal, sakura, Terminology, WezTerm and st,

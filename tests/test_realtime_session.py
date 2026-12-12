@@ -572,16 +572,16 @@ def test_a_server_closing_before_the_last_turn_is_a_failure(api):
     session.finish()
 
 
-def test_words_after_the_stop_go_back_to_the_recording_window(api, monkeypatch):
-    refocused = []
-    monkeypatch.setattr(t, "refocus", lambda live, pinning=False: refocused.append(len(api.env.written)))
+def test_words_after_the_stop_check_the_focus_once(api, monkeypatch):
+    checked = []
+    monkeypatch.setattr(t, "require_focus", lambda live, pinning=False: checked.append(len(api.env.written)))
     session = t.RealtimeSession()
     api.conn.push(*turn("a", "Before."))
     wait_for(lambda: typed(api) == " Before.")
     api.conn.at_commit = [*turn("b", "After.")]
     session.finish()
     assert typed(api) == " Before. After."
-    assert refocused == [1]  # once, before the words after the stop
+    assert checked == [1]  # the focus checked once, before the words after the stop
 
 
 # --- start-up ---

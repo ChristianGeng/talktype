@@ -735,6 +735,7 @@ def test_a_streamed_non_ascii_chunk_is_typed_into_xterm(desktop, monkeypatch):
     """auto's type-or-paste route pastes such a chunk: in xterm it is typed."""
     desktop.wm_class = XTERM
     monkeypatch.setattr(t, "config", SimpleNamespace(stream_output="auto"))
+    monkeypatch.setattr(t, "active_window", lambda: WINDOW)  # still focused (#181)
     t.stream_write(" Grüße", "type-or-paste")
 
     assert ("run", typed(" Grüße")) in desktop.log

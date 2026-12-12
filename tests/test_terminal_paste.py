@@ -322,7 +322,7 @@ def test_focus_leaving_the_terminal_stops_the_recording(terminal, monkeypatch, c
     assert not typed(terminal)
     assert [s[0] for s in statuses].count("⚠️ FOCUS") == 1
     out = capsys.readouterr().out
-    assert out.count("[stream] focus left the terminal; stopped writing") == 1
+    assert out.count("[stream] focus moved to another window; stopped writing") == 1
     assert saved and saved[0].endswith("drei vier")  # the history has it all
 
 
@@ -428,29 +428,24 @@ def test_typing_gets_time_for_every_character(terminal, monkeypatch):
     assert timeouts == [("type", pytest.approx(t.X_TIMEOUT_S + 500 * t.X_TYPE_S))]
 
 
-def test_a_late_refocus_x_timed_out_stops_the_writing(terminal, monkeypatch):
-    """After the final pass the first write gives the focus back; a window
-    manager that never confirms ends the writing, no keys go out."""
+def test_a_late_write_after_the_focus_moved_stops_without_activating(terminal, monkeypatch):
+    """After the final pass the first write used to give the focus back
+    (#92); since #181 the window is never activated: the writing stops and
+    the history keeps the text."""
     t.config.stream_output = "type"
+    t.config.recovery_hotkey = None
     statuses = []
     monkeypatch.setattr(t, "show_status", lambda *a: statuses.append(a))
-    monkeypatch.setattr(t, "active_window", lambda: b"0x2")  # the user moved on
-
-    def run(cmd, **kw):
-        terminal.append(("run", cmd))
-        if cmd[1] == "windowactivate":
-            raise subprocess.TimeoutExpired(cmd, kw["timeout"])
-
-    monkeypatch.setattr(t.subprocess, "run", run)
     session = t.StreamingSession()
     session.write(" eins")
+    monkeypatch.setattr(t, "active_window", lambda: b"0x2")  # the user moved on
     session.late = True
     session.write(" zwei")
     session.stop()
     assert session.route == "none"
     ran = [e[1][1] for e in terminal if e[0] == "run"]
-    assert ran == ["type", "windowactivate"]  # " zwei" never typed
-    assert statuses == [("⚠️ X11", "No answer from X; the text is in the history")]
+    assert ran == ["type"]  # " zwei" never typed, no windowactivate
+    assert statuses == [("⚠️ FOCUS", "Focus moved; the text is in the history")]
 
 
 def test_the_x11_status_is_not_overwritten_by_typing(terminal, monkeypatch):
@@ -490,8 +485,8 @@ def test_xdotool_hanging_on_the_focus_check_says_x11_not_focus(terminal, monkeyp
 
 
 def test_a_late_focus_query_x_timed_out_stops_the_writing(terminal, monkeypatch):
-    """refocus() must not read a timed-out query as "some other window" and
-    write after a windowactivate that fails fast (no EWMH)."""
+    """require_focus() must not read a timed-out query as "the focus moved":
+    X didn't answer, so the writing stops with the X11 status."""
     t.config.stream_output = "type"
     statuses = []
     monkeypatch.setattr(t, "show_status", lambda *a: statuses.append(a[0]))
