@@ -3964,8 +3964,9 @@ class _Update:
     One item, so the paste thread never writes the text without the tail
     that replaces the interim result it settles."""
 
-    def __init__(self, text: str, tail: str | None):
+    def __init__(self, text: str, tail: str | None, decide: bool = False):
         self.text, self.tail = text, tail
+        self.decide = decide  # the paste thread decides the route first (Gemini)
 
 
 class DeepgramRealtimeSession(RealtimeSession):
@@ -3990,6 +3991,7 @@ class DeepgramRealtimeSession(RealtimeSession):
         self.tail = ""  # the tail Emacs shows (write() keeps it)
         self._queued_tail = ""  # the last tail queued for the paste thread
         self._pending: list[str] | None = None  # _handle collects its text here
+        self._hint = None  # the route the paste thread chose before the first write
         super().__init__()
 
     def _url(self) -> str:
@@ -4037,6 +4039,19 @@ class DeepgramRealtimeSession(RealtimeSession):
                 if text or tail is not None:
                     self._queue.put(_Update(text, tail))
 
+    def _decide(self) -> str:
+        """The route, decided once: the session's if a write chose it, else
+        one `choose_route()` call, kept for the first write. Only the paste
+        thread calls it, never under the lock."""
+        if self.route is not None:
+            return self.route
+        if self._hint is None:
+            self._hint = choose_route()
+        return self._hint
+
+    def _typing_decision(self):
+        """Hook: the paste thread was asked to decide the route (Gemini)."""
+
     def _next_tail(self) -> str | None:
         """The tail to show now, None if it is unchanged or not shown."""
         if not self.tails or self._ended or self.failure is not None:
@@ -4072,6 +4087,8 @@ class DeepgramRealtimeSession(RealtimeSession):
                 done = True
                 parts = parts[:parts.index(None)]
             text, tail, after = "", None, False
+            if any(isinstance(part, _Update) and part.decide for part in parts):
+                self._typing_decision()
             for part in parts:
                 if isinstance(part, _Update):
                     text += part.text
@@ -4091,7 +4108,7 @@ class DeepgramRealtimeSession(RealtimeSession):
                 # after the refocus a write after the stop does (#92). The
                 # route asked here is the one write() takes: the focus may
                 # move between two calls.
-                route = choose_route()
+                route = self._decide()
                 if route == "none":
                     # Kept for the recording, as a text-first write keeps it:
                     # X may answer by the next result, but the window it
@@ -4207,9 +4224,7 @@ class GeminiRealtimeSession(ElevenLabsRealtimeSession):
     ENGINE = "gemini-realtime"
     RATE = gemini.RATE
 
-    def __init__(self):
-        self._hint = None  # the route chosen for typing interim words (#175)
-        super().__init__()
+    _typing_asked = False  # the route for typing interim words was asked for (#175)
 
     def _url(self) -> str:
         return gemini.stream_url(config.gemini_realtime_url)
@@ -4217,20 +4232,32 @@ class GeminiRealtimeSession(ElevenLabsRealtimeSession):
     def _decide_typing(self, event: dict):
         """With `transcription.gemini_type_interim`, the first interim text
         decides whether interim words are typed: not in Emacs (it keeps the
-        tail) and not where nothing is written. The route chosen here is
-        the one the first write takes (`write`)."""
-        if self._hint is not None or not getattr(config, "gemini_type_interim", False):
+        tail) and not where nothing is written. Under the lock only a route
+        a write already chose is read; otherwise the paste thread decides
+        (`_typing_decision`, `_decide()`: outside the lock, off the receiver
+        thread) and interim words are typed from then on. The route decided
+        is the one the first write takes (`write`), as for a tail-only
+        update, which pins no kitty window before the refocus."""
+        if self._typing_asked or not getattr(config, "gemini_type_interim", False):
             return
         content = event.get("serverContent")
         if not (isinstance(content, dict) and "interimInputTranscription" in content):
             return
-        route = self.route or choose_route()
-        self._hint = route
-        self._transcript.type_interim = route not in ("emacs", "none")
+        self._typing_asked = True
+        if self.route is not None:
+            self._hint = self.route
+            self._transcript.type_interim = self.route not in ("emacs", "none")
+        else:
+            self._queue.put(_Update("", None, decide=True))
+
+    def _typing_decision(self):
+        route = self._decide()  # the paste thread, no lock held
+        with self._changed:
+            self._transcript.type_interim = route not in ("emacs", "none")
 
     def write(self, text: str, tail: str | None = None, route: str | None = None):
         if route is None and self.route is None:
-            route = self._hint
+            route = self._hint  # the one decision, never a second choose_route()
         super().write(text, tail=tail, route=route)
 
     _secret = ""

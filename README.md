@@ -1704,7 +1704,8 @@ transcription:
   the interim text, per turn.** The final text of a turn may stop at the
   first pause while its interim text holds everything. When the
   dictation ends, TalkType compares the words written for the last turn
-  (a turn ends at `generationComplete`, `turnComplete` or `ACTIVITY_END`)
+  (a turn ends at `generationComplete`, `turnComplete` or a
+  `voiceActivity` of type `ACTIVITY_END`)
   with that turn's latest interim text, word by word without case and
   punctuation. If the interim words start with them, the remaining
   interim words are written too (numbers and replacements apply) and a log
@@ -1721,7 +1722,13 @@ transcription:
   is held back, as in the Whisper and Parakeet streams), through the
   numbers and replacements. **Words typed this way cannot be corrected
   outside Emacs**: nothing is retracted. When the turn's final arrives,
-  only its words after the typed ones are written. If the final
+  only its words after the typed ones are written. **The typed words keep
+  the interim's form**: interim text has no punctuation and no capital
+  letters of the final, so the final's case and punctuation for those
+  words (a capitalised sentence start, a comma after "left") are not
+  applied; only the words after them come with the final's form. The
+  route is decided once, at the first interim result, and words are typed
+  from the next result on. If the final
   contradicts a typed word, nothing more is written for that turn, a log
   line gives word counts only, and the recording is kept for the retry
   key. In Emacs the option does nothing: the interim text stays the tail.

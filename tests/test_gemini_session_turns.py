@@ -24,7 +24,8 @@ from test_replacements_session import add_audio, env, wait_for  # noqa: E402,F40
 
 import talktype.app as t  # noqa: E402
 
-ACTIVITY_END = {"voiceActivity": {"voiceActivityType": "ACTIVITY_END"}}
+# As the live server sends them: a message of their own, with an empty serverContent.
+ACTIVITY_END = {"serverContent": {}, "voiceActivity": {"type": "ACTIVITY_END", "audioOffset": "2.040s"}}
 GENERATION_COMPLETE = {"serverContent": {"generationComplete": True}}
 
 
@@ -75,7 +76,9 @@ def test_stable_interim_words_are_typed_before_the_final(api):
     api.env.config.gemini_type_interim = True
     session = t.GeminiRealtimeSession()
     add_audio()
-    api.conn.push(interim("front"), interim("front left"), interim("front left rear"))
+    api.conn.push(interim("front"))
+    wait_for(lambda: session._transcript.type_interim)  # the route is decided (#175)
+    api.conn.push(interim("front left"), interim("front left rear"))
     wait_for(lambda: typed(api) == " front left")  # before any final
     api.conn.push(final("front left rear center"), GENERATION_COMPLETE, ACTIVITY_END)
     wait_for(lambda: typed(api) == " front left rear center")
@@ -88,7 +91,9 @@ def test_stable_interim_words_are_typed_before_the_final(api):
 def test_typed_words_go_through_the_replacements(api):
     api.env.config.gemini_type_interim = True
     session = t.GeminiRealtimeSession()
-    api.conn.push(interim("install"), interim("install onyx"), interim("install onyx now"))
+    api.conn.push(interim("install"))
+    wait_for(lambda: session._transcript.type_interim)  # the route is decided (#175)
+    api.conn.push(interim("install onyx"), interim("install onyx now"))
     # the replacements may hold the last typed word back; the end releases it
     wait_for(lambda: session._transcript.turn_words == ["install", "onyx"])
     api.conn.at_end = [final("install onyx now"), TURN]
@@ -99,7 +104,9 @@ def test_a_contradicting_final_keeps_the_recording_for_the_retry_key(api):
     api.env.config.gemini_type_interim = True
     session = t.GeminiRealtimeSession()
     add_audio()
-    api.conn.push(interim("front"), interim("front left"), interim("front left"))
+    api.conn.push(interim("front"))
+    wait_for(lambda: session._transcript.type_interim)  # the route is decided (#175)
+    api.conn.push(interim("front left"), interim("front left"))
     wait_for(lambda: typed(api) == " front")
     api.conn.at_end = [final("rear center"), TURN]
     t.transcribe_and_paste(LOUD, session)

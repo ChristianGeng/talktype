@@ -12,7 +12,9 @@ def final(text):
     return {"serverContent": {"inputTranscription": {"text": text}}}
 
 
-ACTIVITY_END = {"voiceActivity": {"voiceActivityType": "ACTIVITY_END"}}
+# As the live server sends them: a message of their own, with an empty serverContent.
+ACTIVITY_END = {"serverContent": {}, "voiceActivity": {"type": "ACTIVITY_END", "audioOffset": "2.040s"}}
+ACTIVITY_START = {"serverContent": {}, "voiceActivity": {"type": "ACTIVITY_START", "audioOffset": "0.100s"}}
 GENERATION_COMPLETE = {"serverContent": {"generationComplete": True}}
 
 

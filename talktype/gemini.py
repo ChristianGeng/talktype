@@ -274,8 +274,8 @@ class Transcript:
             self.refused = self.refused or _refused(event.get("error"))
             return []
         content = event.get("serverContent")
-        self._voice_activity(event)  # a message of its own
         if not isinstance(content, dict):
+            self._voice_activity(event)  # a message without content
             return []
         out: list[tuple[str, bool]] = []
         interim = _text(content.get("interimInputTranscription"))
@@ -310,7 +310,12 @@ class Transcript:
                 self.final_commit = "answered"  # else an earlier turn's end
             self._turn_end()
             out.append(("", True))
-        self._voice_activity(content)  # after the text it came with
+        # After the text it came with: an ACTIVITY_END next to a final must
+        # not reset the turn before that final is handled. The server sends
+        # it top level, usually with an empty serverContent; inside is
+        # accepted too.
+        self._voice_activity(content)
+        self._voice_activity(event)
         return out
 
     def _voice_activity(self, holder: dict) -> None:
@@ -318,7 +323,10 @@ class Transcript:
         `serverContent`) ends the turn too, unless the answer's text is
         still being collected."""
         activity = holder.get("voiceActivity")
-        if isinstance(activity, dict) and activity.get("voiceActivityType") == "ACTIVITY_END":
+        if not isinstance(activity, dict):
+            return
+        kind = activity.get("type", activity.get("voiceActivityType"))
+        if kind == "ACTIVITY_END":  # ACTIVITY_START changes nothing
             waiting = self.final_commit in ("sent", "settling") and self.heard_after_end
             if not waiting:
                 self._turn_end()

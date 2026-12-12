@@ -525,19 +525,34 @@ loads neither pynput, sounddevice nor X11
   counts for the completed and the uncertain case, no text;
   **Per turn (#175):** the interim restarts in each turn, so
   `Transcript` keeps `turn_finals` / `turn_words` / `turn_prev`, reset at
-  a turn's end (`generationComplete`, `turnComplete`, a `voiceActivity`
-  `ACTIVITY_END`; the answering end keeps them for `flush()`), and
+  a turn's end (`generationComplete`, `turnComplete`, a
+  `voiceActivity.type` `ACTIVITY_END`, `voiceActivityType` as a fallback;
+  the answering end keeps them for `flush()`), and
   `completion` compares the interim with the current turn's words only.
+  The live server sends `voiceActivity` top level, usually as a message of
+  its own with an empty `serverContent`, `ACTIVITY_START` the same way
+  (it changes nothing); `feed` handles it **after** the message's
+  `serverContent`, so an `ACTIVITY_END` next to a final never resets the
+  turn before that final is written.
   `setup(..., silence)` adds `realtimeInputConfig.automaticActivityDetection`
   (`END_SENSITIVITY_HIGH`, `silenceDurationMs`) for
   `transcription.gemini_silence_ms` (`DEFAULT_SILENCE_MS` 300; 0 / null
-  sends nothing). With `type_interim` (`transcription.gemini_type_interim`,
+  or anything but a positive whole number, `silence_ms()`, sends nothing).
+  With `type_interim` (`transcription.gemini_type_interim`,
   off) `_type_stable` writes the interim words `streaming.stable_prefix`
-  agrees on, never retracted, and a final writes only its words after the
-  typed ones; a contradiction sets `turn_bad` and `uncertain`, no more
-  writing that turn, a log line of counts. `GeminiRealtimeSession`
-  decides at the first interim (`_decide_typing`, `choose_route()` once,
-  kept as `_hint` for the first `write`): not on `emacs` or `none`.
+  agrees on, never retracted, in the interim's form (case and punctuation
+  of the final are not applied to them), and a final writes only its
+  words after the typed ones; a contradiction sets `turn_bad` and
+  `uncertain`, no more writing that turn, a log line of counts.
+  `GeminiRealtimeSession` decides the route once, never on the receiver
+  thread or under `self._changed`: at the first interim `_decide_typing`
+  reads a route a write already chose, else queues an `_Update(decide=True)`
+  and the paste thread's `_typing_decision` calls `_decide()` (one
+  `choose_route()`, kept as `_hint` and also what the tail-only branch of
+  `_paste_loop` uses), then sets `type_interim` (not on `emacs` or `none`).
+  `write` hands `_hint` to the first write, so the two never disagree, and
+  a tail-only update still pins no kitty window before the refocus.
+  Interims arriving before the decision type nothing.
   `inputTranscription` is final and written, `interimInputTranscription`
   is `interim`, `turnComplete` / `generationComplete` end a turn and
   answer only once text arrived after the end message (a turn end of
