@@ -3149,6 +3149,9 @@ def log_stream(message: str):
     print(f"[stream] {message}", flush=True)
 
 
+stream_clock = time.monotonic  # the cloud sessions' timing line (#189); tests replace it
+
+
 def log_stream_safely(message: str):
     """log_stream, but a closed stdout is no error."""
     try:
@@ -3569,6 +3572,8 @@ class StreamingSession:
             self.error_beeped = True
         elif self.route != "none":
             self.wrote_any = True
+            if getattr(self, "_times", None) is not None:  # only the cloud sessions time it (#189)
+                self._mark("first written")
             self.written = getattr(self, "written", "") + text
             route = self.route
             if route == "kitty" and written is not True:
@@ -3741,8 +3746,15 @@ class RealtimeSession:
 
     ENGINE = "openai-realtime"
     RATE = realtime.RATE  # the API's sample rate
+    # Where the session waits for the server's answer before sending audio:
+    # None, "ready" (_ready, before the setup) or "setup" (_setup).
+    SETUP_ANSWER: str | None = None
 
     def __init__(self):
+        # Where the time goes (#189): seconds after the record key per step.
+        self._t0 = stream_clock()
+        self._times: dict[str, float] = {}
+        self._backlog = 0.0  # audio recorded while connecting, sent at once
         self.raw = ""  # everything transcribed in this recording
         self.text = ""  # the same with the replacements, as written
         self.failure: str | None = None  # why the stream stopped, if it did
@@ -3783,16 +3795,22 @@ class RealtimeSession:
                 key = api_key.get()
             except apikey.ApiKeyError as e:
                 raise realtime.RealtimeError(f"API key: {e}") from None
+            self._mark("key")
             if self._closing:  # finish() gave up while the key was read
                 return
             conn = self._connect(url, key)
+            self._mark("connected")
             with self._changed:
                 if self._closing:  # finish() gave up waiting for the key or the connection
                     conn.close()
                     return
                 self._conn = conn
             self._ready(conn)
+            if self.SETUP_ANSWER == "ready":
+                self._mark("setup answered")
             setup = self._setup()
+            if self.SETUP_ANSWER == "setup":
+                self._mark("setup answered")
             if setup is not None:
                 conn.send(setup)
             self._receiver = threading.Thread(target=self._receive, daemon=True)
@@ -3873,6 +3891,9 @@ class RealtimeSession:
                     # Counted per message: what went out before a failure
                     # was heard, and is billed (#138).
                     self.seconds_sent += len(audio) / self.RATE / len(events)
+                if "first audio sent" not in self._times:
+                    self._backlog = len(audio) / self.RATE
+                    self._mark("first audio sent")
                 self._sent(len(audio) / self.RATE)
 
     def _receive(self):
@@ -3901,6 +3922,9 @@ class RealtimeSession:
             if self._ended:  # finish() wrote the rest already
                 return
             for text, turn_ends in self._transcript.feed(event):
+                if text.strip():
+                    self._mark("first text")
+                    self._times["last text"] = stream_clock() - self._t0
                 self._heard(text)
                 self._emit(text)
                 if turn_ends and self._replacing.holds_number:
@@ -3908,9 +3932,44 @@ class RealtimeSession:
                     # it is likely complete (#93). In the order spoken,
                     # so a later turn completing first releases nothing.
                     self._put(self._replacing.release())
+            if getattr(self._transcript, "interim", ""):
+                self._mark("first text")  # an interim result counts too
             if self._transcript.error:
                 self._fail(self._transcript.error)
             self._changed.notify_all()
+
+    def _mark(self, step: str):
+        """When `step` first happened, for the timing line (#189)."""
+        self._times.setdefault(step, stream_clock() - self._t0)
+
+    def _timing_line(self) -> str:
+        """Where the time went, in ms after the record key (#189): steps
+        and amounts only, never text, the key or the URL."""
+        times = self._times
+
+        def ms(step: str) -> str:
+            return f"{1000 * times[step]:.0f} ms" if step in times else "–"
+
+        sent = ms("first audio sent")
+        if "first audio sent" in times:
+            sent += f" (backlog {self._backlog:.1f} s)"
+        parts = [
+            f"key {ms('key')}",
+            f"connected {ms('connected')}",
+            f"setup answered {ms('setup answered')}",
+            f"first audio sent {sent}",
+            f"first text {ms('first text')}",
+            f"first written {ms('first written')}",
+            f"stop {ms('stop')}",
+            f"last text {ms('last text')}",
+            f"answered {ms('answered')}",
+        ]
+        line = f"timing {self.ENGINE}: " + ", ".join(parts)
+        if "connected" not in times:
+            line += ", failed before connecting" if self.failure is not None else ", stopped before connecting"
+        elif self.failure is not None:
+            line += ", failed"
+        return line
 
     def _fail(self, reason: str):
         """Stop streaming: the words written stay, the rest goes to the retry key."""
@@ -3930,7 +3989,15 @@ class RealtimeSession:
 
         Everything after the stop, the sending included, shares one deadline:
         a stalled network ends in a failure, not in a TalkType that stays busy.
+        The timing line (#189) is logged however it ends, an exception too.
         """
+        self._mark("stop")
+        try:
+            return self._finish()
+        finally:
+            log_stream_safely(self._timing_line())  # never fails the dictation
+
+    def _finish(self) -> str:
         started = time.monotonic()
         deadline = started + REALTIME_FINISH_S
         self._stop.set()
@@ -3949,6 +4016,8 @@ class RealtimeSession:
                 )
             if self.failure is None and not transcript.done():
                 self._fail(f"no transcript within {REALTIME_FINISH_S:g} s after the stop")
+            elif self.failure is None:
+                self._mark("answered")
         with self._changed:
             self._closing = True
             conn = self._conn
@@ -3994,6 +4063,7 @@ class MistralRealtimeSession(RealtimeSession):
     """
 
     ENGINE = "mistral-realtime"
+    SETUP_ANSWER = "ready"  # session.created
     RATE = mistral_realtime.RATE
 
     def __init__(self):
@@ -4401,6 +4471,7 @@ class GeminiRealtimeSession(ElevenLabsRealtimeSession):
     """
 
     ENGINE = "gemini-realtime"
+    SETUP_ANSWER = "setup"  # setupComplete
     RATE = gemini.RATE
 
 
