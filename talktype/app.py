@@ -639,6 +639,15 @@ Examples:
              "this machine with the recording (default: off)"
     )
     parser.add_argument(
+        "--verbatim",
+        action=argparse.BooleanOptionalAction,
+        default=text.get("verbatim", True),
+        help="Keep filler words and disfluencies (uh, um) as the provider writes "
+             "them; --no-verbatim asks ElevenLabs (no_verbatim) and Deepgram "
+             "(filler_words=false) to leave them out; the other engines have no "
+             "such switch (default: on)"
+    )
+    parser.add_argument(
         "--kitty-socket",
         default=trans.get("kitty_socket", "unix:@kitty"),
         help="kitty's remote-control socket, as set by listen_on in kitty.conf; "
@@ -942,6 +951,8 @@ Examples:
         parser.error(f"text.hotwords must be true or false, got {args.hotwords!r}")
     if not isinstance(args.api_vocabulary, bool):
         parser.error(f"text.api_vocabulary must be true or false, got {args.api_vocabulary!r}")
+    if not isinstance(args.verbatim, bool):
+        parser.error(f"text.verbatim must be true or false, got {args.verbatim!r}")
     # bool is an int subclass, so `hold_ms: true` must be caught by name.
     if isinstance(args.hold_ms, bool) or not isinstance(args.hold_ms, int) or args.hold_ms < 0:
         parser.error(f"hotkeys.hold_ms must be a whole number of milliseconds >= 0, got {args.hold_ms!r}")
@@ -1823,7 +1834,9 @@ def transcribe_deepgram(url: str, wav_buffer: io.BytesIO, kind: str = "final") -
         auth = api_key.auth(scheme="Token")  # as auth, not a header: see ApiKey.auth
     except apikey.ApiKeyError as e:
         raise RuntimeError(f"API key: {e}") from None
-    request_url = deepgram.listen_url(url, config.api_model, config.language, api_vocabulary_terms())
+    request_url = deepgram.listen_url(
+        url, config.api_model, config.language, api_vocabulary_terms(), verbatim()
+    )
     headers = {"Content-Type": "audio/wav"}
     try:
         resp = requests.post(request_url, data=wav_buffer.read(), headers=headers, auth=auth, timeout=240)
@@ -1859,7 +1872,7 @@ def transcribe_elevenlabs(url: str, wav_buffer: io.BytesIO, kind: str = "final")
     except apikey.ApiKeyError as e:
         raise RuntimeError(f"API key: {e}") from None
     files = {"file": ("audio.wav", wav_buffer, "audio/wav")}
-    data = elevenlabs.form(config.api_model, config.language, api_vocabulary_terms())
+    data = elevenlabs.form(config.api_model, config.language, api_vocabulary_terms(), verbatim())
     try:
         # No redirects: requests would carry xi-api-key to any host.
         resp = requests.post(url, files=files, data=data, auth=auth, timeout=240, allow_redirects=False)
@@ -1879,6 +1892,12 @@ def transcribe_elevenlabs(url: str, wav_buffer: io.BytesIO, kind: str = "final")
         return elevenlabs.transcript(resp.text)
     except ValueError as e:
         raise RuntimeError(f"API at {redacted(url)}: {e}") from None
+
+
+def verbatim() -> bool:
+    """text.verbatim (#188): false asks the providers that have a switch
+    for it (capabilities' verbatim_switch) to leave fillers out."""
+    return getattr(config, "verbatim", True) is not False
 
 
 def api_vocabulary_terms() -> list[str]:
@@ -4060,7 +4079,11 @@ class DeepgramRealtimeSession(RealtimeSession):
 
     def _url(self) -> str:
         return deepgram.stream_url(
-            config.deepgram_realtime_url, config.deepgram_realtime_model, config.language, self._prompt()
+            config.deepgram_realtime_url,
+            config.deepgram_realtime_model,
+            config.language,
+            self._prompt(),
+            verbatim(),
         )
 
     def _connect(self, url: str, key: str):
@@ -4212,7 +4235,11 @@ class ElevenLabsRealtimeSession(DeepgramRealtimeSession):
 
     def _url(self) -> str:
         return elevenlabs.stream_url(
-            config.elevenlabs_realtime_url, config.elevenlabs_realtime_model, config.language, self._prompt()
+            config.elevenlabs_realtime_url,
+            config.elevenlabs_realtime_model,
+            config.language,
+            self._prompt(),
+            verbatim(),
         )
 
     def _connect(self, url: str, key: str):

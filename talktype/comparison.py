@@ -49,6 +49,11 @@ HINT = {
     "customVocabulary": "`customVocabulary`",
     None: "none",
 }
+VERBATIM = {
+    "no_verbatim": "`no_verbatim`",
+    "filler_words": "`filler_words=false`",
+    None: "none",
+}
 COLUMNS = (
     "Engine",
     "Chosen by",
@@ -56,6 +61,7 @@ COLUMNS = (
     "Audio",
     "Languages",
     "Vocabulary hint",
+    "`verbatim: false`",
     f"USD per minute ({capabilities.PRICE_DATE})",
     "Balance",
     "Extra",
@@ -149,6 +155,7 @@ def row(entry: capabilities.Capability) -> list[str]:
         audio(entry),
         languages(entry),
         HINT[entry.vocabulary_hint],
+        VERBATIM[entry.verbatim_switch],
         price(entry),
         "yes" if entry.balance else "no",
         extras(entry),

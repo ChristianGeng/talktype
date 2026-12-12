@@ -67,6 +67,11 @@ FIXED = {"audio_format": "pcm_16000", "commit_strategy": "vad", "include_timesta
 # the API's own default, written out so a change of default doesn't change
 # TalkType.
 DEFAULTS = {"vad_silence_threshold_secs": "1.0"}
+# text.verbatim false (#188): "Whether filler words and disfluencies are
+# removed", realtime and batch; off by default. A URL's own value is kept.
+NO_VERBATIM = {"no_verbatim": "true"}
+# The batch API also tags sounds ("(laughter)") unless told not to.
+BATCH_NO_VERBATIM = [("no_verbatim", "true"), ("tag_audio_events", "false")]
 # Set from the config (model, language, vocabulary): a URL's are replaced.
 _SET = ("model_id", "language_code", "keyterms")
 # The error messages, each followed by the server closing the connection.
@@ -116,10 +121,15 @@ def keyterms_that_fit(terms: list[str]) -> list[str]:
 
 
 def stream_url(
-    base: str, model: str, code: str | None, keyterms: list[str] | None = None
+    base: str,
+    model: str,
+    code: str | None,
+    keyterms: list[str] | None = None,
+    verbatim: bool = True,
 ) -> str:
     """The WebSocket URL: model, audio format, VAD commits, language and
-    keyterms in the query, the URL's other parameters kept."""
+    keyterms in the query, the URL's other parameters kept; without
+    `verbatim`, `no_verbatim=true` unless the URL sets it."""
     parts = urllib.parse.urlsplit(base)
     query = [
         (k, v)
@@ -127,7 +137,8 @@ def stream_url(
         if k not in FIXED and k not in _SET
     ]
     given = {k for k, _ in query}
-    query += [(k, v) for k, v in DEFAULTS.items() if k not in given]
+    defaults = DEFAULTS if verbatim else {**DEFAULTS, **NO_VERBATIM}
+    query += [(k, v) for k, v in defaults.items() if k not in given]
     query += [("model_id", model), *FIXED.items()]
     if language(code):
         query.append(("language_code", language(code)))
@@ -287,14 +298,20 @@ def batch_keyterms(terms: list[str]) -> list[str]:
 
 
 def form(
-    model: str | None, code: str | None, keyterms: list[str] | None = None
+    model: str | None,
+    code: str | None,
+    keyterms: list[str] | None = None,
+    verbatim: bool = True,
 ) -> list:
     """The batch request's form fields besides the file, as requests takes
-    them (a list, as keyterms repeat)."""
+    them (a list, as keyterms repeat); without `verbatim`, no fillers and
+    no sound tags."""
     fields = [("model_id", model or BATCH_MODEL)]
     if language(code):
         fields.append(("language_code", language(code)))
     fields += [("keyterms", term) for term in batch_keyterms(keyterms or [])]
+    if not verbatim:
+        fields += BATCH_NO_VERBATIM
     return fields
 
 
