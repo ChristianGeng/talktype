@@ -36,6 +36,7 @@ import urllib.parse
 from dataclasses import dataclass, field
 
 from talktype.realtime import clean
+from talktype.streaming import stable_prefix
 
 HOST = "generativelanguage.googleapis.com"
 DEFAULT_URL = (
@@ -43,6 +44,7 @@ DEFAULT_URL = (
     "GenerativeService.BidiGenerateContent"
 )
 DEFAULT_MODEL = "gemini-transcribe-live-1"
+DEFAULT_SILENCE_MS = 300  # transcription.gemini_silence_ms: finals come sooner (#175)
 RATE = 16000  # audio/pcm;rate=16000, the rate TalkType records at: no resampling
 MIME_TYPE = f"audio/pcm;rate={RATE}"
 # "About 100 ms per message": a backlog after a slow connect goes out in
@@ -136,22 +138,46 @@ def model_name(model: str) -> str:
     return model if model.startswith("models/") else f"models/{model}"
 
 
-def setup(model: str, code: str | None, vocabulary: list[str] | None = None) -> dict:
+def silence_ms(value) -> int | None:
+    """The VAD silence in milliseconds that `value` asks for: None for 0,
+    None, or anything but a positive whole number (Google's default then)."""
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return None
+    return value
+
+
+def setup(
+    model: str,
+    code: str | None,
+    vocabulary: list[str] | None = None,
+    silence: int | None = None,
+) -> dict:
     """The first message: text responses only, the transcription with the
     languages (none: detection) and the vocabulary. The default mode,
     VERBATIM, appends each final piece; SMART's cumulative text is not
-    supported."""
+    supported. With `silence` (ms, `transcription.gemini_silence_ms`) the
+    server's voice activity detection ends a turn after that much silence,
+    sooner than its default (#175); 0 or None sends nothing."""
     transcription: dict = {"languageCodes": language(code)}
     terms = vocabulary_that_fit(vocabulary or [])
     if terms:
         transcription["customVocabulary"] = terms
-    return {
+    message: dict = {
         "setup": {
             "model": model_name(model),
             "generationConfig": {"responseModalities": ["TEXT"]},
             "inputAudioTranscription": transcription,
         }
     }
+    silence = silence_ms(silence)
+    if silence:
+        message["setup"]["realtimeInputConfig"] = {
+            "automaticActivityDetection": {
+                "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
+                "silenceDurationMs": silence,
+            }
+        }
+    return message
 
 
 def chunks(pcm: bytes) -> list[dict]:
@@ -227,6 +253,18 @@ class Transcript:
     log: object = None  # (text) -> None; one line when the interim completes the finals
     completed: bool = False
     failed: bool = False  # the session failed: flush() adds nothing
+    # The interim restarts with each turn (#175), so completion works per
+    # turn: `turn_finals` are the finals since the turn began, `turn_words`
+    # the words written for it (finals, and with `type_interim` the stable
+    # interim words typed ahead of them), `turn_prev` the previous interim's
+    # words. A turn's end resets them, unless it is the answer: flush() then
+    # needs them.
+    type_interim: bool = False  # write stable interim words before the final (#175)
+    turn_finals: list = field(default_factory=list)
+    turn_words: list = field(default_factory=list)
+    turn_prev: list = field(default_factory=list)
+    typed_ahead: bool = False  # interim words were typed in this turn
+    turn_bad: bool = False  # a final contradicted typed words: nothing more this turn
 
     def feed(self, event: dict) -> list[tuple[str, bool]]:
         if self.final_commit == "answered":
@@ -237,13 +275,14 @@ class Transcript:
             return []
         content = event.get("serverContent")
         if not isinstance(content, dict):
-            return []
+            return self._voice_activity(event)  # a message without content
         out: list[tuple[str, bool]] = []
         interim = _text(content.get("interimInputTranscription"))
         if interim is not None:
             self.interim = interim.strip()
             if self.interim:
                 self.last_interim = self.interim
+                out.extend(self._type_stable(self.interim))
             if self.interim and self.final_commit in ("sent", "settling"):
                 self.heard_after_end = True
                 self.final_commit = "sent"  # more words: their turn ends next
@@ -257,16 +296,123 @@ class Transcript:
                 self.heard_after_end = self.heard_after_end or bool(final.strip())
             if final.strip():
                 self.finals.append(final.strip())
-                if completion([self.last_interim], " ".join(self.finals)) is not None:
+                self.turn_finals.append(final.strip())
+                piece = self._final_piece(final.strip())
+                if piece:
+                    out.append((" " + piece, False))
+                if completion([self.last_interim], " ".join(self.turn_finals)) is not None:
                     # An older, shorter hypothesis than the finals: stale.
                     self.last_interim = ""
-                out.append((" " + final.strip(), False))
         if content.get("turnComplete") or content.get("generationComplete"):
             self.interim = ""
             if self.final_commit in ("sent", "settling") and self.heard_after_end:
                 self.final_commit = "answered"  # else an earlier turn's end
-            out.append(("", True))
+            out.extend(self._turn_end())
+        # After the text it came with: an ACTIVITY_END next to a final must
+        # not reset the turn before that final is handled. The server sends
+        # it top level, usually with an empty serverContent; inside is
+        # accepted too.
+        out.extend(self._voice_activity(content))
+        out.extend(self._voice_activity(event))
         return out
+
+    def _voice_activity(self, holder: dict) -> list[tuple[str, bool]]:
+        """`ACTIVITY_END` (a `voiceActivity` in the message or in
+        `serverContent`) ends the turn whose final has arrived, unless the
+        answer's text is still being collected. Before the final it changes
+        nothing: the turn's words and interim stay for it (the server's
+        order is final, generationComplete, ACTIVITY_END, but nothing relies
+        on it)."""
+        activity = holder.get("voiceActivity")
+        if not isinstance(activity, dict):
+            return []
+        kind = activity.get("type", activity.get("voiceActivityType"))
+        if kind != "ACTIVITY_END":  # ACTIVITY_START changes nothing
+            return []
+        waiting = self.final_commit in ("sent", "settling") and self.heard_after_end
+        if waiting or not self.turn_finals:
+            return []
+        return self._turn_end()
+
+    def _turn_end(self) -> list[tuple[str, bool]]:
+        """A turn ends. Its interim words after its finals are written (the
+        server's final text may stop at a pause, #173), then the turn is
+        forgotten: the next interim restarts, so the finals and words of
+        this one are no longer compared with it. The turn-end marker
+        releases held numbers and replacements. The answer keeps its state
+        for flush()."""
+        out: list[tuple[str, bool]] = []
+        if self.final_commit != "answered":
+            rest = "" if self.turn_bad or self.failed else self._completion()
+            if rest:
+                out.append((" " + rest, False))
+            self.turn_finals, self.turn_words, self.turn_prev = [], [], []
+            self.last_interim, self.typed_ahead, self.turn_bad = "", False, False
+        out.append(("", True))
+        return out
+
+    def _completion(self) -> str:
+        """The interim's words after the words written for this turn. An
+        interim that does not continue them adds nothing and sets
+        `uncertain`. Logs counts only."""
+        rest = completion(self.turn_words, self.last_interim)
+        counts = f"{len(self.turn_words)} written words"
+        if rest is None:
+            self.uncertain = True
+            self._log(
+                f"gemini: the interim text ({len(self.last_interim.split())} words) "
+                f"does not continue the {counts}; nothing added"
+            )
+            return ""
+        if rest:
+            self._log(
+                f"gemini: completed the final text from the interim: "
+                f"{len(rest.split())} words added to {counts}"
+            )
+        return rest
+
+    def _type_stable(self, interim: str) -> list[tuple[str, bool]]:
+        """With `type_interim`: the words of this turn's interim that the
+        last two interims agree on (streaming.stable_prefix, which holds the
+        last word back), after the words already written. Never retracts: a
+        stable prefix that no longer starts with them writes nothing."""
+        words = interim.split()
+        previous, self.turn_prev = self.turn_prev, words
+        if not self.type_interim or self.turn_bad or self.failed:
+            return []
+        stable = stable_prefix(previous, words)
+        rest = completion(self.turn_words, " ".join(stable))
+        if not rest:
+            return []
+        self.turn_words.extend(rest.split())
+        self.typed_ahead = True
+        return [(" " + rest, False)]
+
+    def _final_piece(self, piece: str) -> str:
+        """The text of a final piece to write. Normally all of it. After
+        interim words were typed (`type_interim`), only the final words
+        after the ones written; a final that contradicts them writes nothing
+        more this turn, and the end is `uncertain`."""
+        if self.turn_bad:
+            return ""
+        if not self.typed_ahead:
+            self.turn_words.extend(piece.split())
+            return piece
+        whole = " ".join(self.turn_finals)
+        rest = completion(self.turn_words, whole)
+        if rest is not None:
+            self.turn_words.extend(rest.split())
+            return rest
+        if completion(whole.split(), " ".join(self.turn_words)) is not None:
+            return ""  # the final stops short of what was typed: later text decides
+        self.turn_bad = True
+        self.uncertain = True
+        self._log(
+            f"gemini: the final text ({len(whole.split())} words) contradicts the "
+            f"{len(self.turn_words)} words typed from the interim; nothing more "
+            "written for this turn"
+        )
+        return ""
 
     def handle(self, event: dict) -> str:
         """The text to write for the event."""
@@ -315,21 +461,11 @@ class Transcript:
         `uncertain`, so the recording stays for the retry key."""
         if self.final_commit != "answered" or self.completed or self.failed:
             return ""
-        rest = completion(self.finals, self.last_interim)
-        self.completed = True  # only once the words are known
-        counts = f"{sum(len(f.split()) for f in self.finals)} final words"
-        if rest is None:
-            self.uncertain = True
-            self._log(
-                f"gemini: the interim text ({len(self.last_interim.split())} words) "
-                f"does not continue the {counts}; nothing added"
-            )
+        if self.turn_bad:
+            self.completed = True  # already uncertain: nothing more for this turn
             return ""
-        if rest:
-            self._log(
-                f"gemini: completed the final text from the interim: "
-                f"{len(rest.split())} words added to {counts}"
-            )
+        rest = self._completion()
+        self.completed = True  # only once the words are known
         return " " + rest if rest else ""
 
     def _log(self, message: str) -> None:
