@@ -551,12 +551,14 @@ loads neither pynput, sounddevice nor X11
   `streaming.stable_prefix`), never retracted, in the interim's form (case
   and punctuation of the final are not applied to them), and a final
   writes only its words after the typed ones. A final that contradicts
-  them sets `uncertain` and is aligned (#179): `aligned` puts the typed
-  words' letter count on the final's words, then moves to just after the
-  last typed word if the final has it within two words; the final's words
-  after that are written and become `turn_words`, so later finals of the
-  turn continue them; a final with fewer letters than typed waits for the
-  next. A log line of counts.
+  them sets `uncertain` and is aligned (#179): `aligned` keeps the
+  boundary where the final's letters equal the typed ones (a word split or
+  joined), else takes as many final words as were typed, moved to just
+  after the last typed word if the final has it within two words; the
+  final's words after that are written and become `turn_words`
+  (`turn_aligned`), so later finals of the turn continue them, and the
+  turn's end aligns its interim with them the same way; a final with
+  fewer words than that waits for the next. A log line of counts.
   `GeminiRealtimeSession` decides the route once, never on the receiver
   thread or under `self._changed`: at the first interim `_decide_typing`
   reads a route a write already chose, else queues an `_Update(decide=True)`

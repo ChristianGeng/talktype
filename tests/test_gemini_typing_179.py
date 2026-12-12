@@ -133,3 +133,48 @@ def test_catch_up_without_typing_or_after_a_failure_types_nothing():
     assert tr.catch_up() == []
     tr.type_interim, tr.failed = True, True
     assert tr.catch_up() == []
+
+
+# --- review of #180: the alignment's rules ---
+
+
+def test_an_exact_split_or_join_boundary_wins_over_the_last_word():
+    # CodeRabbit: "in GoogleDocs" covers the typed "in Google Docs" exactly;
+    # the second "Docs" is a new word, not the typed one.
+    assert g.aligned("in Google Docs".split(), "in GoogleDocs Docs now".split()) == 2
+    tr, out = contradicted("in Google Docs", "in GoogleDocs Docs now")
+    assert out == " Docs now"
+
+
+def test_a_changed_word_of_another_length_skips_no_new_word():
+    # CodeRabbit: "configuration" heard as "settings": one word for one.
+    tr, out = contradicted("open configuration", "open settings now please")
+    assert out == " now please"
+
+
+def test_a_short_contradicting_final_is_not_lost_at_the_turn_end():
+    # CodeRabbit: fewer letters than typed, but a word more.
+    tr, out = contradicted("open configuration", "open settings now")
+    assert out + tr.handle(GENERATION_COMPLETE) == " now"
+
+
+def test_a_final_with_fewer_words_than_typed_waits_for_the_next():
+    tr, out = contradicted("a b c d", "a x")
+    assert out == ""
+    assert tr.handle(final("c d e")) == " e"  # no "c d" twice
+
+
+def test_repeated_words_are_aligned_to_the_typed_count():
+    # Claude: repeated short words must neither skip nor repeat one.
+    assert g.aligned(["a", "x", "the"], ["a", "the", "the", "cat"]) == 3
+    tr, out = contradicted("a x the", "a the the cat")
+    assert out == " cat"
+
+
+def test_interim_words_after_an_aligned_final_are_written_at_the_turn_end():
+    # Claude: after an alignment the turn's interim follows the typed words,
+    # not the final's; its words after them are not lost.
+    tr, out = contradicted("a b", "a x")
+    assert out == "" and tr.uncertain
+    tr.handle(interim("a b c"))
+    assert tr.handle(GENERATION_COMPLETE) == " c"

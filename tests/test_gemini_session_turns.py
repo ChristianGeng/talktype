@@ -185,7 +185,7 @@ def test_activity_end_before_the_final_loses_and_repeats_nothing(api, typing):
     if typing:
         wait_for(lambda: session._transcript.type_interim)
     api.conn.push(interim("a b"), interim("a b"), ACTIVITY_END, final("a b c"), GENERATION_COMPLETE)
-    wait_for(lambda: typed(api).startswith(" a b"))  # the last word may be held back
+    wait_for(lambda: typed(api).startswith(" a b"))  # the replacements may hold "b" back
     api.conn.at_end = [final("d"), TURN]
     t.transcribe_and_paste(LOUD, session)
     assert typed(api) == " a b c d" and not session.uncertain_end
@@ -229,3 +229,38 @@ def test_words_heard_before_the_route_is_decided_are_typed_at_once(api, monkeypa
     api.conn.at_end = [final("a b"), TURN]
     session.finish()
     assert typed(api) == " a b"
+
+
+@pytest.mark.parametrize("decided_first", [True, False])
+def test_a_stop_while_the_route_is_decided_loses_no_word(api, monkeypatch, decided_first):
+    # Review of #180: the stop comes right after the first interims, while
+    # the paste thread decides the route. Before the stop the catch-up words
+    # are queued ahead of the end; after it (_ended) the decision writes
+    # nothing and the turn's end writes the interim words. Never lost, never twice.
+    import threading
+
+    api.env.config.gemini_type_interim = True
+    decided = threading.Event()
+
+    def route():
+        decided.wait(5)
+        return "kitty"
+
+    monkeypatch.setattr(t, "choose_route", route)
+    session = t.GeminiRealtimeSession()
+    api.conn.push(interim("a b"), interim("a b"))
+    wait_for(lambda: session._transcript.turn_before == ["a", "b"])
+    api.conn.at_end = [TURN]
+    if decided_first:
+        decided.set()
+        wait_for(lambda: typed(api) == " a b")
+        text = session.finish()
+    else:
+        result = []
+        stopping = threading.Thread(target=lambda: result.append(session.finish()))
+        stopping.start()
+        wait_for(lambda: session._ended)
+        decided.set()
+        stopping.join(10)
+        text = result[0]
+    assert typed(api) == " a b" and text == "a b"

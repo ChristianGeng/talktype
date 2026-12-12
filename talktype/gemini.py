@@ -266,6 +266,7 @@ class Transcript:
     turn_prev: list = field(default_factory=list)
     typed_ahead: bool = False  # interim words were typed in this turn
     turn_before: list = field(default_factory=list)
+    turn_aligned: bool = False  # a final was aligned with typed words (#179)
 
     def feed(self, event: dict) -> list[tuple[str, bool]]:
         if self.final_commit == "answered":
@@ -349,7 +350,7 @@ class Transcript:
                 out.append((" " + rest, False))
             self.turn_finals, self.turn_words = [], []
             self.turn_prev, self.turn_before = [], []
-            self.last_interim, self.typed_ahead = "", False
+            self.last_interim, self.typed_ahead, self.turn_aligned = "", False, False
         out.append(("", True))
         return out
 
@@ -359,6 +360,12 @@ class Transcript:
         `uncertain`. Logs counts only."""
         rest = completion(self.turn_words, self.last_interim)
         counts = f"{len(self.turn_words)} written words"
+        if rest is None and self.turn_aligned:
+            # The interim follows the typed words, the turn's words are the
+            # final's since the alignment: align the interim the same way,
+            # so its words after them are not lost (#179). Still uncertain.
+            words = self.last_interim.split()
+            rest = " ".join(words[aligned(self.turn_words, words):])
         if rest is None:
             self.uncertain = True
             self._log(
@@ -414,9 +421,10 @@ class Transcript:
             return ""  # the final stops short of what was typed: later text decides
         self.uncertain = True
         words = whole.split()
-        if _letters(words) < _letters(self.turn_words):
-            return ""  # it stops short of the typed words: a later final aligns
         at = aligned(self.turn_words, words)
+        if at > len(words):
+            return ""  # it stops short of the typed words: a later final aligns
+        self.turn_aligned = True
         typed, rest = len(self.turn_words), words[at:]
         self.turn_words = words  # later finals continue the final's words
         self._log(
@@ -506,24 +514,26 @@ def agreed(previous: list, current: list) -> list:
     return current[:count]
 
 
-def _letters(words: list) -> int:
-    return sum(len(_word(w)) for w in words)
-
-
 def aligned(typed: list, final: list) -> int:
     """How many words of `final` the `typed` words cover, for a final that
-    contradicts them (#179): the position where as many letters are behind
-    as were typed (a word split or joined differently keeps the letters),
-    moved to just after the last typed word if the final has it within two
-    words of there."""
-    target = _letters(typed)
-    behind = [0]
-    for word in final:
-        behind.append(behind[-1] + len(_word(word)))
-    at = min(range(len(behind)), key=lambda i: (abs(behind[i] - target), i))
+    contradicts them (#179). A word split or joined differently keeps the
+    letters: where the final's letters so far equal the typed ones, that
+    boundary holds. Otherwise one word was heard as another, so the final
+    covers as many words as were typed, moved to just after the last typed
+    word if the final has it within two words of there."""
+    target = "".join(_word(w) for w in typed)
+    letters = ""
+    for i in range(len(final) + 1):
+        if letters == target:
+            return i
+        if i < len(final):
+            letters += _word(final[i])
+            if len(letters) > len(target):
+                break
+    guess = len(typed)
     last = _word(typed[-1]) if typed else ""
-    after = [j + 1 for j, word in enumerate(final) if last and _word(word) == last and abs(j + 1 - at) <= 2]
-    return min(after, key=lambda i: (abs(i - at), i)) if after else at
+    after = [j + 1 for j, word in enumerate(final) if last and _word(word) == last and abs(j + 1 - guess) <= 2]
+    return min(after, key=lambda i: (abs(i - guess), i)) if after else guess
 
 
 def completion(finals: list, interim: str) -> str | None:

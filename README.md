@@ -1721,9 +1721,10 @@ transcription:
   nothing until a final arrives. With `gemini_type_interim: true`
   (`--gemini-type-interim`) TalkType types the words of the turn's
   interim text that the last two interim results agree on, the last word
-  too (Gemini's interim text holds whole words), through the numbers and
-  replacements. **Words typed this way cannot be corrected
-  outside Emacs**: nothing is retracted. When the turn's final arrives,
+  too, through the numbers and replacements. This assumes that Gemini's
+  interim text holds whole words: a word two interim results repeat
+  unchanged is typed even if it turns out cut off or wrong. **Words typed
+  this way cannot be corrected outside Emacs**: nothing is retracted. When the turn's final arrives,
   only its words after the typed ones are written. **The typed words keep
   the interim's form**: interim text has no punctuation and no capital
   letters of the final, so the final's case and punctuation for those
@@ -1733,9 +1734,10 @@ transcription:
   while it is decided are typed as soon as it is. If the final
   contradicts the typed words (a word split, joined or heard differently),
   TalkType finds where the typed words end in the final and writes the
-  final's words after that point, so no word is lost, though a typed word
-  may stay wrong; a log line gives word counts only, and the recording is
-  kept for the retry key. In Emacs the option does nothing: the interim text stays the tail.
+  final's words after that point, so no word is lost, though a wrong typed
+  word stays on screen; a log line gives word counts only, and the
+  recording is kept for the retry key. In Emacs the option does nothing:
+  the interim text stays the tail.
 - **Tail.** With `stream_tail` (default on) and the emacs route, the
   latest interim hypothesis shows as the dimmed tail, which the next final
   piece replaces. Other routes get only the final text, unless `gemini_type_interim` is on.

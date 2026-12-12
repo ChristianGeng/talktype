@@ -141,7 +141,8 @@ def typing(**kwargs):
 def test_stable_interim_words_are_written_before_the_final():
     tr = typing()
     events = (interim("front"), interim("front left"), interim("front left rear"))
-    # a word is stable when two interims agree on it; the last word is held back
+    # a word is typed when two interims agree on it (#179: the last one too);
+    # the newest word, not yet confirmed, waits
     assert [tr.handle(e) for e in events] == ["", " front", " left"]
     assert tr.handle(final("front left rear center")) == " rear center"
     assert not tr.uncertain
