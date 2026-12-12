@@ -559,6 +559,8 @@ transcription:
   elevenlabs_realtime_url: wss://api.elevenlabs.io/v1/speech-to-text/realtime   # its query may set VAD options
   gemini_realtime_model: gemini-transcribe-live-1   # gemini-realtime; see Gemini Transcribe Live
   gemini_realtime_url: wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent   # without the key
+  gemini_silence_ms: 300   # gemini-realtime: silence that ends a turn (high end-of-speech sensitivity); 0 or null: Google's default
+  gemini_type_interim: false   # gemini-realtime outside Emacs: type stable interim words before the final (never corrected)
 
   stream_output: auto      # auto | emacs | kitty | type | paste
   kitty_socket: unix:@kitty   # may contain {kitty_pid}
@@ -1688,21 +1690,44 @@ transcription:
   text, not from the end message). A dictation that ended by
   one of those waits keeps its recording for the retry key, in case words
   came later; the next recording replaces it.
+- **Turns, and a shorter pause that ends them.** The server cuts the
+  speech into turns at an end of speech it detects, and sends a final per
+  turn (about 0.4 s after the phrase, while you still speak). Its interim
+  text is cumulative within a turn and starts again in the next one.
+  `gemini_silence_ms` (`--gemini-silence-ms`, default 300) sends
+  `realtimeInputConfig.automaticActivityDetection` with
+  `END_SENSITIVITY_HIGH` and that `silenceDurationMs`, which brings the
+  finals about 0.5 s sooner than Google's default; `0` or `null` sends
+  nothing. A gap shorter than about 0.6 s of silence gives no final until
+  the stream ends.
 - **Final text after a pause is incomplete; TalkType completes it from
-  the interim text.** Gemini's interim text is cumulative for the
-  whole session, but its final text may stop at the first pause. When the
-  dictation ends, TalkType compares the final text written with the latest
-  interim text, word by word without case and punctuation. If the interim
-  words start with the final words, the remaining interim words are
-  written too (numbers and replacements apply) and a log line gives the
-  word counts. If they don't (a later turn's interim that restarts, or
-  final text longer than the interim), nothing extra is written, a log line
-  gives the word counts, and the recording is kept for the retry key. A
-  dictation that ended by a wait is completed the same way and still keeps
-  its recording. After a failure nothing is added.
+  the interim text, per turn.** The final text of a turn may stop at the
+  first pause while its interim text holds everything. When the
+  dictation ends, TalkType compares the words written for the last turn
+  (a turn ends at `generationComplete`, `turnComplete` or `ACTIVITY_END`)
+  with that turn's latest interim text, word by word without case and
+  punctuation. If the interim words start with them, the remaining
+  interim words are written too (numbers and replacements apply) and a log
+  line gives the word counts. If they don't (final text longer than the
+  interim), nothing extra is written, a log line gives the word counts,
+  and the recording is kept for the retry key. A dictation that ended by a
+  wait is completed the same way and still keeps its recording. After a
+  failure nothing is added.
+- **Typing interim words outside Emacs (`gemini_type_interim`, default
+  off).** Without it, kitty, terminal-paste, `type` and `paste` get
+  nothing until a final arrives. With `gemini_type_interim: true`
+  (`--gemini-type-interim`) TalkType types the words of the turn's
+  interim text that the last two interim results agree on (the last word
+  is held back, as in the Whisper and Parakeet streams), through the
+  numbers and replacements. **Words typed this way cannot be corrected
+  outside Emacs**: nothing is retracted. When the turn's final arrives,
+  only its words after the typed ones are written. If the final
+  contradicts a typed word, nothing more is written for that turn, a log
+  line gives word counts only, and the recording is kept for the retry
+  key. In Emacs the option does nothing: the interim text stays the tail.
 - **Tail.** With `stream_tail` (default on) and the emacs route, the
   latest interim hypothesis shows as the dimmed tail, which the next final
-  piece replaces. Other routes get only the final text.
+  piece replaces. Other routes get only the final text, unless `gemini_type_interim` is on.
 - **Ten minutes.** A session lasts at most ten minutes, counted from the
   connection; connecting and the setup take part of it, so `recording.max_s`
   (default 600, and 0 means no limit) must be at most 570, a 30 s margin.

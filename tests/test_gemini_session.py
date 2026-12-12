@@ -617,7 +617,9 @@ def test_finals_from_two_turns_are_completed_once(api):
     session = t.GeminiRealtimeSession()
     api.conn.push(final("front left"), TURN)  # a turn before the stop
     wait_for(lambda: typed(api) == " front left")
-    api.conn.push(*cumulative("front left This is the end of it"))
+    # #175: the interim restarts in the next turn, it is compared with that
+    # turn's finals only
+    api.conn.push(*cumulative("This is the end of it"))
     api.conn.at_end = [final("This is"), TURN]
     session.finish()
     assert typed(api) == " front left This is the end of it"

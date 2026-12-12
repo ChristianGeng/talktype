@@ -523,6 +523,21 @@ loads neither pynput, sounddevice nor X11
   recording kept for the retry key), never after a failure (`failed`,
   set by the session's `_fail`); `log` (`log_stream_safely`) names word
   counts for the completed and the uncertain case, no text;
+  **Per turn (#175):** the interim restarts in each turn, so
+  `Transcript` keeps `turn_finals` / `turn_words` / `turn_prev`, reset at
+  a turn's end (`generationComplete`, `turnComplete`, a `voiceActivity`
+  `ACTIVITY_END`; the answering end keeps them for `flush()`), and
+  `completion` compares the interim with the current turn's words only.
+  `setup(..., silence)` adds `realtimeInputConfig.automaticActivityDetection`
+  (`END_SENSITIVITY_HIGH`, `silenceDurationMs`) for
+  `transcription.gemini_silence_ms` (`DEFAULT_SILENCE_MS` 300; 0 / null
+  sends nothing). With `type_interim` (`transcription.gemini_type_interim`,
+  off) `_type_stable` writes the interim words `streaming.stable_prefix`
+  agrees on, never retracted, and a final writes only its words after the
+  typed ones; a contradiction sets `turn_bad` and `uncertain`, no more
+  writing that turn, a log line of counts. `GeminiRealtimeSession`
+  decides at the first interim (`_decide_typing`, `choose_route()` once,
+  kept as `_hint` for the first `write`): not on `emacs` or `none`.
   `inputTranscription` is final and written, `interimInputTranscription`
   is `interim`, `turnComplete` / `generationComplete` end a turn and
   answer only once text arrived after the end message (a turn end of

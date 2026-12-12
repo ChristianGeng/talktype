@@ -788,6 +788,22 @@ Examples:
              f"adds it as the key query parameter) (default: {gemini.DEFAULT_URL})"
     )
     parser.add_argument(
+        "--gemini-silence-ms",
+        type=int,
+        default=trans.get("gemini_silence_ms", gemini.DEFAULT_SILENCE_MS),
+        help="For --stream-engine gemini-realtime: milliseconds of silence after which the "
+             "server ends a turn, with high end-of-speech sensitivity; 0 sends nothing "
+             f"(Google's default) (default: {gemini.DEFAULT_SILENCE_MS})"
+    )
+    parser.add_argument(
+        "--gemini-type-interim",
+        action=argparse.BooleanOptionalAction,
+        default=trans.get("gemini_type_interim", False),
+        help="For --stream-engine gemini-realtime outside Emacs: type the interim words "
+             "that two interim results agree on before the final text arrives; typed "
+             "words are never corrected (default: off)"
+    )
+    parser.add_argument(
         "--stream-interval",
         type=float,
         default=trans.get("stream_interval", 1.0),
@@ -877,6 +893,11 @@ Examples:
         value = getattr(args, key)
         if not (isinstance(value, str) and value.strip()):
             parser.error(f"transcription.{key} must be text, got {value!r}")
+    silence = args.gemini_silence_ms
+    if silence is not None and (isinstance(silence, bool) or not isinstance(silence, int) or silence < 0):
+        parser.error(f"transcription.gemini_silence_ms must be a whole number of milliseconds, got {silence!r}")
+    if not isinstance(args.gemini_type_interim, bool):
+        parser.error(f"transcription.gemini_type_interim must be true or false, got {args.gemini_type_interim!r}")
     url_key = {
         "openai-realtime": "realtime_url",
         "mistral-realtime": "mistral_realtime_url",
@@ -4186,8 +4207,31 @@ class GeminiRealtimeSession(ElevenLabsRealtimeSession):
     ENGINE = "gemini-realtime"
     RATE = gemini.RATE
 
+    def __init__(self):
+        self._hint = None  # the route chosen for typing interim words (#175)
+        super().__init__()
+
     def _url(self) -> str:
         return gemini.stream_url(config.gemini_realtime_url)
+
+    def _decide_typing(self, event: dict):
+        """With `transcription.gemini_type_interim`, the first interim text
+        decides whether interim words are typed: not in Emacs (it keeps the
+        tail) and not where nothing is written. The route chosen here is
+        the one the first write takes (`write`)."""
+        if self._hint is not None or not getattr(config, "gemini_type_interim", False):
+            return
+        content = event.get("serverContent")
+        if not (isinstance(content, dict) and "interimInputTranscription" in content):
+            return
+        route = self.route or choose_route()
+        self._hint = route
+        self._transcript.type_interim = route not in ("emacs", "none")
+
+    def write(self, text: str, tail: str | None = None, route: str | None = None):
+        if route is None and self.route is None:
+            route = self._hint
+        super().write(text, tail=tail, route=route)
 
     _secret = ""
 
@@ -4214,7 +4258,12 @@ class GeminiRealtimeSession(ElevenLabsRealtimeSession):
         """Send the setup and wait for setupComplete (audio waits for it);
         returns None: it is sent here, before the receiver thread starts."""
         self._conn.send(
-            gemini.setup(config.gemini_realtime_model, config.language, self._prompt())
+            gemini.setup(
+                config.gemini_realtime_model,
+                config.language,
+                self._prompt(),
+                getattr(config, "gemini_silence_ms", None),
+            )
         )
         deadline = time.monotonic() + GEMINI_SETUP_S  # for all events together
         message = f"no setupComplete from the server within {GEMINI_SETUP_S:g} s"
@@ -4264,6 +4313,7 @@ class GeminiRealtimeSession(ElevenLabsRealtimeSession):
 
     def _handle(self, event: dict):
         with self._changed:
+            self._decide_typing(event)
             DeepgramRealtimeSession._handle(self, event)
             transcript = self._transcript
             if transcript.refused:

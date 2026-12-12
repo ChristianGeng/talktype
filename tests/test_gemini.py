@@ -383,10 +383,17 @@ def test_a_log_that_raises_costs_neither_the_completion_nor_the_uncertainty():
     assert other.flush() == "" and other.uncertain
 
 
-def test_a_later_turns_interim_that_restarts_is_uncertain():
+def test_a_later_turns_interim_that_restarts_completes_per_turn():
+    # #175: the interim restarts with each turn, so it is compared with that
+    # turn's finals only: nothing is missing here, and nothing is uncertain.
     tr = _answered(
         final("front left"), TURN_COMPLETE, interim("this is the end"), final("this is")
     )
+    assert tr.flush() == " the end" and not tr.uncertain
+
+
+def test_a_turns_interim_that_does_not_continue_its_finals_is_uncertain():
+    tr = _answered(final("front left"), TURN_COMPLETE, interim("x y"), final("this is"))
     assert tr.flush() == "" and tr.uncertain
 
 
