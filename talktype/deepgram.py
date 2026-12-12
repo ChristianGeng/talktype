@@ -31,8 +31,9 @@ https://developers.deepgram.com/reference/speech-to-text/listen-pre-recorded
 import json
 import re
 import urllib.parse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from talktype.interim import Segment
 from talktype.realtime import clean
 
 DEFAULT_URL = "wss://api.deepgram.com/v1/listen"
@@ -139,12 +140,21 @@ class Transcript:
     does not: endpointing fires after 300 ms, within "twenty ... two".
     The Metadata after CloseStream ends the transcript. Same interface as
     `realtime.Transcript`.
+
+    With `type_interim` (#186, outside Emacs) the words two interim results
+    agree on are written before their final (`interim.Segment`: an interim
+    covers the audio since the last final), and a final writes only its
+    words after them; one that contradicts them sets `uncertain`.
     """
 
     interim: str = ""  # the latest interim result, "" after a final one
     error: str | None = None  # the first error that ends the session
     # "no", "sent" (CloseStream), then "answered" (its Metadata)
     final_commit: str = "no"
+    type_interim: bool = False  # write agreed interim words (#186)
+    uncertain: bool = False  # a final contradicted typed interim words
+    log: object = None  # (text) -> None; counts only
+    segment: Segment = field(default_factory=lambda: Segment(name="deepgram"))
 
     def feed(self, event: dict) -> list[tuple[str, bool]]:
         if self.final_commit == "answered":
@@ -152,10 +162,14 @@ class Transcript:
         kind = event.get("type", "")
         if kind == "Results":
             text = _text(event)
+            self._sync()
             if not event.get("is_final"):
                 self.interim = text
-                return []
+                typed = self.segment.interim(text)
+                return [(" " + typed, False)] if typed else []
             self.interim = ""
+            text = self.segment.final(text)
+            self.uncertain = self.uncertain or self.segment.uncertain
             return [(" " + text, False)] if text else []
         if kind == "UtteranceEnd":
             return [("", True)]
@@ -170,6 +184,15 @@ class Transcript:
     def handle(self, event: dict) -> str:
         """The text to write for the event."""
         return "".join(text for text, _ in self.feed(event))
+
+    def catch_up(self) -> list[tuple[str, bool]]:
+        """The agreed interim words not written yet, once typing is decided."""
+        self._sync()
+        typed = self.segment.catch_up()
+        return [(" " + typed, False)] if typed else []
+
+    def _sync(self) -> None:
+        self.segment.on, self.segment.log = self.type_interim, self.log
 
     def committing(self):
         """CloseStream is sent next; done() waits for its Metadata."""

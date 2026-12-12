@@ -562,7 +562,8 @@ transcription:
   gemini_realtime_model: gemini-transcribe-live-1   # gemini-realtime; see Gemini Transcribe Live
   gemini_realtime_url: wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent   # without the key
   gemini_silence_ms: 300   # gemini-realtime: silence that ends a turn (high end-of-speech sensitivity); 0 or null: Google's default
-  gemini_type_interim: false   # gemini-realtime outside Emacs: type stable interim words before the final (never corrected)
+  gemini_type_interim: false   # older name of type_interim, for gemini-realtime only; type_interim wins when set
+  type_interim: false   # deepgram-, elevenlabs-, gemini-realtime outside Emacs: type the interim words two results agree on (never corrected)
 
   stream_output: auto      # auto | emacs | kitty | type | paste
   kitty_socket: unix:@kitty   # may contain {kitty_pid}
@@ -1518,7 +1519,22 @@ transcription:
 - **Tail.** With `stream_tail` (default on) and the emacs route, the
   latest interim result (after any held number or phrase) shows as the
   dictation's dimmed tail, which the next final result replaces. Other
-  routes get only the final text.
+  routes get only the final text, unless `type_interim` is on.
+- **Typing interim words outside Emacs (`type_interim`, default off,
+  #186).** Without it, kitty, terminal-paste, `type` and `paste` get a
+  phrase only when its final result arrives, so a short dictation comes
+  all at once after the stop. With `type_interim: true`
+  (`--type-interim`) TalkType types the words the last two interim
+  results agree on while you speak, as for
+  [Gemini](#gemini-transcribe-live-text-per-phrase-a-live-tail-in-emacs):
+  an interim result covers the audio since the last final one, and the
+  final writes only its words after the typed ones. Typed words keep the
+  interim's form and are never corrected; typed words the final does not
+  cover yet carry over to the next phrase, not typed twice. A final that
+  contradicts the typed words is aligned with them, nothing is lost, a
+  log line gives word counts, and the recording is kept for the retry
+  key. In Emacs the option does nothing: the interim result stays the
+  tail.
 - **Retry.** With `final_engine: api` and an `api_url` at deepgram.com,
   the retry key (and a recording the stream wrote nothing for) goes to
   Deepgram's
@@ -1608,7 +1624,14 @@ transcription:
   latest partial transcript (after any held number or phrase) shows as
   the dictation's dimmed tail, which the next committed transcript
   replaces; a word still being spoken ends in `-` there. Other routes get
-  only the committed text.
+  only the committed text, unless `type_interim` is on.
+- **Typing partial words outside Emacs (`type_interim`, default off,
+  #186).** As for [Deepgram](#deepgram-nova-3-final-text-with-a-live-tail-in-emacs):
+  the words the last two partial transcripts agree on are typed while you
+  speak, a word still being spoken (ending in `-`) never; the committed
+  transcript writes only its words after them. Typed words are never
+  corrected; a contradicting commit is aligned, nothing is lost, and the
+  recording is kept for the retry key.
 - **Retry.** With `final_engine: api` and an `api_url` at elevenlabs.io,
   the retry key (and a recording the stream wrote nothing for) goes to
   ElevenLabs'
@@ -1721,10 +1744,11 @@ transcription:
   the stop, is completed the same way when the dictation ends; one ended
   by a wait is completed too and still keeps its recording. After a
   failure nothing is added.
-- **Typing interim words outside Emacs (`gemini_type_interim`, default
-  off).** Without it, kitty, terminal-paste, `type` and `paste` get
-  nothing until a final arrives. With `gemini_type_interim: true`
-  (`--gemini-type-interim`) TalkType types the words of the turn's
+- **Typing interim words outside Emacs (`type_interim`, default
+  off; `gemini_type_interim` is its older name, which `type_interim`
+  overrides when set).** Without it, kitty, terminal-paste, `type` and `paste` get
+  nothing until a final arrives. With `type_interim: true`
+  (`--type-interim`) TalkType types the words of the turn's
   interim text that the last two interim results agree on, the last word
   too, through the numbers and replacements. This assumes that Gemini's
   interim text holds whole words: a word two interim results repeat
@@ -1745,7 +1769,7 @@ transcription:
   the interim text stays the tail.
 - **Tail.** With `stream_tail` (default on) and the emacs route, the
   latest interim hypothesis shows as the dimmed tail, which the next final
-  piece replaces. Other routes get only the final text, unless `gemini_type_interim` is on.
+  piece replaces. Other routes get only the final text, unless `type_interim` is on.
 - **Ten minutes.** A session lasts at most ten minutes, counted from the
   connection; connecting and the setup take part of it, so `recording.max_s`
   (default 600, and 0 means no limit) must be at most 570, a 30 s margin.

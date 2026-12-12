@@ -35,6 +35,8 @@ import re
 import urllib.parse
 from dataclasses import dataclass, field
 
+from talktype.interim import agreed, aligned, completion  # noqa: F401  (#186: shared)
+from talktype.interim import continues as _continues
 from talktype.realtime import clean
 
 HOST = "generativelanguage.googleapis.com"
@@ -538,78 +540,6 @@ class Transcript:
 
     def _now(self) -> float:
         return self.now() if self.now else 0.0
-
-
-def _word(word: str) -> str:
-    """A word for comparing: lower case, without punctuation."""
-    return "".join(c for c in word.casefold() if c.isalnum())
-
-
-def agreed(previous: list, current: list) -> list:
-    """The leading words of `current` that `previous` has too, compared
-    without case and punctuation, the last one included: Gemini's interims
-    hold whole words (#179), unlike Whisper's passes, for which
-    `streaming.stable_prefix` holds the last word back."""
-    count = 0
-    for old, new in zip(previous, current):
-        if _word(old) != _word(new):
-            break
-        count += 1
-    return current[:count]
-
-
-def aligned(typed: list, final: list) -> int:
-    """How many words of `final` the `typed` words cover, for a final that
-    contradicts them (#179). A word split or joined differently keeps the
-    letters: where the final's letters so far equal the typed ones, that
-    boundary holds. Otherwise one word was heard as another, so the final
-    covers as many words as were typed, moved to just after the last typed
-    word if the final has it within two words of there."""
-    target = "".join(_word(w) for w in typed)
-    letters = ""
-    for i in range(len(final) + 1):
-        if letters == target:
-            return i
-        if i < len(final):
-            letters += _word(final[i])
-            if len(letters) > len(target):
-                break
-    guess = len(typed)
-    last = _word(typed[-1]) if typed else ""
-    after = [j + 1 for j, word in enumerate(final) if last and _word(word) == last and abs(j + 1 - guess) <= 2]
-    return min(after, key=lambda i: (abs(i - guess), i)) if after else guess
-
-
-def completion(finals: list, interim: str) -> str | None:
-    """The part of `interim` after the words of `finals` ("" if nothing
-    follows), None if a word differs, compared word by word without case
-    and punctuation. An interim that runs out before the finals' words do
-    lags behind them (#177): nothing is missing, "". Without interim text
-    nothing is known to be missing: ""."""
-    rest = _continues(finals, interim)
-    if rest is None and _continues([interim], " ".join(finals)) is not None:
-        return ""
-    return rest
-
-
-def _continues(finals: list, interim: str) -> str | None:
-    """`completion` for an interim that must hold all of the finals' words:
-    None if it runs out first or a word differs."""
-    heard = interim.split()
-    i = 0
-    for word in " ".join(finals).split():
-        want = _word(word)
-        if not want:
-            continue
-        while i < len(heard) and not _word(heard[i]):
-            i += 1
-        if not heard:
-            return ""
-        if i >= len(heard) or _word(heard[i]) != want:
-            return None
-        i += 1
-    rest = heard[i:]
-    return " ".join(rest) if any(_word(w) for w in rest) else ""
 
 
 def _text(piece) -> str | None:
