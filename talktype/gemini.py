@@ -33,7 +33,7 @@ minutes.)
 import base64
 import re
 import urllib.parse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from talktype.realtime import clean
 
@@ -219,6 +219,14 @@ class Transcript:
     # Text (interim or final) received after the end was sent: only then does
     # a turn end answer. One before it may belong to speech from before.
     heard_after_end: bool = False
+    # The final pieces written so far, and the latest non-empty interim
+    # text (cumulative: the whole session so far, which the server's final
+    # text is not after a pause, #173); flush() completes the one from the other.
+    finals: list = field(default_factory=list)
+    last_interim: str = ""
+    log: object = None  # (text) -> None; one line when the interim completes the finals
+    completed: bool = False
+    failed: bool = False  # the session failed: flush() adds nothing
 
     def feed(self, event: dict) -> list[tuple[str, bool]]:
         if self.final_commit == "answered":
@@ -234,6 +242,8 @@ class Transcript:
         interim = _text(content.get("interimInputTranscription"))
         if interim is not None:
             self.interim = interim.strip()
+            if self.interim:
+                self.last_interim = self.interim
             if self.interim and self.final_commit in ("sent", "settling"):
                 self.heard_after_end = True
                 self.final_commit = "sent"  # more words: their turn ends next
@@ -246,6 +256,10 @@ class Transcript:
                 self.settled_at = self._now()
                 self.heard_after_end = self.heard_after_end or bool(final.strip())
             if final.strip():
+                self.finals.append(final.strip())
+                if completion([self.last_interim], " ".join(self.finals)) is not None:
+                    # An older, shorter hypothesis than the finals: stale.
+                    self.last_interim = ""
                 out.append((" " + final.strip(), False))
         if content.get("turnComplete") or content.get("generationComplete"):
             self.interim = ""
@@ -290,12 +304,70 @@ class Transcript:
         return self.final_commit == "answered"
 
     def flush(self) -> str:
-        """Nothing waits: final pieces were written as they arrived, and an
-        interim hypothesis may still be wrong."""
-        return ""
+        """The words the server's final text left out (#173), once the stream
+        has ended: by a turn's end or by a wait (a wait completes too, and
+        stays `uncertain`). Never after a failure.
+
+        After a pause the final text stops at the first pause while the
+        interim text holds everything. If the interim's words start with
+        the finals' words (case and punctuation aside), its remaining words
+        are the completion; if not, nothing is added and the end is
+        `uncertain`, so the recording stays for the retry key."""
+        if self.final_commit != "answered" or self.completed or self.failed:
+            return ""
+        rest = completion(self.finals, self.last_interim)
+        self.completed = True  # only once the words are known
+        counts = f"{sum(len(f.split()) for f in self.finals)} final words"
+        if rest is None:
+            self.uncertain = True
+            self._log(
+                f"gemini: the interim text ({len(self.last_interim.split())} words) "
+                f"does not continue the {counts}; nothing added"
+            )
+            return ""
+        if rest:
+            self._log(
+                f"gemini: completed the final text from the interim: "
+                f"{len(rest.split())} words added to {counts}"
+            )
+        return " " + rest if rest else ""
+
+    def _log(self, message: str) -> None:
+        if self.log:
+            try:
+                self.log(message)
+            except Exception:
+                pass  # a diagnostic never costs the completion
 
     def _now(self) -> float:
         return self.now() if self.now else 0.0
+
+
+def _word(word: str) -> str:
+    """A word for comparing: lower case, without punctuation."""
+    return "".join(c for c in word.casefold() if c.isalnum())
+
+
+def completion(finals: list, interim: str) -> str | None:
+    """The part of `interim` after the words of `finals` ("" if nothing
+    follows), None if the interim's words don't start with the finals'
+    words, compared word by word without case and punctuation. Without
+    interim text nothing is known to be missing: ""."""
+    heard = interim.split()
+    i = 0
+    for word in " ".join(finals).split():
+        want = _word(word)
+        if not want:
+            continue
+        while i < len(heard) and not _word(heard[i]):
+            i += 1
+        if not heard:
+            return ""
+        if i >= len(heard) or _word(heard[i]) != want:
+            return None
+        i += 1
+    rest = heard[i:]
+    return " ".join(rest) if any(_word(w) for w in rest) else ""
 
 
 def _text(piece) -> str | None:
