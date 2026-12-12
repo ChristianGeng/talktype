@@ -449,6 +449,15 @@ loads neither pynput, sounddevice nor X11
   `RealtimeSession` in `talktype/app.py` sends from its own thread,
   receives in another and writes like `NemotronSession`; with
   `final_engine: api`, `needs_local_model()` is false and no Whisper loads.
+  Every cloud session logs one `timing ENGINE:` line at the end of
+  `finish()` (#189, README's "Cloud streaming: where the time goes"):
+  `_mark(step)` keeps the first time of each step, in seconds after the
+  session started, from `stream_clock` (talktype.app's own clock, which
+  tests replace; never `time.monotonic`), and `_timing_line()` words it:
+  steps and amounts only, never text, the key or the URL.
+  `SETUP_ANSWER` marks the engines that wait for an answer to their setup
+  (Mistral, Gemini); `StreamingSession.write` marks `first written` for a
+  session that has `_times`.
 - **`talktype/mistral_realtime.py`** — Mistral's Voxtral Realtime for
   `stream_engine: mistral-realtime` (same extra): `url` (the model in the
   query), `session_update` (16 kHz `pcm_s16le`, `target_streaming_delay_ms`,
