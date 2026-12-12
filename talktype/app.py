@@ -4203,7 +4203,10 @@ class GeminiRealtimeSession(ElevenLabsRealtimeSession):
 
     def _new_transcript(self):
         return gemini.Transcript(
-            grace=GEMINI_FINAL_GRACE_S, quiet=GEMINI_QUIET_GRACE_S, now=time.monotonic
+            grace=GEMINI_FINAL_GRACE_S,
+            quiet=GEMINI_QUIET_GRACE_S,
+            now=time.monotonic,
+            log=log_stream,
         )
 
     def _setup(self) -> None:

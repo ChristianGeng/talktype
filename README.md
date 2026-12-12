@@ -1688,6 +1688,15 @@ transcription:
   text, not from the end message). A dictation that ended by
   one of those waits keeps its recording for the retry key, in case words
   came later; the next recording replaces it.
+- **Final text after a pause is incomplete; TalkType completes it from
+  the interim text.** Gemini's interim text is cumulative for the
+  whole session, but its final text may stop at the first pause. When the
+  dictation ends, TalkType compares the final text written with the latest
+  interim text, word by word without case and punctuation. If the interim
+  words start with the final words, the remaining interim words are
+  written too (numbers and replacements apply) and a log line gives the
+  word counts. If they don't, nothing extra is written and the recording is
+  kept for the retry key. After a failure nothing is added.
 - **Tail.** With `stream_tail` (default on) and the emacs route, the
   latest interim hypothesis shows as the dimmed tail, which the next final
   piece replaces. Other routes get only the final text.

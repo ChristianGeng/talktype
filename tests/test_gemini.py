@@ -337,3 +337,23 @@ def test_an_empty_interim_does_not_restart_the_quiet_wait():
     t.handle(interim("  "))
     clock.now += 0.2
     assert t.done()
+
+
+def test_completion_compares_words_without_case_and_punctuation():
+    assert g.completion(["Front left."], "front, left This is") == "This is"
+    assert g.completion(["front left"], "front left") == ""
+    assert g.completion(["front left"], "front left .") == ""
+    assert g.completion([], "all of it") == "all of it"
+    assert g.completion(["a"], "") == ""
+    assert g.completion(["front left"], "front right more") is None
+    assert g.completion(["front left now"], "front left") is None
+
+
+def test_flush_completes_only_after_the_end():
+    tr = g.Transcript()
+    tr.handle(interim("a b c"))
+    tr.handle(final("a"))
+    assert tr.flush() == ""  # not answered: failure or timeout
+    tr.final_commit = "answered"
+    assert tr.flush() == " b c"
+    assert tr.flush() == ""  # once

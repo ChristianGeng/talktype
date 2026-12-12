@@ -113,8 +113,10 @@ def test_interim_hypotheses_are_never_typed(api):
     session = t.GeminiRealtimeSession()
     api.conn.at_end = []
     api.conn.push(interim("Maybe"), interim("Maybe this"))
-    assert session.finish() == ""
-    assert typed(api) == ""
+    wait_for(lambda: session._transcript.last_interim == "Maybe this")
+    assert typed(api) == ""  # while you speak, never
+    # Only at the end are the words no final text came for written (#173).
+    assert session.finish() == "Maybe this"
 
 
 def test_the_key_is_in_the_url_only_and_the_setup_goes_first(api):
@@ -557,3 +559,83 @@ def test_a_provider_at_the_google_host_keys_gemini_and_no_other_engine():
     # Another host does not key Gemini.
     with pytest.raises(providers.ProviderError):
         used({"api_url": "https://api.openai.com/v1/audio/transcriptions", **key}, "gemini-realtime")
+
+
+# #173: after a pause the server's final text stops at the first pause; the
+# interim text, cumulative for the whole session, holds all of it.
+SPOKEN = "front left This is the dummy output module. You can find it in /run/user/1000"
+GENERATION = {"serverContent": {"generationComplete": True}}
+
+
+def cumulative(text):
+    words = text.split()
+    return [interim(" ".join(words[:n])) for n in range(1, len(words) + 1)]
+
+
+def test_the_interim_completes_a_final_that_stops_at_the_first_pause(api, capsys):
+    session = t.GeminiRealtimeSession()
+    add_audio()
+    api.conn.push(*cumulative(SPOKEN))
+    api.conn.at_end = [final("front left"), GENERATION]
+    t.transcribe_and_paste(LOUD, session)
+    assert typed(api) == " " + SPOKEN
+    assert not session.uncertain_end and session.failure is None
+    assert api.history.pending is None
+    out = capsys.readouterr().out
+    assert "completed the final text from the interim: 12 words added to 2" in out
+    assert "dummy" not in out
+
+
+def test_the_completion_goes_through_replacements(api):
+    session = t.GeminiRealtimeSession()
+    api.conn.push(*cumulative("front left Install onyx now."))
+    api.conn.at_end = [final("front left"), TURN]
+    session.finish()
+    assert typed(api) == " front left Install onnx now."
+
+
+def test_finals_that_match_the_interim_add_nothing(api, capsys):
+    session = t.GeminiRealtimeSession()
+    api.conn.push(*cumulative("Hello world."))
+    api.conn.at_end = [final("hello, world"), TURN]  # case and punctuation differ
+    session.finish()
+    assert typed(api) == " hello, world"
+    assert not session.uncertain_end
+    assert "completed" not in capsys.readouterr().out
+
+
+def test_finals_that_differ_from_the_interim_add_nothing_and_are_uncertain(api):
+    session = t.GeminiRealtimeSession()
+    api.conn.push(*cumulative("Something else entirely"))
+    api.conn.at_end = [final("front left"), TURN]
+    session.finish()
+    assert typed(api) == " front left"
+    assert session.uncertain_end and session.failure is None
+
+
+def test_finals_from_two_turns_are_completed_once(api):
+    session = t.GeminiRealtimeSession()
+    api.conn.push(final("front left"), TURN)  # a turn before the stop
+    wait_for(lambda: typed(api) == " front left")
+    api.conn.push(*cumulative("front left This is the end of it"))
+    api.conn.at_end = [final("This is"), TURN]
+    session.finish()
+    assert typed(api) == " front left This is the end of it"
+    assert not session.uncertain_end
+
+
+def test_the_completion_is_written_after_a_wait_ended_the_stream_too(api):
+    session = t.GeminiRealtimeSession()
+    api.conn.push(*cumulative("front left and then more"))
+    api.conn.at_end = [final("front left")]  # no turn end: the grace ends it
+    session.finish()
+    assert typed(api) == " front left and then more"
+    assert session.uncertain_end
+
+
+def test_nothing_is_completed_after_a_failure(api):
+    session = t.GeminiRealtimeSession()
+    api.conn.push(*cumulative("front left and then more"))
+    api.conn.at_end = [final("front left"), {"error": {"message": "boom"}}]
+    session.finish()
+    assert typed(api) == " front left" and session.failure

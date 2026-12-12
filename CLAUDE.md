@@ -514,7 +514,13 @@ loads neither pynput, sounddevice nor X11
   `end` (`audioStreamEnd`), `too_long` (`SESSION_LIMIT_S`: a session
   lasts ten minutes; `recording.max_s` must stay `SESSION_MARGIN_S`
   below it, for connect and setup) and `Transcript`
-  (`inputTranscription` is final and written, `interimInputTranscription`
+  (after the end, `flush()` completes the finals from the latest interim,
+  which is cumulative while the server's final text may stop at the first
+  pause, #173: `completion(finals, interim)` gives the interim's words
+  after the finals' words (case and punctuation aside), or None, which
+  writes nothing and sets `uncertain`; once, only when answered, never
+  after a failure; `log` names word counts, no text;
+  `inputTranscription` is final and written, `interimInputTranscription`
   is `interim`, `turnComplete` / `generationComplete` end a turn and
   answer only once text arrived after the end message (a turn end of
   earlier speech doesn't); the docs leave open what follows
