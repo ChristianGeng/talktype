@@ -114,7 +114,7 @@ def test_without_typing_only_an_emacs_hint_goes_to_the_first_write(api, monkeypa
     session._hint = hint  # what a tail-only update's decision left
     seen = []
     monkeypatch.setattr(
-        t.DeepgramRealtimeSession, "write",
+        t.RealtimeSession, "write",  # below the sessions' override (#186: DeepgramRealtimeSession's)
         lambda self, text, tail=None, route=None: seen.append(route),
     )
     session.write("a")

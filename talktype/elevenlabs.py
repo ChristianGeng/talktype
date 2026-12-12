@@ -38,8 +38,9 @@ import base64
 import json
 import re
 import urllib.parse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from talktype.interim import Segment
 from talktype.realtime import clean
 
 DEFAULT_URL = "wss://api.elevenlabs.io/v1/speech-to-text/realtime"
@@ -196,6 +197,11 @@ class Transcript:
     the answer itself: the VAD commits only after speech. An end by the
     grace is a guess, which `uncertain` says: the session then keeps the
     recording for the retry key. Same interface as `realtime.Transcript`.
+
+    With `type_interim` (#186, outside Emacs) the words two partial
+    transcripts agree on are written before their commit
+    (`interim.Segment`), and a committed transcript writes only its words
+    after them; one that contradicts them sets `uncertain` too.
     """
 
     grace: float = 0.0
@@ -207,7 +213,10 @@ class Transcript:
     # then "answered"
     final_commit: str = "no"
     settled_at: float = 0.0  # when the state became "settling"
-    uncertain: bool = False  # done() by the grace, not by an answer
+    uncertain: bool = False  # done() by the grace, or a commit contradicted typed words
+    type_interim: bool = False  # write agreed partial words (#186)
+    log: object = None  # (text) -> None; counts only
+    segment: Segment = field(default_factory=lambda: Segment(name="elevenlabs"))
 
     def feed(self, event: dict) -> list[tuple[str, bool]]:
         if self.final_commit == "answered":
@@ -217,17 +226,25 @@ class Transcript:
             self.interim = clean(event.get("text")).strip()
             if self.interim and self.final_commit == "settling":
                 self.final_commit = "sent"  # more words: their commit comes next
-            return []
+            self._sync()
+            words = self.interim.split()
+            if words and words[-1].endswith("-"):
+                words = words[:-1]  # a word still being spoken: never typed
+            typed = self.segment.interim(" ".join(words))
+            return [(" " + typed, False)] if typed else []
         if kind == "committed_transcript":
             text = clean(event.get("text")).strip()
             self.interim = ""
+            self._sync()
+            written = self.segment.final(text)
+            self.uncertain = self.uncertain or self.segment.uncertain
             if self.final_commit in ("sent", "settling"):
                 if text:
                     self.final_commit = "settling"
                     self.settled_at = self._now()
                 else:
                     self.final_commit = "answered"
-            return [(" " + text if text else "", True)]
+            return [(" " + written if written else "", True)]
         if kind in ERRORS:
             self.error = self.error or _reason(event)
             self.refused = self.refused or kind == "auth_error"
@@ -236,6 +253,15 @@ class Transcript:
     def handle(self, event: dict) -> str:
         """The text to write for the event."""
         return "".join(text for text, _ in self.feed(event))
+
+    def catch_up(self) -> list[tuple[str, bool]]:
+        """The agreed partial words not written yet, once typing is decided."""
+        self._sync()
+        typed = self.segment.catch_up()
+        return [(" " + typed, False)] if typed else []
+
+    def _sync(self) -> None:
+        self.segment.on, self.segment.log = self.type_interim, self.log
 
     def committing(self):
         """The last commit is sent next; done() waits for its answer."""

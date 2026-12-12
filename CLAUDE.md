@@ -156,7 +156,7 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
   Keep logic that can be tested without audio or X11 in its own module in
   `talktype/`, as
   `apikey.py`, `engines.py`, `capabilities.py`, `comparison.py`, `balance.py`, `usage.py`, `profiles.py`, `profile_cli.py`, `providers.py`, `language.py`, `streaming.py`, `numerals.py`,
-  `replacements.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py`, `elevenlabs.py`, `gemini.py`, `emacssocket.py`, `emacstext.py`,
+  `replacements.py`, `interim.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py`, `elevenlabs.py`, `gemini.py`, `emacssocket.py`, `emacstext.py`,
   `modifiers.py` and `wizard_config.py` do.
 - `requirements.txt` is the older all-in-one list: the core dependencies
   from `[project] dependencies` (platform markers included) plus the
@@ -342,6 +342,27 @@ loads neither pynput, sounddevice nor X11
   engine-independent. Both stream engines report word start times
   (Whisper's passes ask faster-whisper for `word_timestamps`), so
   `StreamingSession` moves its offset to the open sentence for either.
+- **`talktype/interim.py`** — interim words typed ahead of the final
+  outside Emacs (`transcription.type_interim`, #186; Gemini's rule since
+  #175/#179, moved here): `agreed` (the words two interim results agree
+  on, the last one included), `completion` (an interim's words after the
+  finals', "" for one that lags), `aligned` (where typed words end in a
+  contradicting final) and `Segment`, the state for engines whose interim
+  covers the audio since the last final (Deepgram's `is_final`,
+  ElevenLabs' committed transcript; a word ending in `-` is never typed):
+  typed words the final doesn't cover carry into the next segment
+  (`carry`; `covered` drops only the next words that repeat them, by
+  letters or as a `similar` revision, never other words; `beyond` keeps
+  what a final splitting words differently leaves), an empty final
+  carries nothing, a contradiction sets `uncertain`, the log line holds
+  counts only.
+  `deepgram.Transcript` and `elevenlabs.Transcript` hold one (`type_interim`,
+  `catch_up`); `gemini.Transcript` uses the functions per turn. In
+  `talktype/app.py` the route decision (`_decide_typing` at the first
+  interim, `_typing_decision` on the paste thread, `write` taking the hint,
+  `uncertain_end`) lives in `DeepgramRealtimeSession`, which ElevenLabs
+  and Gemini inherit; `_typing_option` (Gemini: `type_interim`, else
+  `gemini_type_interim`) and `_is_interim` are per engine.
 - **`talktype/numerals.py`** — `text.numbers`: spoken numbers as digits through
   text2num's `alpha2digit`, in `transcription.language` (`LANGUAGES`: en,
   de, fr, es, pt, it, nl, the ones whose `CONNECTORS` and `ATOMS` are
@@ -557,7 +578,8 @@ loads neither pynput, sounddevice nor X11
   (`END_SENSITIVITY_HIGH`, `silenceDurationMs`) for
   `transcription.gemini_silence_ms` (`DEFAULT_SILENCE_MS` 300; 0 / null
   or anything but a positive whole number, `silence_ms()`, sends nothing).
-  With `type_interim` (`transcription.gemini_type_interim`,
+  With `type_interim` (`transcription.type_interim`, or its older
+  name `gemini_type_interim`,
   off) `_type_stable` writes the interim words the last two interims
   agree on (`agreed`, #179: the last word too, unlike
   `streaming.stable_prefix`), never retracted, in the interim's form (case
