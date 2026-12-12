@@ -4257,6 +4257,14 @@ class GeminiRealtimeSession(ElevenLabsRealtimeSession):
         route = self._decide()  # the paste thread, no lock held
         with self._changed:
             self._transcript.type_interim = route not in ("emacs", "none")
+            if self._ended or self.failure is not None:
+                return
+            # The words heard while deciding, typed now, not at the next
+            # interim (#179); queued for this thread's next round.
+            for text, _ in self._transcript.catch_up():
+                self._heard(text)
+                self._emit(text)
+            self._changed.notify_all()
 
     def write(self, text: str, tail: str | None = None, route: str | None = None):
         if route is None and self.route is None and (self._typing_asked or self._hint == "emacs"):

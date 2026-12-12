@@ -36,7 +36,6 @@ import urllib.parse
 from dataclasses import dataclass, field
 
 from talktype.realtime import clean
-from talktype.streaming import stable_prefix
 
 HOST = "generativelanguage.googleapis.com"
 DEFAULT_URL = (
@@ -260,7 +259,9 @@ class Transcript:
     # The interim restarts with each turn (#175), so completion works per
     # turn: `turn_finals` are the finals since the turn began, `turn_words`
     # the words written for it (finals, and with `type_interim` the stable
-    # interim words typed ahead of them), `turn_prev` the previous interim's
+    # interim words typed ahead of them; after a final that contradicted
+    # them, the final's words, #179), `turn_prev` the latest interim's and
+    # `turn_before` the one before it
     # words. A turn's end resets them, unless it is the answer: flush() then
     # needs them.
     type_interim: bool = False  # write stable interim words before the final (#175)
@@ -268,7 +269,8 @@ class Transcript:
     turn_words: list = field(default_factory=list)
     turn_prev: list = field(default_factory=list)
     typed_ahead: bool = False  # interim words were typed in this turn
-    turn_bad: bool = False  # a final contradicted typed words: nothing more this turn
+    turn_before: list = field(default_factory=list)
+    turn_aligned: bool = False  # a final was aligned with typed words (#179)
     # The latest thing heard was a turn's end, after text: nothing is in
     # flight, so the stream's end needs no wait (#177).
     turn_ended: bool = False
@@ -374,11 +376,12 @@ class Transcript:
         for flush()."""
         out: list[tuple[str, bool]] = []
         if self.final_commit != "answered":
-            rest = "" if self.turn_bad or self.failed else self._completion()
+            rest = "" if self.failed else self._completion()
             if rest:
                 out.append((" " + rest, False))
-            self.turn_finals, self.turn_words, self.turn_prev = [], [], []
-            self.last_interim, self.typed_ahead, self.turn_bad = "", False, False
+            self.turn_finals, self.turn_words = [], []
+            self.turn_prev, self.turn_before = [], []
+            self.last_interim, self.typed_ahead, self.turn_aligned = "", False, False
             self.turn_ended = self.text_since_end and bool(self.finals)
             self.turns += self.turn_ended
             self.text_since_end = False
@@ -391,6 +394,12 @@ class Transcript:
         `uncertain`. Logs counts only."""
         rest = completion(self.turn_words, self.last_interim)
         counts = f"{len(self.turn_words)} written words"
+        if rest is None and self.turn_aligned:
+            # The interim follows the typed words, the turn's words are the
+            # final's since the alignment: align the interim the same way,
+            # so its words after them are not lost (#179). Still uncertain.
+            words = self.last_interim.split()
+            rest = " ".join(words[aligned(self.turn_words, words):])
         if rest is None:
             self.uncertain = True
             self._log(
@@ -407,14 +416,20 @@ class Transcript:
 
     def _type_stable(self, interim: str) -> list[tuple[str, bool]]:
         """With `type_interim`: the words of this turn's interim that the
-        last two interims agree on (streaming.stable_prefix, which holds the
-        last word back), after the words already written. Never retracts: a
-        stable prefix that no longer starts with them writes nothing."""
-        words = interim.split()
-        previous, self.turn_prev = self.turn_prev, words
-        if not self.type_interim or self.turn_bad or self.failed:
+        last two interims agree on, the last word too (`agreed`: Gemini's
+        interims hold whole words, #179), after the words already written.
+        Never retracts: words that no longer start with them write nothing."""
+        self.turn_before, self.turn_prev = self.turn_prev, interim.split()
+        return self.catch_up()
+
+    def catch_up(self) -> list[tuple[str, bool]]:
+        """The agreed words of the last two interims not written yet. The
+        session calls it once typing is decided (#179), so the words heard
+        before the route was known are typed at once, not at the next
+        interim."""
+        if not self.type_interim or self.failed:
             return []
-        stable = stable_prefix(previous, words)
+        stable = agreed(self.turn_before, self.turn_prev)
         rest = completion(self.turn_words, " ".join(stable))
         if not rest:
             return []
@@ -425,10 +440,9 @@ class Transcript:
     def _final_piece(self, piece: str) -> str:
         """The text of a final piece to write. Normally all of it. After
         interim words were typed (`type_interim`), only the final words
-        after the ones written; a final that contradicts them writes nothing
-        more this turn, and the end is `uncertain`."""
-        if self.turn_bad:
-            return ""
+        after the ones written. A final that contradicts them is aligned
+        with them (`aligned`, #179): its words after the typed ones are
+        written, nothing typed is retracted, and the end is `uncertain`."""
         if not self.typed_ahead:
             self.turn_words.extend(piece.split())
             return piece
@@ -437,14 +451,20 @@ class Transcript:
         if rest is not None:  # "" when the final stops short of what was typed
             self.turn_words.extend(rest.split())
             return rest
-        self.turn_bad = True
         self.uncertain = True
+        words = whole.split()
+        at = aligned(self.turn_words, words)
+        if at > len(words):
+            return ""  # it stops short of the typed words: a later final aligns
+        self.turn_aligned = True
+        typed, rest = len(self.turn_words), words[at:]
+        self.turn_words = words  # later finals continue the final's words
         self._log(
-            f"gemini: the final text ({len(whole.split())} words) contradicts the "
-            f"{len(self.turn_words)} words typed from the interim; nothing more "
-            "written for this turn"
+            f"gemini: the final text ({len(words)} words) contradicts the {typed} "
+            f"words typed from the interim; aligned after its word {at}, "
+            f"{len(rest)} words written"
         )
-        return ""
+        return " ".join(rest)
 
     def handle(self, event: dict) -> str:
         """The text to write for the event."""
@@ -505,9 +525,6 @@ class Transcript:
         `uncertain`, so the recording stays for the retry key."""
         if self.final_commit != "answered" or self.completed or self.failed:
             return ""
-        if self.turn_bad:
-            self.completed = True  # already uncertain: nothing more for this turn
-            return ""
         rest = self._completion()
         self.completed = True  # only once the words are known
         return " " + rest if rest else ""
@@ -526,6 +543,41 @@ class Transcript:
 def _word(word: str) -> str:
     """A word for comparing: lower case, without punctuation."""
     return "".join(c for c in word.casefold() if c.isalnum())
+
+
+def agreed(previous: list, current: list) -> list:
+    """The leading words of `current` that `previous` has too, compared
+    without case and punctuation, the last one included: Gemini's interims
+    hold whole words (#179), unlike Whisper's passes, for which
+    `streaming.stable_prefix` holds the last word back."""
+    count = 0
+    for old, new in zip(previous, current):
+        if _word(old) != _word(new):
+            break
+        count += 1
+    return current[:count]
+
+
+def aligned(typed: list, final: list) -> int:
+    """How many words of `final` the `typed` words cover, for a final that
+    contradicts them (#179). A word split or joined differently keeps the
+    letters: where the final's letters so far equal the typed ones, that
+    boundary holds. Otherwise one word was heard as another, so the final
+    covers as many words as were typed, moved to just after the last typed
+    word if the final has it within two words of there."""
+    target = "".join(_word(w) for w in typed)
+    letters = ""
+    for i in range(len(final) + 1):
+        if letters == target:
+            return i
+        if i < len(final):
+            letters += _word(final[i])
+            if len(letters) > len(target):
+                break
+    guess = len(typed)
+    last = _word(typed[-1]) if typed else ""
+    after = [j + 1 for j, word in enumerate(final) if last and _word(word) == last and abs(j + 1 - guess) <= 2]
+    return min(after, key=lambda i: (abs(i - guess), i)) if after else guess
 
 
 def completion(finals: list, interim: str) -> str | None:

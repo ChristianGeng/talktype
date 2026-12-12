@@ -31,8 +31,8 @@ def test_an_activity_end_next_to_a_final_writes_no_text_twice(api, typing):
     if typing:
         wait_for(lambda: session._transcript.type_interim)
     api.conn.push(sinterim("front left"), sinterim("front left"))
-    if typing:
-        wait_for(lambda: typed(api) == " front")
+    if typing:  # typed ahead, the agreed last word too (#179)
+        wait_for(lambda: session._transcript.turn_words == ["front", "left"])
     api.conn.push(with_activity(sfinal("front left")))
     wait_for(lambda: typed(api) == " front left")
     api.conn.at_end = [sfinal("rear"), TURN]

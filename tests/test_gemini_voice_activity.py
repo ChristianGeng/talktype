@@ -52,7 +52,7 @@ def test_the_live_sequence_ends_the_turn_and_the_next_interim_is_fresh():
 def test_an_activity_end_next_to_a_final_does_not_write_it_twice_with_typing():
     tr = g.Transcript(type_interim=True)
     out = [tr.handle(e) for e in (interim("front"), interim("front left"), interim("front left"))]
-    assert "".join(out) == " front"
+    assert "".join(out) == " front left"  # two interims agree, the last word too (#179)
     out.append(tr.handle(with_activity(final("front left"))))
     assert "".join(out) == " front left"  # not " front front left"
     assert tr.turn_finals == [] and not tr.uncertain  # the turn ended after the final
