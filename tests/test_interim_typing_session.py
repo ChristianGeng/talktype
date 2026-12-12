@@ -192,3 +192,106 @@ def test_a_value_that_is_not_true_or_false_is_a_config_error(monkeypatch, value)
     monkeypatch.setattr(sys, "argv", ["talktype"])
     with pytest.raises(SystemExit):
         t.parse_args()
+
+
+# --- review of #187 ---
+
+
+@pytest.mark.parametrize("hint, taken", [("kitty", False), ("type", False), ("emacs", True)])
+def test_deepgram_without_typing_only_an_emacs_hint_goes_to_the_first_write(
+    deepgram_api, monkeypatch, hint, taken
+):
+    # The write override moved up from Gemini (#186): a hint a tail-only
+    # update left is taken only when it is emacs, as Gemini does.
+    deepgram_api.env.config.type_interim = False
+    session = t.DeepgramRealtimeSession()
+    session._hint = hint
+    seen = []
+    monkeypatch.setattr(
+        t.RealtimeSession, "write",
+        lambda self, text, tail=None, route=None: seen.append(route),
+    )
+    session.write("a")
+    assert seen == [hint if taken else None]
+
+
+@pytest.mark.parametrize("hint", ["kitty", "type"])
+def test_deepgram_with_typing_the_decided_route_goes_to_the_first_write(
+    deepgram_api, monkeypatch, hint
+):
+    deepgram_api.env.config.type_interim = True
+    session = t.DeepgramRealtimeSession()
+    session._hint, session._typing_asked = hint, True
+    seen = []
+    monkeypatch.setattr(
+        t.RealtimeSession, "write",
+        lambda self, text, tail=None, route=None: seen.append(route),
+    )
+    session.write("a")
+    assert seen == [hint]  # never a second choose_route()
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_elevenlabs_on_the_emacs_route_the_partial_stays_the_tail(
+    elevenlabs_api, monkeypatch, on
+):
+    api = elevenlabs_api
+    api.env.config.type_interim = on
+    api.env.config.stream_tail = True
+    calls = []
+    monkeypatch.setattr(t, "choose_route", lambda: "emacs")
+    monkeypatch.setattr(t, "emacs_call", lambda *a: True)
+    monkeypatch.setattr(
+        t,
+        "stream_write",
+        lambda text, route, kitty_window=None, tail=None: calls.append((text, tail))
+        or (True if tail is not None else None),
+    )
+    session = t.ElevenLabsRealtimeSession()
+    api.conn.push(els.partial("a"), els.partial("a b"), els.partial("a b c"))
+    wait_for(lambda: (" a b c" in [tail for _, tail in calls]))
+    api.conn.push(els.committed("a b c."))
+    api.conn.at_commit = [els.EMPTY]
+    session.finish()
+    assert session._transcript.type_interim is False
+    assert "".join(text for text, _ in calls) == " a b c."
+
+
+def test_deepgram_on_the_emacs_route_without_the_option_keeps_the_tail(
+    deepgram_api, monkeypatch
+):
+    api = deepgram_api
+    api.env.config.type_interim = False
+    api.env.config.stream_tail = True
+    calls = []
+    monkeypatch.setattr(t, "choose_route", lambda: "emacs")
+    monkeypatch.setattr(t, "emacs_call", lambda *a: True)
+    monkeypatch.setattr(
+        t,
+        "stream_write",
+        lambda text, route, kitty_window=None, tail=None: calls.append((text, tail))
+        or (True if tail is not None else None),
+    )
+    session = t.DeepgramRealtimeSession()
+    api.conn.push(dg.interim("a"), dg.interim("a b"), dg.interim("a b c"))
+    wait_for(lambda: (" a b c" in [tail for _, tail in calls]))
+    api.conn.at_commit = [dg.results("a b c."), dg.METADATA]
+    session.finish()
+    assert "".join(text for text, _ in calls) == " a b c."
+
+
+def test_deepgram_an_empty_final_lets_the_next_phrase_type(deepgram_api):
+    api = deepgram_api
+    api.env.config.type_interim = True
+    session = t.DeepgramRealtimeSession()
+    add_audio()
+    api.conn.push(dg.interim("hello"))
+    wait_for(lambda: session._transcript.type_interim)
+    api.conn.push(dg.interim("hello world"), dg.interim("hello world"))
+    wait_for(lambda: typed(api) == " hello world")
+    api.conn.push(dg.results(""))  # Deepgram settled no words for that audio
+    api.conn.push(dg.interim("next one"), dg.interim("next one here"))
+    wait_for(lambda: typed(api) == " hello world next one")
+    api.conn.at_commit = [dg.results("next one here."), dg.METADATA]
+    t.transcribe_and_paste(LOUD, session)
+    assert typed(api) == " hello world next one here."

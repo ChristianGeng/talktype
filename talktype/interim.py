@@ -18,6 +18,7 @@ ElevenLabs' committed transcript). No pynput, X11 or sounddevice.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 
 
 def word(text: str) -> str:
@@ -96,6 +97,54 @@ def continues(finals: list, interim: str) -> str | None:
     return " ".join(rest) if any(word(w) for w in rest) else ""
 
 
+def similar(a: str, b: str) -> bool:
+    """The same word, or one heard as a revision of it (``gamma`` →
+    ``games``): at least 60 % of the letters in common."""
+    a, b = word(a), word(b)
+    return a == b or (bool(a and b) and SequenceMatcher(None, a, b).ratio() >= 0.6)
+
+
+def _letters(words: list) -> str:
+    return "".join(word(w) for w in words)
+
+
+def covered(carry: list, final: list) -> int:
+    """How many leading words of `final` repeat the `carry`, words typed
+    before `final`'s stretch began (#187 review): the letters up to a word
+    boundary, else word by word while `similar`. A final that starts with
+    other words covers none, so none of its words is lost."""
+    target = "".join(word(w) for w in carry)
+    letters = ""
+    for i, w in enumerate(final):
+        letters += word(w)
+        if letters == target:
+            return i + 1
+        if not target.startswith(letters):
+            break
+    count = 0
+    for old, new in zip(carry, final):
+        if not similar(old, new):
+            break
+        count += 1
+    return count
+
+
+def beyond(typed: list, final: list) -> list | None:
+    """The typed words after the end of `final`, where `final` splits or
+    joins them differently but its letters end on a typed word's end
+    ("ice cream tastes" for the typed "icecream tastes good": ["good"]);
+    None if they don't."""
+    target = "".join(word(w) for w in final)
+    letters = ""
+    for i, w in enumerate(typed):
+        if letters == target and target:
+            return typed[i:]
+        letters += word(w)
+        if not letters.startswith(target) and not target.startswith(letters):
+            return None
+    return None
+
+
 @dataclass
 class Segment:
     """The words of one stretch of speech typed ahead of its final (#186).
@@ -104,20 +153,26 @@ class Segment:
     words to type now (with `on`); `final()` takes the stretch's final text
     and returns what is left to write, then starts the next stretch. Typed
     words the final doesn't cover (the interim ran ahead of the audio the
-    final settles) carry over: the next stretch's interims start with them,
-    so they are not typed twice. A final that contradicts the typed words
-    is aligned with them and sets `uncertain`; the log line (`log`, `name`
-    the engine) holds word counts only, never text.
+    final settles) carry over (`carry`): the next stretch's words that
+    repeat them (`covered`) are not typed twice, other words are never
+    dropped. A final that contradicts the typed words is aligned with them
+    and sets `uncertain`; the log line (`log`, `name` the engine) holds
+    word counts only, never text. An empty final ends the stretch: its
+    typed words were not heard after all and nothing carries.
     """
 
     on: bool = False
     log: object = None  # (text) -> None
     name: str = ""
     uncertain: bool = False
-    words: list = field(default_factory=list)  # written for this stretch
+    carry: list = field(default_factory=list)  # typed before this stretch
+    words: list = field(default_factory=list)  # typed for this stretch
     prev: list = field(default_factory=list)  # the latest interim's words
     before: list = field(default_factory=list)  # the one before it
-    typed_ahead: bool = False
+
+    @property
+    def typed_ahead(self) -> bool:
+        return bool(self.carry or self.words)
 
     def interim(self, text: str) -> str:
         """The interim words the last two interims agree on, not written yet."""
@@ -129,11 +184,20 @@ class Segment:
         words heard before are typed at once, not at the next interim."""
         if not self.on:
             return ""
-        rest = completion(self.words, " ".join(agreed(self.before, self.prev)))
+        heard = agreed(self.before, self.prev)
+        if self.carry and not self.words:
+            skip = covered(self.carry, heard)
+            if skip < len(self.carry):
+                if len(heard) <= len(self.carry):
+                    return ""  # too few words yet to tell
+                self._dropped(len(self.carry) - skip)
+            self.carry, heard = self.carry[:skip], heard[skip:]
+        elif self.carry:
+            heard = heard[covered(self.carry, heard) :]
+        rest = completion(self.words, " ".join(heard))
         if not rest:
             return ""
         self.words.extend(rest.split())
-        self.typed_ahead = True
         return rest
 
     def final(self, text: str) -> str:
@@ -142,6 +206,24 @@ class Segment:
         if not self.typed_ahead:
             self._next([])
             return text
+        words = text.split()
+        if not any(word(w) for w in words):
+            self._next([])  # nothing heard: the typed words carry nowhere
+            return ""
+        if self.carry:
+            skip = covered(self.carry, words)
+            if skip == len(words) < len(self.carry):
+                self._next(self.carry[skip:] + self.words)
+                return ""
+            if skip < len(self.carry):
+                self._dropped(len(self.carry) - skip)
+            elif _letters(self.carry) != _letters(words[:skip]):
+                self.uncertain = True  # the carry on screen was revised
+            words = words[skip:]
+            text = " ".join(words)
+            if not self.words:
+                self._next([])
+                return text
         rest = completion(self.words, text)
         if rest is not None:
             carry = (
@@ -152,9 +234,16 @@ class Segment:
             self._next(carry)
             return rest
         self.uncertain = True
-        words = text.split()
-        at = aligned(self.words, words)
         typed = len(self.words)
+        rest_typed = beyond(self.words, words)
+        if rest_typed is not None:
+            self._next(rest_typed)
+            self._log(
+                f"the final text ({len(words)} words) ends inside the {typed} words "
+                f"typed; {len(rest_typed)} carried, nothing written"
+            )
+            return ""
+        at = aligned(self.words, words)
         if at > len(words):
             self._next(self.words[len(self.words) - (at - len(words)) :])
             self._log(
@@ -169,9 +258,12 @@ class Segment:
         )
         return " ".join(rest_words)
 
+    def _dropped(self, count: int) -> None:
+        self.uncertain = True
+        self._log(f"the next text does not repeat {count} of the words carried over")
+
     def _next(self, carry: list) -> None:
-        self.words, self.prev, self.before = list(carry), [], []
-        self.typed_ahead = bool(carry)
+        self.carry, self.words, self.prev, self.before = list(carry), [], [], []
 
     def _log(self, message: str) -> None:
         if self.log:

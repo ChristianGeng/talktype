@@ -1533,8 +1533,15 @@ transcription:
   cover yet carry over to the next phrase, not typed twice. A final that
   contradicts the typed words is aligned with them, nothing is lost, a
   log line gives word counts, and the recording is kept for the retry
-  key. In Emacs the option does nothing: the interim result stays the
-  tail.
+  key; so is a phrase that drops typed words carried over from the one
+  before, whose words are all written. A final with no words (silence)
+  ends the phrase without carrying anything. With `smart_format` (on
+  by default) an interim result and its final may write a number
+  differently ("twenty two", "22"); the final then counts as a
+  contradiction: the typed form stays, the words after it are written
+  and the recording is kept. `smart_format=false` in the stream URL
+  avoids it, at the cost of the final's formatting.
+  In Emacs the option does nothing: the interim result stays the tail.
 - **Retry.** With `final_engine: api` and an `api_url` at deepgram.com,
   the retry key (and a recording the stream wrote nothing for) goes to
   Deepgram's

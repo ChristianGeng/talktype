@@ -344,8 +344,12 @@ loads neither pynput, sounddevice nor X11
   contradicting final) and `Segment`, the state for engines whose interim
   covers the audio since the last final (Deepgram's `is_final`,
   ElevenLabs' committed transcript; a word ending in `-` is never typed):
-  typed words the final doesn't cover carry into the next segment, a
-  contradiction sets `uncertain`, the log line holds counts only.
+  typed words the final doesn't cover carry into the next segment
+  (`carry`; `covered` drops only the next words that repeat them, by
+  letters or as a `similar` revision, never other words; `beyond` keeps
+  what a final splitting words differently leaves), an empty final
+  carries nothing, a contradiction sets `uncertain`, the log line holds
+  counts only.
   `deepgram.Transcript` and `elevenlabs.Transcript` hold one (`type_interim`,
   `catch_up`); `gemini.Transcript` uses the functions per turn. In
   `talktype/app.py` the route decision (`_decide_typing` at the first
