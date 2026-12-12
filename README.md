@@ -1988,6 +1988,13 @@ and `(use-package! talktype)` in `config.el`, then `doom sync` and restart
 Emacs (`doom/reload` does not add a newly installed package to the
 `load-path`).
 
+`talktype.el` is only the Emacs side: the dictation, the profiles and the
+service come from TalkType itself, installed as a uv tool (see
+[Installation](#installation)). The two are updated separately, `uv tool
+install --force …` for TalkType and `doom sync -u` (or straight's update)
+for `talktype.el`; update both, since a newer `talktype.el` may use a
+newer `talktype-profile`.
+
 `M-x talktype-switch-profile` switches [profiles](#profiles): it offers
 the profiles `talktype-profile --json` lists and `none`, the active one
 marked and the default, those in folders grouped by folder (Emacs 30 and
@@ -2037,6 +2044,14 @@ your choice (`p` profile, `l` language, `t` toggle language, `u` usage,
 
 ```elisp
 (define-key talktype-mode-map (kbd "C-c t") talktype-command-map)
+```
+
+An init file shared with machines without TalkType (a server without X,
+where only Emacs is used) turns the mode on only where TalkType is
+installed, so it shows nothing and runs nothing there:
+
+```elisp
+(when (executable-find "talktype-profile") (talktype-mode 1))
 ```
 
 The five functions TalkType calls are also commands, so `M-x
