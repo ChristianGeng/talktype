@@ -115,10 +115,10 @@ def test_a_contradicting_final_keeps_the_recording_for_the_retry_key(api):
     api.conn.push(interim("front"))
     wait_for(lambda: session._transcript.type_interim)  # the route is decided (#175)
     api.conn.push(interim("front left"), interim("front left"))
-    wait_for(lambda: typed(api) == " front")
+    wait_for(lambda: session._transcript.turn_words == ["front", "left"])
     api.conn.at_end = [final("rear center"), TURN]
     t.transcribe_and_paste(LOUD, session)
-    assert typed(api) == " front"  # nothing more for that turn
+    assert typed(api) == " front left"  # aligned: as long as the typed words (#179)
     assert session.uncertain_end
     assert api.history.pending is not None  # kept for the retry key
 
@@ -185,7 +185,7 @@ def test_activity_end_before_the_final_loses_and_repeats_nothing(api, typing):
     if typing:
         wait_for(lambda: session._transcript.type_interim)
     api.conn.push(interim("a b"), interim("a b"), ACTIVITY_END, final("a b c"), GENERATION_COMPLETE)
-    wait_for(lambda: typed(api).startswith(" a b"))  # the last word may be held back
+    wait_for(lambda: typed(api).startswith(" a b"))  # the replacements may hold "b" back
     api.conn.at_end = [final("d"), TURN]
     t.transcribe_and_paste(LOUD, session)
     assert typed(api) == " a b c d" and not session.uncertain_end
@@ -205,3 +205,62 @@ def test_a_turn_end_writes_the_words_its_final_left_out_before_the_next_turn(api
     api.conn.at_end = [final("e"), TURN]
     t.transcribe_and_paste(LOUD, session)
     assert typed(api) == " a b c d e" and not session.uncertain_end
+
+
+def test_words_heard_before_the_route_is_decided_are_typed_at_once(api, monkeypatch):
+    # #179: once the paste thread has decided the route, the words the last
+    # two interims agree on are typed then, not only at the next interim.
+    import threading
+
+    api.env.config.gemini_type_interim = True
+    decided = threading.Event()
+
+    def route():
+        decided.wait(5)  # until both interims are in
+        return "kitty"
+
+    monkeypatch.setattr(t, "choose_route", route)
+    session = t.GeminiRealtimeSession()
+    api.conn.push(interim("a b"), interim("a b"))
+    wait_for(lambda: session._transcript.turn_before == ["a", "b"])
+    assert typed(api) == ""
+    decided.set()
+    wait_for(lambda: typed(api) == " a b")  # no further interim came
+    api.conn.at_end = [final("a b"), TURN]
+    session.finish()
+    assert typed(api) == " a b"
+
+
+@pytest.mark.parametrize("decided_first", [True, False])
+def test_a_stop_while_the_route_is_decided_loses_no_word(api, monkeypatch, decided_first):
+    # Review of #180: the stop comes right after the first interims, while
+    # the paste thread decides the route. Before the stop the catch-up words
+    # are queued ahead of the end; after it (_ended) the decision writes
+    # nothing and the turn's end writes the interim words. Never lost, never twice.
+    import threading
+
+    api.env.config.gemini_type_interim = True
+    decided = threading.Event()
+
+    def route():
+        decided.wait(5)
+        return "kitty"
+
+    monkeypatch.setattr(t, "choose_route", route)
+    session = t.GeminiRealtimeSession()
+    api.conn.push(interim("a b"), interim("a b"))
+    wait_for(lambda: session._transcript.turn_before == ["a", "b"])
+    api.conn.at_end = [TURN]
+    if decided_first:
+        decided.set()
+        wait_for(lambda: typed(api) == " a b")
+        text = session.finish()
+    else:
+        result = []
+        stopping = threading.Thread(target=lambda: result.append(session.finish()))
+        stopping.start()
+        wait_for(lambda: session._ended)
+        decided.set()
+        stopping.join(10)
+        text = result[0]
+    assert typed(api) == " a b" and text == "a b"
