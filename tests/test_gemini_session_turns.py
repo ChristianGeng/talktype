@@ -115,10 +115,10 @@ def test_a_contradicting_final_keeps_the_recording_for_the_retry_key(api):
     api.conn.push(interim("front"))
     wait_for(lambda: session._transcript.type_interim)  # the route is decided (#175)
     api.conn.push(interim("front left"), interim("front left"))
-    wait_for(lambda: typed(api) == " front")
+    wait_for(lambda: session._transcript.turn_words == ["front", "left"])
     api.conn.at_end = [final("rear center"), TURN]
     t.transcribe_and_paste(LOUD, session)
-    assert typed(api) == " front"  # nothing more for that turn
+    assert typed(api) == " front left"  # aligned: as long as the typed words (#179)
     assert session.uncertain_end
     assert api.history.pending is not None  # kept for the retry key
 
@@ -205,3 +205,27 @@ def test_a_turn_end_writes_the_words_its_final_left_out_before_the_next_turn(api
     api.conn.at_end = [final("e"), TURN]
     t.transcribe_and_paste(LOUD, session)
     assert typed(api) == " a b c d e" and not session.uncertain_end
+
+
+def test_words_heard_before_the_route_is_decided_are_typed_at_once(api, monkeypatch):
+    # #179: once the paste thread has decided the route, the words the last
+    # two interims agree on are typed then, not only at the next interim.
+    import threading
+
+    api.env.config.gemini_type_interim = True
+    decided = threading.Event()
+
+    def route():
+        decided.wait(5)  # until both interims are in
+        return "kitty"
+
+    monkeypatch.setattr(t, "choose_route", route)
+    session = t.GeminiRealtimeSession()
+    api.conn.push(interim("a b"), interim("a b"))
+    wait_for(lambda: session._transcript.turn_before == ["a", "b"])
+    assert typed(api) == ""
+    decided.set()
+    wait_for(lambda: typed(api) == " a b")  # no further interim came
+    api.conn.at_end = [final("a b"), TURN]
+    session.finish()
+    assert typed(api) == " a b"

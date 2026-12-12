@@ -546,11 +546,17 @@ loads neither pynput, sounddevice nor X11
   `transcription.gemini_silence_ms` (`DEFAULT_SILENCE_MS` 300; 0 / null
   or anything but a positive whole number, `silence_ms()`, sends nothing).
   With `type_interim` (`transcription.gemini_type_interim`,
-  off) `_type_stable` writes the interim words `streaming.stable_prefix`
-  agrees on, never retracted, in the interim's form (case and punctuation
-  of the final are not applied to them), and a final writes only its
-  words after the typed ones; a contradiction sets `turn_bad` and
-  `uncertain`, no more writing that turn, a log line of counts.
+  off) `_type_stable` writes the interim words the last two interims
+  agree on (`agreed`, #179: the last word too, unlike
+  `streaming.stable_prefix`), never retracted, in the interim's form (case
+  and punctuation of the final are not applied to them), and a final
+  writes only its words after the typed ones. A final that contradicts
+  them sets `uncertain` and is aligned (#179): `aligned` puts the typed
+  words' letter count on the final's words, then moves to just after the
+  last typed word if the final has it within two words; the final's words
+  after that are written and become `turn_words`, so later finals of the
+  turn continue them; a final with fewer letters than typed waits for the
+  next. A log line of counts.
   `GeminiRealtimeSession` decides the route once, never on the receiver
   thread or under `self._changed`: at the first interim `_decide_typing`
   reads a route a write already chose, else queues an `_Update(decide=True)`
@@ -562,7 +568,9 @@ loads neither pynput, sounddevice nor X11
   update's non-Emacs hint is not taken (that route is chosen at the first
   write, after the refocus), and a tail-only update still pins no kitty
   window before the refocus.
-  Interims arriving before the decision type nothing.
+  Interims arriving before the decision type nothing until it is made;
+  then `_typing_decision` writes `Transcript.catch_up()`, the agreed
+  words of the last two interims (`turn_before`, `turn_prev`), at once.
   `inputTranscription` is final and written, `interimInputTranscription`
   is `interim`, `turnComplete` / `generationComplete` end a turn and
   answer only once text arrived after the end message (a turn end of

@@ -158,10 +158,10 @@ def test_no_word_is_written_twice():
 
 def test_the_final_adds_only_its_words_after_the_typed_ones():
     tr = typing()
-    for e in (interim("hello"), interim("hello world"), interim("hello world")):
+    for e in (interim("hello"), interim("hello world"), interim("hello world there")):
         tr.handle(e)
-    assert tr.turn_words == ["hello"]  # the last word is held back
-    assert tr.handle(final("Hello world.")) == " world."
+    assert tr.turn_words == ["hello", "world"]  # what two interims agree on (#179)
+    assert tr.handle(final("Hello world there.")) == " there."
 
 
 def test_a_final_that_stops_short_of_the_typed_words_adds_nothing_yet():
@@ -173,18 +173,20 @@ def test_a_final_that_stops_short_of_the_typed_words_adds_nothing_yet():
     assert tr.handle(final("c d")) == " d"
 
 
-def test_a_contradicting_final_writes_nothing_more_and_is_uncertain():
+def test_a_contradicting_final_is_aligned_and_uncertain():
+    # #179: no longer "nothing more this turn"; the final's later words go on.
     lines = []
     tr = typing(log=lines.append)
     for e in (interim("front"), interim("front left"), interim("front left")):
         tr.handle(e)
-    assert tr.handle(final("rear center")) == ""
-    assert tr.uncertain and tr.turn_bad
-    assert tr.handle(interim("rear center now")) == ""
-    assert tr.handle(final("more")) == ""
+    assert tr.handle(final("rear center")) == ""  # as long as the typed words
+    assert tr.uncertain
+    assert tr.handle(final("more")) == " more"
     tr.final_commit = "answered"
-    assert tr.flush() == "" and tr.uncertain
-    assert len(lines) == 1 and not any(w in lines[0] for w in ("front", "rear", "left"))
+    tr.flush()
+    assert tr.uncertain and lines
+    for line in lines:
+        assert not any(w in line for w in ("front", "rear", "left", "more"))
     assert any(c.isdigit() for c in lines[0])
 
 
@@ -192,10 +194,10 @@ def test_the_next_turn_starts_clean_after_a_contradiction():
     tr = typing()
     for e in (interim("a"), interim("a b"), interim("a b"), final("x y"), GENERATION_COMPLETE):
         tr.handle(e)
-    assert not tr.turn_bad
+    assert tr.turn_words == []
     for e in (interim("c"), interim("c d"), interim("c d")):
         tr.handle(e)
-    assert tr.handle(final("c d")) == " d"
+    assert tr.handle(final("c d")) == ""  # both typed: two interims agreed (#179)
 
 
 def test_typing_off_is_the_old_behaviour():
@@ -240,7 +242,7 @@ def test_activity_end_before_the_final_loses_and_repeats_nothing_with_typing():
     tr = typing()
     out = [tr.handle(e) for e in (interim("a"), interim("a b"), interim("a b"))]
     assert tr.handle(ACTIVITY_END) == ""
-    assert tr.turn_words == ["a"] and tr.typed_ahead
+    assert tr.turn_words == ["a", "b"] and tr.typed_ahead
     out.append(tr.handle(final("a b c")))
     out.append(tr.handle(GENERATION_COMPLETE))
     assert "".join(out) == " a b c" and not tr.uncertain
