@@ -268,6 +268,11 @@ class Transcript:
     # The latest thing heard was a turn's end, after text: nothing is in
     # flight, so the stream's end needs no wait (#177).
     turn_ended: bool = False
+    # Text (interim or final) arrived since the latest turn end: only a turn
+    # end that closes such text sets `turn_ended`; a late end for earlier
+    # speech, after a new phrase began, must not shorten the wait.
+    text_since_end: bool = False
+    turns: int = 0  # turn ends that closed text, for the short-wait log line
     # committing() after a turn's end: the stream's end waits only this long
     # (`done_quiet`) for words that no interim announced; any text ends that
     # short wait, the normal ones apply (#177).
@@ -290,6 +295,7 @@ class Transcript:
             self.interim = interim.strip()
             if self.interim:
                 self.turn_ended = self.short_wait = False
+                self.text_since_end = True
                 self.last_interim = self.interim
                 out.extend(self._type_stable(self.interim))
             if self.interim and self.final_commit in ("sent", "settling"):
@@ -305,6 +311,7 @@ class Transcript:
                 self.heard_after_end = self.heard_after_end or bool(final.strip())
             if final.strip():
                 self.turn_ended = self.short_wait = False
+                self.text_since_end = True
                 self.finals.append(final.strip())
                 self.turn_finals.append(final.strip())
                 piece = self._final_piece(final.strip())
@@ -358,7 +365,9 @@ class Transcript:
                 out.append((" " + rest, False))
             self.turn_finals, self.turn_words, self.turn_prev = [], [], []
             self.last_interim, self.typed_ahead, self.turn_bad = "", False, False
-            self.turn_ended = bool(self.finals)
+            self.turn_ended = self.text_since_end and bool(self.finals)
+            self.turns += self.turn_ended
+            self.text_since_end = False
         out.append(("", True))
         return out
 
@@ -457,6 +466,11 @@ class Transcript:
         elif self.final_commit == "sent" and self.short_wait:
             if self._now() - self.sent_at >= self.done_quiet:
                 self.final_commit = "answered"  # nothing came: complete, not a guess
+                words = sum(len(f.split()) for f in self.finals)
+                self._log(
+                    f"gemini: answered after the short wait ({self.turns} turns, "
+                    f"{words} words), nothing after the last turn"
+                )
         elif (
             self.final_commit == "sent"
             and self._now() - max(self.sent_at, self.heard_at) >= self.quiet

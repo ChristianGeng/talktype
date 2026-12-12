@@ -95,3 +95,32 @@ def test_an_interim_after_the_last_turn_end_keeps_the_wait():
     assert not t.done()
     clock.now += 2.1
     assert t.done() and t.uncertain
+
+
+def test_a_late_turn_end_for_earlier_speech_does_not_shorten_the_wait():
+    clock = Clock()
+    t = g.Transcript(grace=0.5, quiet=2, done_quiet=0.6, now=clock)
+    t.handle(final("One."))
+    t.feed(TURN_COMPLETE)
+    t.feed(TURN_COMPLETE)  # a late end for that speech; a new phrase has begun
+    t.committing()
+    clock.now += 0.7
+    assert not t.done()  # not the short wait: no text closed this end
+    clock.now += 1.4
+    assert t.done() and t.uncertain
+
+
+def test_the_short_wait_logs_counts_only_once_answered():
+    clock = Clock()
+    logs = []
+    t = g.Transcript(grace=0.5, quiet=2, done_quiet=0.6, now=clock, log=logs.append)
+    t.handle(final("One two."))
+    t.feed(TURN_COMPLETE)
+    t.handle(final("three"))
+    t.feed(TURN_COMPLETE)
+    t.committing()
+    clock.now += 0.7
+    assert t.done() and t.done()
+    assert logs == [
+        "gemini: answered after the short wait (2 turns, 3 words), nothing after the last turn"
+    ]
