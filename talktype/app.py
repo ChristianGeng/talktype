@@ -3182,8 +3182,27 @@ def focus_moved_detail() -> str:
     the text is in the history, and the re-paste key, if bound, pastes it."""
     key = getattr(config, "recovery_hotkey", None)
     if key and get_hotkey(key):
-        return f"Focus moved; the text is in the history, {hotkey_label(key)} pastes it"
+        return f"Focus moved; the text is in the history, {hotkey_label(key)} pastes the rest"
     return "Focus moved; the text is in the history"
+
+
+# (whole text, rest): after a dictation stopped because the focus moved
+# (#181), the re-paste key pastes only the rest, while that text is still
+# the history's last entry.
+recovery_rest: tuple[str, str] | None = None
+
+
+def note_unwritten_rest(live, text: str):
+    """Remember the part of `text` the session did not write, if it stopped
+    because the focus moved; otherwise forget it (the re-paste key pastes
+    the whole text). Not knowing what was written means the whole text."""
+    global recovery_rest
+    recovery_rest = None
+    if live is None or not getattr(live, "focus_moved", False):
+        return
+    rest = streaming.rest_after(getattr(live, "written", ""), text)
+    if rest is not None:
+        recovery_rest = (text, rest)
 
 
 def paste_into_terminal(text: str):
@@ -3296,6 +3315,8 @@ class StreamingSession:
         self.emacs_open = False  # talktype-begin succeeded, talktype-end pending
         self.error_beeped = False  # write() played the error beep already
         self.wrote_any = False  # some text reached the window
+        self.written = ""  # the text that reached the window, for the re-paste key
+        self.focus_moved = False  # stopped because the user switched away (#181)
         self.kitty_window = None  # the kitty route's window: every chunk goes there
         self._replacing = text_stream()
         # Routes that may turn out to be emacs; with stream_output kitty,
@@ -3398,6 +3419,7 @@ class StreamingSession:
             # The user switched away: never take the focus back (#181).
             log_stream("focus moved to another window; stopped writing")
             self.route = "none"
+            self.focus_moved = True
             show_status("⚠️ FOCUS", focus_moved_detail())
         except XTimeout as error:
             log_stream(f"{error}; stopped writing")
@@ -3475,6 +3497,7 @@ class StreamingSession:
             # and the window is never activated again (#181).
             log_stream("focus moved to another window; stopped writing")
             self.route = "none"
+            self.focus_moved = True
             show_status("⚠️ FOCUS", focus_moved_detail())
             return
         took = time.monotonic() - started
@@ -3494,6 +3517,7 @@ class StreamingSession:
             self.error_beeped = True
         elif self.route != "none":
             self.wrote_any = True
+            self.written = getattr(self, "written", "") + text
             route = self.route
             if route == "kitty" and written is not True:
                 route = "paste"  # kitty didn't answer; stream_write pasted
@@ -3554,6 +3578,8 @@ class NemotronSession:
         self.emacs_open = False  # talktype-begin succeeded, talktype-end pending
         self.error_beeped = False  # write() played the error beep already
         self.wrote_any = False  # some text reached the window
+        self.written = ""  # the text that reached the window, for the re-paste key
+        self.focus_moved = False  # stopped because the user switched away (#181)
         self.kitty_window = None  # the kitty route's window: every chunk goes there
         self._paster = threading.Thread(target=self._paste_loop, daemon=True)
         self._paster.start()
@@ -4601,6 +4627,7 @@ def transcribe_and_paste(
                 # words: retrying the pending audio would type them again.
                 history.clear_pending_audio()
                 history.add(text, raw=raw)
+            note_unwritten_rest(live, text)
             if unpasted:
                 report_unpasted(unpasted if isinstance(unpasted, Exception) else None)
             else:
@@ -4852,6 +4879,15 @@ def create_recovery_handler(recovery_key):
             beep_error()
             show_status("❌ NO HISTORY", "Nothing to recover")
             return
+        rest_only = recovery_rest is not None and recovery_rest[0] == last_text
+        if rest_only:
+            # The dictation stopped part way when the focus moved (#181):
+            # what reached the window is not pasted a second time.
+            last_text = recovery_rest[1]
+            if not last_text:
+                beep_error()
+                show_status("❌ NOTHING LEFT", "The whole dictation was written")
+                return
 
         # Store the current window so we know where to paste back
         take_target()
@@ -4871,7 +4907,7 @@ def create_recovery_handler(recovery_key):
         last_dictation.wrote(route, " " + last_text)
         beep_success()
         set_terminal_title("TalkType ↩️")
-        show_status("↩️ RECOVERED", last_text[:50])
+        show_status("↩️ RECOVERED", ("The rest: " if rest_only else "") + last_text[:50])
 
     return on_press
 

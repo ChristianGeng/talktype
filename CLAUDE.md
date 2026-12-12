@@ -745,7 +745,12 @@ checks the focus just before Ctrl+V), and the first write after the stop
 calls `require_focus()` (formerly #92's refocus), which only raises
 `FocusLeft`. `write()` and `_write` turn `FocusLeft` into route "none",
 the `⚠️ FOCUS` status (`focus_moved_detail()`, naming the re-paste key)
-and the text in the history. Emacs and pinned kitty routes need no
+and the text in the history. The session keeps what it wrote (`written`)
+and `focus_moved`; after `history.add`, `note_unwritten_rest()` sets
+`recovery_rest` (whole text, `streaming.rest_after(written, text)`), and
+the re-paste key pastes only that rest while the text is still the
+history's last entry (else, or when the rest can't be told, the whole
+text). Emacs and pinned kitty routes need no
 focus; choosing a route in kitty (pinning) does. The non-streamed final
 paste, the re-paste and the retry keys still activate their window.
 

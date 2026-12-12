@@ -138,3 +138,102 @@ def test_a_timed_out_focus_check_is_x11_not_focus(browser, monkeypatch):  # noqa
     session.stop()
     assert session.route == "none"
     assert browser.statuses[-1][0] == "⚠️ X11"
+
+
+# --- the re-paste key after a focus stop pastes only the rest ---
+
+from types import SimpleNamespace  # noqa: E402
+
+from talktype import streaming  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    "written, text, rest",
+    [
+        (" eins zwei", "eins zwei drei vier", "drei vier"),
+        (" Eins, zwei", "eins zwei. Drei", "Drei"),  # case and punctuation aside
+        (" eins zwei", "eins zwei", ""),  # all of it was written
+        ("", "eins zwei", "eins zwei"),
+        (" eins drei", "eins zwei drei", None),  # not a prefix: can't tell
+        (" eins zwei drei", "eins zwei", None),
+    ],
+)
+def test_rest_after_what_was_written(written, text, rest):
+    assert streaming.rest_after(written, text) == rest
+
+
+def stopped_session(browser, monkeypatch):  # noqa: F811
+    """A session that typed " eins zwei", then lost the focus at " drei"."""
+    t.config.stream_output = "type"
+    session = t.StreamingSession()
+    session.write(" eins zwei")
+    monkeypatch.setattr(t, "active_window", lambda: b"0x2")
+    session.write(" drei")
+    session.stop()
+    return session
+
+
+@pytest.fixture
+def recovery(browser, monkeypatch):  # noqa: F811
+    """The re-paste key with a history whose last entry is the dictation."""
+    pasted = []
+    monkeypatch.setattr(t, "state", t.State.IDLE)
+    monkeypatch.setattr(t, "take_target", lambda: None)
+    monkeypatch.setattr(t, "write_text", lambda text: pasted.append(text) or "paste")
+    for name in ("beep_success", "beep_error", "set_terminal_title"):
+        monkeypatch.setattr(t, name, lambda *a, **k: None)
+    monkeypatch.setattr(t, "recovery_rest", None)
+
+    def press(last):
+        monkeypatch.setattr(t, "history", SimpleNamespace(get_last=lambda: last))
+        t.create_recovery_handler("f10")("f10")
+        return pasted
+
+    return press
+
+
+def test_after_a_focus_stop_the_re_paste_key_pastes_the_rest(browser, monkeypatch, recovery):  # noqa: F811
+    session = stopped_session(browser, monkeypatch)
+    t.note_unwritten_rest(session, "eins zwei drei vier")
+    assert recovery("eins zwei drei vier") == [" drei vier"]
+    assert any("rest" in " ".join(s) for s in browser.statuses)
+
+
+def test_without_a_focus_stop_the_re_paste_key_pastes_the_whole_text(browser, recovery):  # noqa: F811
+    t.config.stream_output = "type"
+    session = t.StreamingSession()
+    session.write(" eins zwei")
+    session.stop()
+    t.note_unwritten_rest(session, "eins zwei")
+    assert recovery("eins zwei") == [" eins zwei"]
+
+
+def test_a_newer_history_entry_is_pasted_whole(browser, monkeypatch, recovery):  # noqa: F811
+    session = stopped_session(browser, monkeypatch)
+    t.note_unwritten_rest(session, "eins zwei drei vier")
+    assert recovery("something newer") == [" something newer"]
+
+
+def test_the_history_keeps_the_whole_text(browser, monkeypatch):  # noqa: F811
+    session = stopped_session(browser, monkeypatch)
+    saved = []
+    monkeypatch.setattr(
+        t,
+        "history",
+        SimpleNamespace(
+            add=lambda text, raw=None: saved.append(text),
+            clear_pending_audio=lambda: None,
+            save_pending_audio=lambda wav: None,
+        ),
+    )
+    session.typed = ["eins", "zwei"]  # what the passes typed
+    monkeypatch.setattr(
+        t, "transcribe", lambda audio, **kw: t.Transcript("eins zwei drei vier", hosted=False)
+    )
+    monkeypatch.setattr(t, "record_dictation", lambda *a: None)
+    import numpy as np
+
+    t.transcribe_and_paste(np.zeros(16000, np.float32), session)
+    assert saved and saved[-1].endswith("drei vier") and "eins" in saved[-1]
+    assert t.recovery_rest is not None and t.recovery_rest[1].endswith("drei vier")
+    assert not t.recovery_rest[1].startswith("eins")

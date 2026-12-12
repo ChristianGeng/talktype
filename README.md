@@ -50,7 +50,7 @@ Built for developers who want:
 - **Smart paste**: detects terminals vs other apps (Ctrl+Shift+V vs Ctrl+V)
 - **Window focus**: remembers where you started, and never pulls you back:
   switch apps while speaking and the streamed text stops there, the rest
-  waits in the history
+  waits for the re-paste key
 - **Configurable**: hotkeys, model, language, streaming engine and route
 
 ## Installation
@@ -1804,7 +1804,8 @@ started in still has the focus, while you speak and after you stop. If
 you switch to another window, the writing stops there, the status says
 `⚠️ FOCUS`, and the whole text is in the history; the re-paste key
 (`hotkeys.recovery`, see [Recovery Hotkeys](#recovery-hotkeys)) pastes
-it where you want. Emacs (through its server) and a kitty window (by
+the rest, the words that did not reach the window, where you want (the
+whole text if TalkType can't tell what was written). Emacs (through its server) and a kitty window (by
 its id) keep getting the words whatever has the focus; only before the
 first words, while TalkType tells Emacs from a shell in kitty by
 kitty's focused pane, does a kitty window need the focus. Without

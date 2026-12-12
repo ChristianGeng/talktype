@@ -21,6 +21,18 @@ def normalize(word: str) -> str:
     return _NOT_WORD.sub("", word.lower())
 
 
+def rest_after(written: str, text: str) -> str | None:
+    """The words of `text` after the words `written` (compared without case
+    or surrounding punctuation), "" if nothing follows, None if `written`
+    is not how `text` begins. For the re-paste key after a dictation
+    stopped part way (#181)."""
+    done = [normalize(word) for word in written.split()]
+    words = text.split()
+    if [normalize(word) for word in words[: len(done)]] != done:
+        return None
+    return " ".join(words[len(done):])
+
+
 class Pause:
     """Decoded audio without words: a pause in speech, for held numbers (#93).
 
