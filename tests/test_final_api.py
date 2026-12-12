@@ -353,19 +353,21 @@ def watch_output(monkeypatch, order):
     )
 
 
-def test_the_rescue_goes_back_to_the_window_the_recording_started_in(
+def test_the_rescue_never_takes_the_focus_back(
     run,
     api,
     env,
     monkeypatch,  # noqa: F811
 ):
     # Devin Review on #92: keystrokes go wherever the focus moved meanwhile.
+    # Since #181 the window is not activated again: nothing is written, the
+    # history keeps the text for the re-paste key.
     order = []
     monkeypatch.setattr(t, "target_window", b"0x1")
     monkeypatch.setattr(t, "active_window", lambda: b"0x2")
     watch_output(monkeypatch, order)
     run(LOUD)
-    assert order[:2] == [("focus", b"0x1"), ("write", " hello from the API")]
+    assert order == []
 
 
 def streamed(api, env, monkeypatch, route, active):
@@ -391,30 +393,34 @@ def streamed(api, env, monkeypatch, route, active):
 
 
 @pytest.mark.parametrize(
-    "route, active, focused",
+    "route, active, written",
     [
-        ("type", b"0x2", True),  # keystrokes go to the focus, which moved
-        ("type", b"0x1", False),  # never moved: no activation
-        ("kitty", b"0x2", False),  # written by window id
+        ("type", b"0x2", False),  # keystrokes would go to the focus, which moved
+        ("type", b"0x1", True),  # never moved
+        ("kitty", b"0x2", True),  # written by window id
     ],
 )
-def test_the_final_pass_goes_back_to_the_window_the_recording_started_in(
-    api, env, monkeypatch, route, active, focused
+def test_the_final_pass_never_takes_the_focus_back(
+    api, env, monkeypatch, route, active, written
 ):
-    # Local Devin review on #92: the API answers after the focus may have moved.
+    # Local Devin review on #92: the API answers after the focus may have
+    # moved. Since #181 the window is not activated: the writing stops.
     session = streamed(api, env, monkeypatch, route, active)
     order = []
     watch_output(monkeypatch, order)
     api.answer = " ".join(session.typed) + " friend"
     t.transcribe_and_paste(LOUD, session)
+    assert not [entry for entry in order if entry[0] == "focus"]
     writes = [entry for entry in order if entry[0] == "write"]
-    assert writes and "friend" in writes[0][1]
-    assert order[0] == (("focus", b"0x1") if focused else writes[0])
+    if written:
+        assert writes and "friend" in writes[0][1]
+    else:
+        assert writes == [] and session.route == "none"
 
 
-def test_held_back_words_also_go_back_to_the_recording_window(api, env, monkeypatch):
+def test_held_back_words_also_need_the_focus(api, env, monkeypatch):
     # Devin Review on #92: flush() writes held-back words even when the API
-    # adds none.
+    # adds none; with the focus moved they are not written (#181).
     session = streamed(api, env, monkeypatch, "type", b"0x2")
     order = []
     watch_output(monkeypatch, order)
@@ -422,7 +428,7 @@ def test_held_back_words_also_go_back_to_the_recording_window(api, env, monkeypa
     monkeypatch.setattr(session._replacing, "flush", lambda: next(held, ""))
     api.answer = " ".join(session.typed)  # nothing new
     t.transcribe_and_paste(LOUD, session)
-    assert order == [("focus", b"0x1"), ("write", " held")]
+    assert order == []
 
 
 def test_a_final_pass_that_writes_nothing_leaves_the_focus_alone(api, env, monkeypatch):
@@ -518,12 +524,14 @@ def test_the_rescue_decides_the_focus_by_the_window(
         ),
     )
     run(LOUD)
-    assert [e for e in order if e[0] == "write"][0][1] == route
-    if route == "kitty":  # pinned to the recording's pane, which needed the focus
-        assert [e for e in order if e[0] == "write"][0][3] == (window, "unix:@kitty", 7)
-    assert [e for e in order if e[0] == "focus"] == (
-        [("focus", window)] if focused else []
-    )
+    # Since #181 the focus is never taken back: a route that needs it (keys,
+    # kitty's focused pane) writes nothing; Emacs, found by its server, does.
+    assert [e for e in order if e[0] == "focus"] == []
+    writes = [e for e in order if e[0] == "write"]
+    if focused:
+        assert writes == []
+    else:
+        assert writes[0][1] == route
 
 
 def test_api_overrides_an_unusable_api_url(monkeypatch):

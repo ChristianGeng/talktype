@@ -571,8 +571,8 @@ loads neither pynput, sounddevice nor X11
   `write` hands `_hint` to the first write only when typing was asked for
   (`_typing_asked`) or the hint is `emacs`; without typing, a tail-only
   update's non-Emacs hint is not taken (that route is chosen at the first
-  write, after the refocus), and a tail-only update still pins no kitty
-  window before the refocus.
+  write, after the focus check), and a tail-only update still pins no
+  kitty window before the focus check.
   Interims arriving before the decision type nothing until it is made;
   then `_typing_decision` writes `Transcript.catch_up()`, the agreed
   words of the last two interims (`turn_before`, `turn_prev`), at once.
@@ -705,7 +705,7 @@ interim result (with held words, through `Stream.preview`) the same way:
 `_handle` queues a message's text and tail as one `_Update` for its paste
 thread, which writes what queued up in one call with the last tail; a
 tail-only update before the route is known chooses it only if it is emacs
-(else no kitty window is pinned before the refocus after the stop), and
+(else no kitty window is pinned before the focus check after the stop), and
 `_fail` clears the tail. `ElevenLabsRealtimeSession` inherits this for
 ElevenLabs' partial transcripts. `NemotronSession`, the other
 cloud sessions and the other routes never get one.
@@ -737,6 +737,17 @@ and is taken over (and writes) in any case. A paste whose copy fails
 reschedules the restore it took over; one that restores nothing
 (`stream_output: paste` chunks) leaves it alone. `tests/conftest.py`
 resets it per test.
+
+A streamed dictation never activates a window (#181): `stream_write()`
+checks `focus_left()` before typing, a streamed paste goes through
+`paste_text(..., focus=False)` (no `windowactivate`; `send_paste_keys()`
+checks the focus just before Ctrl+V), and the first write after the stop
+calls `require_focus()` (formerly #92's refocus), which only raises
+`FocusLeft`. `write()` and `_write` turn `FocusLeft` into route "none",
+the `⚠️ FOCUS` status (`focus_moved_detail()`, naming the re-paste key)
+and the text in the history. Emacs and pinned kitty routes need no
+focus; choosing a route in kitty (pinning) does. The non-streamed final
+paste, the re-paste and the retry keys still activate their window.
 
 Every xdotool and xprop call goes through `x_output()` / `x_run()`, with
 `X_TIMEOUT_S` (#117). Running out raises `XTimeout`, which the window

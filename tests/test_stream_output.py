@@ -33,6 +33,8 @@ def recorded(monkeypatch):
     monkeypatch.setattr(t.subprocess, "run", run)
     monkeypatch.setattr(t, "paste_text", lambda text, **kw: pastes.append(text))
     monkeypatch.setattr(t.pyperclip, "paste", lambda: clipboard_reads.append(1) or "")
+    # The recording's window still has the focus: keys go out (#181).
+    monkeypatch.setattr(t, "active_window", lambda: t.target_window)
     return runs, pastes, clipboard_reads
 
 

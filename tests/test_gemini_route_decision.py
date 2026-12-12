@@ -98,7 +98,7 @@ def test_a_tail_only_update_pins_no_kitty_window_and_decides_once(api, monkeypat
     calls = []
     pinned = []
     monkeypatch.setattr(t, "choose_route", lambda: calls.append(1) or "kitty")
-    monkeypatch.setattr(t, "refocus", lambda *a, **k: pinned.append(k))
+    monkeypatch.setattr(t, "require_focus", lambda *a, **k: pinned.append(k))
     session = t.GeminiRealtimeSession()
     api.conn.at_end = []
     api.conn.push(sinterim("a"))  # one interim: nothing is stable, so no text is queued
