@@ -90,7 +90,9 @@ def test_stable_interim_words_are_typed_before_the_final(api):
     wait_for(lambda: typed(api) == " front left")  # before any final
     api.conn.push(final("front left rear center"), GENERATION_COMPLETE, ACTIVITY_END)
     wait_for(lambda: typed(api) == " front left rear center")
-    api.conn.at_end = [final("again"), TURN]  # the last turn, after the end
+    api.conn.push(interim("again"))  # the last turn began before the stop
+    wait_for(lambda: session._transcript.last_interim == "again")
+    api.conn.at_end = [final("again"), TURN]  # its end, after the stream end
     t.transcribe_and_paste(LOUD, session)
     assert typed(api) == " front left rear center again"  # no word twice
     assert not session.uncertain_end and api.history.pending is None
@@ -186,6 +188,8 @@ def test_activity_end_before_the_final_loses_and_repeats_nothing(api, typing):
         wait_for(lambda: session._transcript.type_interim)
     api.conn.push(interim("a b"), interim("a b"), ACTIVITY_END, final("a b c"), GENERATION_COMPLETE)
     wait_for(lambda: typed(api).startswith(" a b"))  # the last word may be held back
+    api.conn.push(interim("d"))  # the last turn began before the stop
+    wait_for(lambda: session._transcript.last_interim == "d")
     api.conn.at_end = [final("d"), TURN]
     t.transcribe_and_paste(LOUD, session)
     assert typed(api) == " a b c d" and not session.uncertain_end
@@ -202,6 +206,8 @@ def test_a_turn_end_writes_the_words_its_final_left_out_before_the_next_turn(api
     api.conn.push(interim("a b c"), interim("a b c"), final("a"), GENERATION_COMPLETE, ACTIVITY_END,
                   interim("d"), final("d"), GENERATION_COMPLETE)
     wait_for(lambda: typed(api).startswith(" a b c"))  # turn 1's words before turn 2's
+    api.conn.push(interim("e"))  # the last turn began before the stop
+    wait_for(lambda: session._transcript.last_interim == "e")
     api.conn.at_end = [final("e"), TURN]
     t.transcribe_and_paste(LOUD, session)
     assert typed(api) == " a b c d e" and not session.uncertain_end

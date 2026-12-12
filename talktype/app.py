@@ -3695,6 +3695,7 @@ class RealtimeSession:
                     if self.failure is not None:
                         return
                     self._transcript.committing()
+                    self._changed.notify_all()  # a complete last turn answers at once
                 conn.send(self._last())
                 self._last_sent()
         except realtime.RealtimeError as e:

@@ -54,8 +54,9 @@ def test_the_interim_of_the_last_turn_completes_what_the_final_left_out():
     tr = g.Transcript()
     for event in (interim("front"), final("front"), GENERATION_COMPLETE):
         tr.handle(event)
+    tr.handle(interim("rear"))  # the next turn began before the stop
     tr.committing()
-    for event in (interim("rear"), interim("rear center"), final("rear"), GENERATION_COMPLETE):
+    for event in (interim("rear center"), final("rear"), GENERATION_COMPLETE):
         tr.handle(event)
     assert tr.flush() == " center" and not tr.uncertain
 

@@ -101,6 +101,8 @@ def test_final_pieces_are_written_while_you_speak(api):
     add_audio()
     api.conn.push(interim("Hello"), final("Hello world."), TURN)
     wait_for(lambda: typed(api) == " Hello world.")  # before the stop
+    api.conn.push(interim("Bye"))  # the next turn began before the stop
+    wait_for(lambda: session._transcript.last_interim == "Bye")
     api.conn.at_end = [final("Bye."), TURN]
     t.transcribe_and_paste(LOUD, session)
     assert typed(api) == " Hello world. Bye."
@@ -620,6 +622,7 @@ def test_finals_from_two_turns_are_completed_once(api):
     # #175: the interim restarts in the next turn, it is compared with that
     # turn's finals only
     api.conn.push(*cumulative("This is the end of it"))
+    wait_for(lambda: session._transcript.last_interim == "This is the end of it")
     api.conn.at_end = [final("This is"), TURN]
     session.finish()
     assert typed(api) == " front left This is the end of it"

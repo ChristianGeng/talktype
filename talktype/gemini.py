@@ -265,6 +265,9 @@ class Transcript:
     turn_prev: list = field(default_factory=list)
     typed_ahead: bool = False  # interim words were typed in this turn
     turn_bad: bool = False  # a final contradicted typed words: nothing more this turn
+    # The latest thing heard was a turn's end, after text: nothing is in
+    # flight, so the stream's end needs no wait (#177).
+    turn_ended: bool = False
 
     def feed(self, event: dict) -> list[tuple[str, bool]]:
         if self.final_commit == "answered":
@@ -281,6 +284,7 @@ class Transcript:
         if interim is not None:
             self.interim = interim.strip()
             if self.interim:
+                self.turn_ended = False
                 self.last_interim = self.interim
                 out.extend(self._type_stable(self.interim))
             if self.interim and self.final_commit in ("sent", "settling"):
@@ -295,12 +299,13 @@ class Transcript:
                 self.settled_at = self._now()
                 self.heard_after_end = self.heard_after_end or bool(final.strip())
             if final.strip():
+                self.turn_ended = False
                 self.finals.append(final.strip())
                 self.turn_finals.append(final.strip())
                 piece = self._final_piece(final.strip())
                 if piece:
                     out.append((" " + piece, False))
-                if completion([self.last_interim], " ".join(self.turn_finals)) is not None:
+                if _continues([self.last_interim], " ".join(self.turn_finals)) is not None:
                     # An older, shorter hypothesis than the finals: stale.
                     self.last_interim = ""
         if content.get("turnComplete") or content.get("generationComplete"):
@@ -348,6 +353,7 @@ class Transcript:
                 out.append((" " + rest, False))
             self.turn_finals, self.turn_words, self.turn_prev = [], [], []
             self.last_interim, self.typed_ahead, self.turn_bad = "", False, False
+            self.turn_ended = bool(self.finals)
         out.append(("", True))
         return out
 
@@ -400,11 +406,9 @@ class Transcript:
             return piece
         whole = " ".join(self.turn_finals)
         rest = completion(self.turn_words, whole)
-        if rest is not None:
+        if rest is not None:  # "" when the final stops short of what was typed
             self.turn_words.extend(rest.split())
             return rest
-        if completion(whole.split(), " ".join(self.turn_words)) is not None:
-            return ""  # the final stops short of what was typed: later text decides
         self.turn_bad = True
         self.uncertain = True
         self._log(
@@ -423,6 +427,10 @@ class Transcript:
         if self.final_commit == "no":
             self.final_commit = "sent"
             self.sent_at = self._now()
+            if self.turn_ended:
+                # The last turn is complete and nothing came after its end:
+                # the server has nothing more to say, so no wait (#177).
+                self.final_commit = "answered"
 
     def end_sent(self):
         """The end of the stream has been sent (the send may have blocked):
@@ -486,9 +494,19 @@ def _word(word: str) -> str:
 
 def completion(finals: list, interim: str) -> str | None:
     """The part of `interim` after the words of `finals` ("" if nothing
-    follows), None if the interim's words don't start with the finals'
-    words, compared word by word without case and punctuation. Without
-    interim text nothing is known to be missing: ""."""
+    follows), None if a word differs, compared word by word without case
+    and punctuation. An interim that runs out before the finals' words do
+    lags behind them (#177): nothing is missing, "". Without interim text
+    nothing is known to be missing: ""."""
+    rest = _continues(finals, interim)
+    if rest is None and _continues([interim], " ".join(finals)) is not None:
+        return ""
+    return rest
+
+
+def _continues(finals: list, interim: str) -> str | None:
+    """`completion` for an interim that must hold all of the finals' words:
+    None if it runs out first or a word differs."""
     heard = interim.split()
     i = 0
     for word in " ".join(finals).split():
