@@ -3524,7 +3524,7 @@ class StreamingSession:
             self.error_beeped = True
         elif self.route != "none":
             self.wrote_any = True
-            if hasattr(self, "_times"):  # a cloud session's timing line (#189)
+            if getattr(self, "_times", None) is not None:  # only the cloud sessions time it (#189)
                 self._mark("first written")
             self.written = getattr(self, "written", "") + text
             route = self.route
@@ -3698,7 +3698,9 @@ class RealtimeSession:
 
     ENGINE = "openai-realtime"
     RATE = realtime.RATE  # the API's sample rate
-    SETUP_ANSWER = False  # the session waits for the server's answer to its setup
+    # Where the session waits for the server's answer before sending audio:
+    # None, "ready" (_ready, before the setup) or "setup" (_setup).
+    SETUP_ANSWER: str | None = None
 
     def __init__(self):
         # Where the time goes (#189): seconds after the record key per step.
@@ -3756,11 +3758,13 @@ class RealtimeSession:
                     return
                 self._conn = conn
             self._ready(conn)
+            if self.SETUP_ANSWER == "ready":
+                self._mark("setup answered")
             setup = self._setup()
+            if self.SETUP_ANSWER == "setup":
+                self._mark("setup answered")
             if setup is not None:
                 conn.send(setup)
-            if self.SETUP_ANSWER:
-                self._mark("setup answered")
             self._receiver = threading.Thread(target=self._receive, daemon=True)
             self._receiver.start()
             while not self._stop.wait(REALTIME_SEND_S) and self.failure is None:
@@ -3937,10 +3941,17 @@ class RealtimeSession:
 
         Everything after the stop, the sending included, shares one deadline:
         a stalled network ends in a failure, not in a TalkType that stays busy.
+        The timing line (#189) is logged however it ends, an exception too.
         """
+        self._mark("stop")
+        try:
+            return self._finish()
+        finally:
+            log_stream_safely(self._timing_line())  # never fails the dictation
+
+    def _finish(self) -> str:
         started = time.monotonic()
         deadline = started + REALTIME_FINISH_S
-        self._mark("stop")
         self._stop.set()
         # Words from now on go to the recording's window, also if the focus
         # moved since the stop (#92).
@@ -3977,7 +3988,6 @@ class RealtimeSession:
         took = time.monotonic() - started
         if took > SLOW_WRITE_S:
             log_stream(f"slow finish: {took:.2f} s after the release")
-        log_stream_safely(self._timing_line())  # never fails the dictation
         return self.text.strip()
 
     _emit = NemotronSession._emit
@@ -4005,7 +4015,7 @@ class MistralRealtimeSession(RealtimeSession):
     """
 
     ENGINE = "mistral-realtime"
-    SETUP_ANSWER = True  # session.created (_ready)
+    SETUP_ANSWER = "ready"  # session.created
     RATE = mistral_realtime.RATE
 
     def __init__(self):
@@ -4349,7 +4359,7 @@ class GeminiRealtimeSession(ElevenLabsRealtimeSession):
     """
 
     ENGINE = "gemini-realtime"
-    SETUP_ANSWER = True  # setupComplete (_setup)
+    SETUP_ANSWER = "setup"  # setupComplete
     RATE = gemini.RATE
 
     _typing_asked = False  # the route for typing interim words was asked for (#175)

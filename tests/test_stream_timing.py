@@ -211,3 +211,52 @@ def test_the_setup_answer_is_timed_where_there_is_one(api, clock, lines, monkeyp
         "timing gemini-realtime: key 0 ms, connected 0 ms, setup answered 390 ms,"
     )
     assert KEY not in line and "key=" not in line
+
+
+@pytest.mark.parametrize(
+    "session, where",
+    [
+        ("RealtimeSession", None),
+        ("DeepgramRealtimeSession", None),
+        ("ElevenLabsRealtimeSession", None),
+        ("MistralRealtimeSession", "ready"),  # session.created, before the setup
+        ("GeminiRealtimeSession", "setup"),  # setupComplete
+    ],
+)
+def test_which_engines_wait_for_a_setup_answer(session, where):
+    assert getattr(t, session).SETUP_ANSWER == where
+
+
+def test_a_setup_answer_is_shown_only_where_one_came(api, clock, lines):
+    session = t.RealtimeSession()  # OpenAI: no answer to wait for
+    api.conn.at_commit = [EMPTY_COMMIT]
+    session.finish()
+    assert "setup answered –" in timing(lines)
+
+
+def test_the_backlog_is_in_seconds_of_audio_at_any_api_rate(api, clock, lines, monkeypatch):
+    """OpenAI gets 24 kHz: the resampled audio is counted at the API's rate."""
+    gate = gated_connect(monkeypatch, api)
+    session = t.RealtimeSession()
+    assert session.RATE == 24000
+    add_audio(0.5)
+    add_audio(0.5)
+    gate.set()
+    wait_for(lambda: any(e["type"] == "input_audio_buffer.append" for e in api.conn.sent))
+    api.conn.at_commit = [EMPTY_COMMIT]
+    session.finish()
+    assert "(backlog 1.0 s)" in timing(lines)
+
+
+def test_the_line_comes_also_when_finish_raises(api, clock, lines, monkeypatch):
+    session = t.RealtimeSession()
+    api.conn.at_commit = [EMPTY_COMMIT]
+
+    def broken():
+        raise RuntimeError("a bug in the flush")
+
+    monkeypatch.setattr(session._transcript, "flush", broken)
+    with pytest.raises(RuntimeError):
+        session.finish()
+    assert timing(lines).startswith("timing openai-realtime:")
+

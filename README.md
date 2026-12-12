@@ -2526,16 +2526,17 @@ Sound settings.
 
 ### Cloud streaming: where the time goes
 
-Every dictation with a cloud stream engine (`openai-realtime`,
+A dictation with a cloud stream engine (`openai-realtime`,
 `mistral-realtime`, `deepgram-realtime`, `elevenlabs-realtime`,
-`gemini-realtime`) ends with one log line, in milliseconds after the
-record key:
+`gemini-realtime`) logs one line when it finishes (also after a failure),
+in milliseconds after the record key:
 
 ```
-[stream] timing deepgram-realtime: key 0 ms, connected 812 ms, setup answered –, first audio sent 815 ms (backlog 0.6 s), first text 1930 ms, first written 1950 ms, stop 5200 ms, last text 5420 ms, answered 5430 ms
+[stream] timing deepgram-realtime: key 2 ms, connected 812 ms, setup answered –, first audio sent 815 ms (backlog 0.6 s), first text 1930 ms, first written 1950 ms, stop 5200 ms, last text 5420 ms, answered 5430 ms
 ```
 
-`key` is the API key at hand (0 once it is read: it stays in memory),
+`key` is the API key at hand (a few ms once it is read, since it stays in
+memory; the first dictation after a start includes `api_key_command`),
 `connected` the WebSocket open, `setup answered` the server's answer to
 the setup where the engine waits for one (Mistral's `session.created`,
 Gemini's `setupComplete`; `–` for the others), `first audio sent` the
@@ -2543,7 +2544,9 @@ first audio out and how much of it was recorded while connecting
 (`backlog`: nothing is lost, it goes out at once), `first text` the
 first words the server sent (an interim result too), `first written` the
 first words in the window, `stop` the record key again, `last text` the
-last words and `answered` the end of the wait for them. A step that
+last final words (not an interim result, so it may be earlier than the
+last words shown in Emacs' tail) and `answered` the end of the wait for
+them. A step that
 didn't happen shows `–`; the line ends with `failed` after a failure, or
 `failed before connecting`. It holds no text, no key and no URL. Read it
 with `journalctl --user -u talktype | grep timing`: if `connected` comes
