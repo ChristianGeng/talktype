@@ -474,7 +474,20 @@ loads neither pynput, sounddevice nor X11
   `xdotool keyup <keycode>`, except those another keyboard has down too
   (`held_keys()`: the user still holds them; `--clearmodifiers` pressed
   them back on XTEST). xinput and xmodmap are optional (`XINPUT`,
-  `XMODMAP`).
+  `XMODMAP`). Before the keys go out (#194), `ready_for_keys(focus)`
+  runs `wait_for_modifiers()`, then activates `target_window` (the final,
+  re-paste and retry paste) or raises `FocusLeft` if the focus moved (a
+  streamed chunk, #181); it is the one choke point of `stream_write`'s
+  type route, `paste_into_terminal`, `send_paste_keys` and `paste_now`'s
+  typing. `held_modifiers()` (`held_keys()` through `modifiers.stuck`) is
+  polled every `MODIFIER_WAIT_S` by `modifier_clock` (tests set both); at
+  `MODIFIER_WAIT_MAX_S` one `[keys]` line and `FocusLeft`, which the
+  sessions stop on and the final, re-paste and retry paths report as
+  `⚠️ FOCUS` (`report_unpasted`), the text kept in the history; the
+  status names the held key (`focus_moved_detail(str(error))`). A
+  modifier bound as one of TalkType's own keys (`own_keysyms()`, the
+  `HOTKEY_OPTIONS`) is not waited for. The re-paste key's wait runs on the
+  key listener, as its paste does. Without xinput nothing waits.
 - **`talktype/parakeet.py`** — NVIDIA Parakeet TDT through onnx-asr (extra
   `parakeet`); re-transcribes the recording on each streaming pass.
 - **`talktype/nemotron.py`** — NVIDIA Nemotron streaming through onnxruntime-genai
@@ -820,7 +833,8 @@ resets it per test.
 A streamed dictation never activates a window (#181): `stream_write()`
 checks `focus_left()` before typing, a streamed paste goes through
 `paste_text(..., focus=False)` (no `windowactivate`; `send_paste_keys()`
-checks the focus just before Ctrl+V), and the first write after the stop
+checks the focus just before Ctrl+V), both through `ready_for_keys()`,
+after the #194 wait for held modifiers, and the first write after the stop
 calls `require_focus()` (formerly #92's refocus), which only raises
 `FocusLeft`. `write()` and `_write` turn `FocusLeft` into route "none",
 the `⚠️ FOCUS` status (`focus_moved_detail()`, naming the re-paste key)
