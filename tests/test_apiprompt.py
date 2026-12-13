@@ -2,6 +2,8 @@
 
 from talktype import apiprompt
 
+CLEAN = "Technisches Diktat, saubere Zeichensetzung, ohne Füllwörter."
+
 OPENAI = "https://api.openai.com/v1/audio/transcriptions"
 MISTRAL = "https://api.mistral.ai/v1/audio/transcriptions"
 OPENROUTER = "https://openrouter.ai/api/v1/audio/transcriptions"
@@ -104,7 +106,6 @@ def test_the_form_for_mistral_carries_context_bias():
 
 # --- text.prompt (#192) ---
 
-CLEAN = "Technisches Diktat, saubere Zeichensetzung, ohne Füllwörter."
 
 
 def test_a_prompt_alone_is_sent_as_the_prompt():
@@ -159,3 +160,31 @@ def test_the_form_carries_the_prompt():
         "response_format": "json",
         "prompt": CLEAN,
     }
+
+
+def test_a_cut_on_a_word_boundary_keeps_the_first_word():
+    # The 600 characters kept start right after a space: "abcd" is whole.
+    words = ["abcd"] * 120  # 120 * 5 - 1 = 599 characters
+    prompt = "x" * 10 + " " + " ".join(words)
+    assert len(prompt) == 610
+    assert prompt[-apiprompt.PROMPT_CHARS] == " "  # the cut falls on a word boundary
+    assert apiprompt.clipped(prompt) == " ".join(words)
+
+
+def test_a_word_longer_than_the_budget_keeps_its_end():
+    prompt = "y" * (apiprompt.PROMPT_CHARS + 50)
+    assert apiprompt.clipped(prompt) == "y" * apiprompt.PROMPT_CHARS
+
+
+def test_a_transcript_that_is_a_run_of_the_prompt_echoes_it():
+    assert apiprompt.echoes("Saubere Zeichensetzung, ohne", CLEAN)
+    assert apiprompt.echoes(CLEAN, CLEAN)
+    assert apiprompt.echoes("technisches diktat", CLEAN)
+
+
+def test_speech_that_is_not_the_prompt_does_not_echo_it():
+    assert not apiprompt.echoes("ohne", CLEAN)  # one word may be said
+    assert not apiprompt.echoes("Diktat ohne Füllwörter", CLEAN)  # not a run
+    assert not apiprompt.echoes("Hallo Welt", CLEAN)
+    assert not apiprompt.echoes("Technisches Diktat", None)
+    assert not apiprompt.echoes("", CLEAN)

@@ -1952,7 +1952,10 @@ def api_prompt() -> str | None:
 def whisper_prompt() -> str | None:
     """text.prompt as local Whisper's initial_prompt: its end, as the API
     gets it (faster-whisper keeps the last 223 tokens of it beside the
-    hotwords, engines.WHISPER_HISTORY_TOKENS)."""
+    hotwords, engines.WHISPER_HISTORY_TOKENS). Not for streaming passes:
+    their words are typed with no hallucination check, and Whisper may
+    return the prompt as the text of a pause; made_up() drops an echo
+    after the stop."""
     return apiprompt.clipped(api_prompt()) or None
 
 
@@ -2171,9 +2174,10 @@ def api_hosted() -> bool:
 def made_up(text: str, hosted: bool) -> bool:
     """Whether `text` is likely a "Thank you." Whisper made up: a hosted
     provider's answer is what was said; Whisper's, local or behind an API,
-    goes through the hallucination check (#155). The stop, the retry key
-    and the API after a stream engine heard no words all use this rule."""
-    return not hosted and is_hallucination(text)
+    goes through the hallucination check (#155), and so does text.prompt
+    echoed back (#192). The stop, the retry key and the API after a stream
+    engine heard no words all use this rule."""
+    return not hosted and (is_hallucination(text) or apiprompt.echoes(text, api_prompt()))
 
 
 def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = None) -> Transcript:
@@ -3387,7 +3391,7 @@ def transcribe_partial(audio: np.ndarray) -> tuple[list[str], list[float] | None
     global stream_language
     segments, info = whisper_model.transcribe(
         audio.astype(np.float32), language=whisper_language(), beam_size=1, word_timestamps=True,
-        hotwords=hotwords, initial_prompt=whisper_prompt(),
+        hotwords=hotwords,  # no initial_prompt: a pass is typed unchecked (#192)
     )
     if not config.language:
         stream_language = info.language

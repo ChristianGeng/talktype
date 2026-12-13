@@ -528,19 +528,23 @@ Where it goes:
 
 - **OpenAI Realtime** (`openai-realtime` with `gpt-4o-transcribe` or
   `gpt-4o-mini-transcribe`): as the session's `transcription.prompt`.
-  `gpt-realtime-whisper` takes no prompt and gets none.
+  `gpt-realtime-whisper` takes no prompt and gets none;
+  `gpt-live-transcribe` is assumed to take one (unverified), as it got
+  the vocabulary's prompt before.
 - **OpenAI, OpenRouter and other OpenAI-compatible APIs** (`mode: api`,
   `final_engine: api`, the retry key): as `prompt`.
-- **The Whisper API server** (`talktype.whisper_server`) and **local
-  Whisper** (final pass, retry, streaming passes): as faster-whisper's
-  `initial_prompt`.
+- **The Whisper API server** (`talktype.whisper_server`): as `prompt`,
+  which it passes to faster-whisper as `initial_prompt`. Another custom
+  server (`api_url` not in the OpenAI form) gets the `prompt` field too.
+- **Local Whisper**, final pass and retry: as `initial_prompt`. Not its
+  streaming passes, whose words are typed unchecked.
 - **Not sent** to Deepgram, ElevenLabs, Gemini, Mistral, Parakeet or
   Nemotron, which take term lists, not a prompt: use the
   [vocabulary](#vocabulary) for spellings and [`verbatim: false`](#verbatim)
   for filler words there.
 
-Whisper models read a prompt as the text spoken before and only its last
-224 tokens count. So with [`api_vocabulary`](#vocabulary) the request's
+Whisper models read a prompt as the text spoken before and only its end
+counts: about 224 tokens (OpenAI), 223 in faster-whisper. So with [`api_vocabulary`](#vocabulary) the request's
 `prompt` is the glossary first and the prompt last, within 600
 characters: the prompt is kept whole and the terms get the room left. A
 prompt longer than that is cut to its end, from a whole word. At
@@ -552,7 +556,10 @@ Risks:
 
 - With Whisper (local, the server, `whisper-1`) the prompt, or a piece
   of it, may come back as the transcript of a silent or near-silent
-  recording.
+  recording. After the stop and on the retry key, a transcript that is
+  only a run of two or more of the prompt's words is dropped like
+  Whisper's made-up "Thank you."; a dictation that says exactly that is
+  dropped too.
 - A prompt in one language pulls language detection towards it: a German
   prompt may make English speech be heard as German when no
   `transcription.language` is set. Set the language, and the prompt in

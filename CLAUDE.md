@@ -420,8 +420,10 @@ loads neither pynput, sounddevice nor X11
   within `PROMPT_CHARS`, stays whole and the terms get the room left;
   Mistral gets none. In the app `api_prompt()` is the text,
   `whisper_prompt()` the clipped one for every `whisper_model.transcribe`
-  (`initial_prompt`) and the custom server's `prompt` field
-  (`whisper_server.py` passes it on), `RealtimeSession._prompt` sends it
+  (`initial_prompt`) but the streaming pass (typed unchecked) and the
+  custom server's `prompt` field (`whisper_server.py` passes it on);
+  `made_up()` also drops a transcript that `echoes` the prompt (a run of
+  two or more of its words, Whisper's answer to near-silence); `RealtimeSession._prompt` sends it
   (`realtime.session_update` drops it for `gpt-realtime-whisper`), and
   `prompt_line()` is the `Prompt:` start-up line (lengths, never the
   text). `capabilities.Capability.takes_prompt` marks the engines that

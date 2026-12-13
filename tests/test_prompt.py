@@ -2,6 +2,7 @@
 one (OpenAI realtime and API, OpenAI-compatible APIs, the Whisper server,
 local Whisper), never to Deepgram, ElevenLabs, Gemini or Mistral."""
 
+import argparse
 import os
 import re
 import urllib.parse
@@ -147,12 +148,15 @@ def test_local_whisper_without_a_prompt_gets_none(whisper):  # noqa: F811
     assert whisper.calls[-1]["initial_prompt"] is None
 
 
-def test_every_whisper_call_in_the_code_passes_the_prompt():
+def test_every_whisper_call_but_the_streaming_pass_passes_the_prompt():
     source = Path(t.__file__).read_text(encoding="utf-8")
     calls = re.findall(r"whisper_model\.transcribe\((.*?)\n\s*\)", source, re.S)
     calls += re.findall(r"whisper_model\.transcribe\(([^\n]*)\)\n", source)
-    assert calls
-    for call in calls:
+    streaming = [c for c in calls if "word_timestamps=True" in c]
+    assert len(streaming) == 1 and "initial_prompt=" not in streaming[0]
+    others = [c for c in calls if c not in streaming]
+    assert len(others) >= 2
+    for call in others:
         assert "initial_prompt=whisper_prompt()" in call, call
 
 
@@ -243,3 +247,36 @@ def test_the_vocabulary_line_says_when_the_prompt_leaves_no_room(api, env):  # n
     env.config.prompt = "x" * apiprompt.PROMPT_CHARS
     line = t.api_vocabulary_line(env.config.api_url, ["ONNX"])
     assert line == "API vocabulary: none sent, text.prompt leaves no room for them"
+
+
+# --- the prompt never comes back as text (review of #193) ---
+
+
+def test_streaming_passes_get_no_prompt(whisper):  # noqa: F811
+    t.config.prompt = CLEAN
+    t.transcribe_partial(speech())
+    assert whisper.calls[-1].get("initial_prompt") is None
+
+
+def test_the_prompt_echoed_back_by_whisper_is_made_up(monkeypatch):
+    monkeypatch.setattr(t, "config", argparse.Namespace(prompt=CLEAN), raising=False)
+    assert t.made_up("Technisches Diktat, saubere Zeichensetzung.", hosted=False)
+    assert not t.made_up("Bitte das Diktat prüfen.", hosted=False)
+    # A hosted provider's answer is what was said (#155).
+    assert not t.made_up("Technisches Diktat, saubere Zeichensetzung.", hosted=True)
+
+
+def test_prompt_line_with_streaming_whisper_and_the_api(api, env, capsys):  # noqa: F811
+    env.config.prompt = CLEAN
+    env.config.api = None
+    env.config.stream = True
+    env.config.stream_engine = "whisper"
+    env.config.final_engine = "api"
+    assert t.prompt_line() == f"Prompt: {len(CLEAN)} characters to the API, Whisper"
+
+
+def test_realtime_line_with_a_prompt_and_no_terms(realtime_api):  # noqa: F811
+    realtime_api.env.config.prompt = CLEAN
+    line = t.realtime_vocabulary_line([])
+    assert line == "Realtime vocabulary: none sent, text.vocabulary is empty"
+    assert transcription(realtime_api)["prompt"] == CLEAN

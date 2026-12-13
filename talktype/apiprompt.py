@@ -17,6 +17,7 @@ Unverified against the live APIs: Mistral's `context_bias` (named so in its
 docs) and whether OpenRouter passes `prompt` on in a multipart request.
 """
 
+import re
 import urllib.parse
 
 # whisper-1 reads only the last 224 tokens of its prompt; at about four
@@ -74,9 +75,28 @@ def clipped(prompt: str | None) -> str:
     if len(prompt) <= PROMPT_CHARS:
         return prompt
     tail = prompt[-PROMPT_CHARS:]
-    if not prompt[-PROMPT_CHARS - 1].isspace():
-        tail = tail.split(None, 1)[1] if len(tail.split(None, 1)) > 1 else ""
-    return tail.strip()
+    cut_mid_word = not (prompt[-PROMPT_CHARS - 1].isspace() or tail[0].isspace())
+    parts = tail.split(None, 1)
+    if cut_mid_word and len(parts) > 1:  # drop the cut word's end
+        tail = parts[1]
+    return tail.strip()  # one word longer than the budget keeps its end
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"\w+", text.lower())
+
+
+def echoes(text: str, prompt: str | None) -> bool:
+    """Whether `text` is the prompt, or a run of two or more of its words in
+    order (case and punctuation aside): Whisper returns its prompt as the
+    transcript of near-silence. One word alone may have been said."""
+    said, given = _words(text), _words(prompt or "")
+    if not said or not given:
+        return False
+    if said == given:
+        return True
+    n = len(said)
+    return n >= 2 and any(given[i : i + n] == said for i in range(len(given) - n + 1))
 
 
 def is_mistral(url: str) -> bool:

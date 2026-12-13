@@ -61,7 +61,9 @@ def session_update(
             transcription["languages"] = [language]  # these take a list, not `language`
         else:
             transcription["language"] = language
-    if prompt and model != "gpt-realtime-whisper":  # it takes no prompt
+    # gpt-realtime-whisper takes no prompt; the others, gpt-live-transcribe
+    # included (unverified), are assumed to, as the vocabulary was before #192.
+    if prompt and model != "gpt-realtime-whisper":
         transcription["prompt"] = prompt
     return {
         "type": "session.update",
