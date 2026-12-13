@@ -711,8 +711,12 @@ In the repository root:
   `talktype-mode` (#183, global, off by default) puts
   `talktype--status-element` into `global-mode-string`:
   `talktype--status-text` builds ` TT:PROFILE/LANGUAGE` or ` TT:off` from
-  the cache (`talktype--status-listing`, `talktype--service-state`) and
-  never runs a process; `talktype--status-run` runs
+  the cache (`talktype--status-listing`, `talktype--service-state`, read
+  once per redisplay by `talktype--status-parts`) and never runs a
+  process; `talktype--status-short` shortens the name by
+  `talktype-status-abbreviations` (#196; the full name if the rules
+  leave nothing or fail), and the tooltip, `talktype--status-help`,
+  names the whole path; `talktype--status-run` runs
   `talktype-profile --json` and `talktype-service-command` asynchronously,
   one each at a time (asked again while running: once more after it),
   on a `file-notify` watch of `talktype-config-directory`
