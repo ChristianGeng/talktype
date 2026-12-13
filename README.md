@@ -2182,18 +2182,7 @@ shows TalkType in the mode line: ` TT:Gem/de` (the active
 profile's name, shortened, and the dictation language, `auto` when the
 engine detects it), ` TT:off` while TalkType's service is not running,
 ` TT:?` until it has been read. The tooltip names the whole profile
-(`api/gemini-live`). `talktype-status-abbreviations` shortens the name:
-regexps and replacements applied in order, by default `-live` dropped,
-`-after-stop` as `·stop`, and `11L`, `DG`, `Gem`, `Mis`, `OAI`, `Nem`,
-`Pk` for the vendors and engines (`api/elevenlabs-live` is ` TT:11L/de`,
-`mixed/nemotron-openai` ` TT:Nem-OAI/de`). A replacement may be an
-icon; nil shows the full names:
-
-```elisp
-(setq talktype-status-abbreviations nil)
-```
-
- mouse-1 on it opens `M-x daemons` if installed,
+(`api/gemini-live`). mouse-1 on the lighter opens `M-x daemons` if installed,
 where the service is started and stopped; the mode itself never starts
 or stops it. It reads `talktype-profile --json` in the background when
 `language.yaml`, `profile.yaml` or `config.yaml` in
@@ -2209,6 +2198,22 @@ your choice (`p` profile, `l` language, `t` toggle language, `u` usage,
 
 ```elisp
 (define-key talktype-mode-map (kbd "C-c t") talktype-command-map)
+```
+
+`talktype-status-abbreviations` shortens the profile's name in the
+lighter: regexps and their replacements, applied in order to the last
+part of the profile's path, each to what the rules before it left. By
+default `-live` is dropped, `-after-stop` becomes `·stop`, and the
+vendors and engines become `11L`, `DG`, `Gem`, `Mis`, `OAI`, `Nem` and
+`Pk`, also inside other names (`my-openai-proxy` shows as
+`my-OAI-proxy`): `api/elevenlabs-live` is ` TT:11L/de`,
+`mixed/nemotron-openai` ` TT:Nem-OAI/de`. A replacement may be an
+icon. A name the rules leave empty, or a rule that isn't a valid
+regexp, shows the full name; without a profile the lighter says
+`none`. nil shows the full names:
+
+```elisp
+(setq talktype-status-abbreviations nil)
 ```
 
 An init file shared with machines without TalkType (a server without X,

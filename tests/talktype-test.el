@@ -1545,3 +1545,46 @@ stub: no test reads the user's files or asks the real systemd."
     (should (string-match-p
              "not running"
              (get-text-property 1 'help-echo (talktype--status-lighter))))))
+
+(ert-deftest talktype-test-status-bad-abbreviation-shows-the-full-name ()
+  ;; A value set with setq, not Customize: never an error at redisplay.
+  (let ((talktype-status-abbreviations '(("[" . "x"))))
+    (should (equal (talktype-test--lighter-for "api/gemini-live")
+                   " TT:gemini-live/de")))
+  (let ((talktype-status-abbreviations '(("gemini" . nil))))
+    (should (equal (talktype-test--lighter-for "api/gemini-live")
+                   " TT:gemini-live/de")))
+  (let ((talktype-status-abbreviations 'not-a-list))
+    (should (equal (talktype-test--lighter-for "api/gemini-live")
+                   " TT:gemini-live/de"))))
+
+(ert-deftest talktype-test-status-abbreviations-apply-in-order ()
+  (let ((talktype-status-abbreviations
+         (reverse (default-value 'talktype-status-abbreviations))))
+    ;; openai first, then "-after-stop\\'" still matches the end.
+    (should (equal (talktype-test--lighter-for "api/openai-after-stop")
+                   " TT:OAI·stop/de")))
+  (let ((talktype-status-abbreviations '(("-live\\'" . "") ("gemini-live" . "G"))))
+    ;; The first rule already took "-live": the second finds nothing.
+    (should (equal (talktype-test--lighter-for "api/gemini-live")
+                   " TT:gemini/de"))))
+
+(ert-deftest talktype-test-status-default-rules-leaving-nothing ()
+  (should (equal (talktype-test--lighter-for "-live") " TT:-live/de"))
+  (should (equal (talktype-test--lighter-for "openai") " TT:OAI/de")))
+
+(ert-deftest talktype-test-status-no-profile-is-never-abbreviated ()
+  (talktype-test--status
+    (let ((talktype-status-abbreviations '(("\\`.*\\'" . "✦"))))
+      (talktype--status-take-listing talktype-test--listing 0)
+      (should (equal (talktype--status-text) " TT:✦/de"))
+      (talktype--status-take-listing
+       "{\"active\": null, \"state\": \"none\", \"language\": {\"language\": \"de\"}}" 0)
+      (should (equal (talktype--status-text) " TT:none/de"))
+      (should (equal (get-text-property 1 'help-echo (talktype--status-lighter))
+                     "TalkType: no profile, language de; mouse-1: the services")))))
+
+(ert-deftest talktype-test-status-tooltip-before-anything-is-read ()
+  (talktype-test--status
+    (should (equal (get-text-property 1 'help-echo (talktype--status-lighter))
+                   "TalkType: profile and language not read yet; mouse-1: the services"))))

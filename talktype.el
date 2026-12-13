@@ -803,7 +803,9 @@ config.yaml reads the profile and language again."
     ("parakeet" . "Pk"))
   "How `talktype-mode' shortens the profile's name in the mode line.
 An alist of (REGEXP . REPLACEMENT), applied in order with
-`replace-regexp-in-string' to the last part of the profile's path:
+`replace-regexp-in-string' to the last part of the profile's path, each
+rule to what the rules before it left; unanchored regexps match inside
+names too (my-openai-proxy shows as my-OAI-proxy):
 api/elevenlabs-live shows as \" TT:11L/de\".  A replacement may be an
 icon, such as a Nerd Font glyph.  nil shows the full names; a name the
 abbreviations leave empty is shown in full.  The tooltip always names
@@ -814,7 +816,7 @@ the whole profile path."
 
 (defun talktype--status-parts ()
   "The status from what was read last: `off', nil, or (PROFILE LANGUAGE).
-PROFILE is the active profile's path, \"none\" without one."
+PROFILE is the active profile's path, nil without one."
   (let ((service talktype--service-state)
         (listing talktype--status-listing))
     (cond
@@ -824,38 +826,45 @@ PROFILE is the active profile's path, \"none\" without one."
       (let ((state (alist-get 'state listing))
             (active (alist-get 'active listing))
             (info (alist-get 'language listing)))
-        (list (if (or (null active) (member state '("none" "missing")))
-                  "none"
+        (list (unless (or (null active) (member state '("none" "missing")))
                 active)
               (cond ((alist-get 'error info) "?")
                     ((alist-get 'language info))
                     (t "auto"))))))))
 
 (defun talktype--status-short (profile)
-  "PROFILE's name as the mode line shows it, by `talktype-status-abbreviations'."
-  (let* ((name (file-name-nondirectory profile))
-         (short name))
-    (pcase-dolist (`(,regexp . ,replacement) talktype-status-abbreviations)
-      (setq short (replace-regexp-in-string regexp replacement short t t)))
-    (if (string-empty-p short) name short)))
+  "PROFILE's name as the mode line shows it, by `talktype-status-abbreviations'.
+The full name if the rules leave nothing or can't be applied: the mode
+line calls this at every redisplay, where an error would repeat."
+  (let ((name (file-name-nondirectory profile)))
+    (condition-case nil
+        (let ((short name))
+          (pcase-dolist (`(,regexp . ,replacement) talktype-status-abbreviations)
+            (setq short (replace-regexp-in-string regexp replacement short t t)))
+          (if (string-empty-p short) name short))
+      (error name))))
 
-(defun talktype--status-text ()
+(defun talktype--status-text (&optional parts)
   "The status as the mode line shows it, from what was read last.
-Never runs a process: the mode line asks for it at every redisplay."
-  (pcase (talktype--status-parts)
+PARTS is `talktype--status-parts', read if not given.  Never runs a
+process: the mode line asks for it at every redisplay."
+  (pcase (or parts (talktype--status-parts))
     ('off " TT:off")
     ('nil " TT:?")
     (`(,profile ,language)
-     (format " TT:%s/%s" (talktype--status-short profile) language))))
+     (format " TT:%s/%s"
+             (if profile (talktype--status-short profile) "none")
+             language))))
 
-(defun talktype--status-help ()
-  "The tooltip of the status: the whole profile path and the language."
-  (pcase (talktype--status-parts)
+(defun talktype--status-help (&optional parts)
+  "The tooltip of the status: the whole profile path and the language.
+PARTS as for `talktype--status-text'."
+  (pcase (or parts (talktype--status-parts))
     ('off "TalkType: not running; mouse-1: the services")
     ('nil "TalkType: profile and language not read yet; mouse-1: the services")
     (`(,profile ,language)
      (format "TalkType: %s, language %s; mouse-1: the services"
-             profile language))))
+             (or profile "no profile") language))))
 
 (defvar talktype--status-mouse-map
   (let ((map (make-sparse-keymap)))
@@ -865,10 +874,11 @@ Never runs a process: the mode line asks for it at every redisplay."
 
 (defun talktype--status-lighter ()
   "The status for the mode line, clickable."
-  (propertize (talktype--status-text)
-              'help-echo (talktype--status-help)
-              'mouse-face 'mode-line-highlight
-              'local-map talktype--status-mouse-map))
+  (let ((parts (talktype--status-parts)))
+    (propertize (talktype--status-text parts)
+                'help-echo (talktype--status-help parts)
+                'mouse-face 'mode-line-highlight
+                'local-map talktype--status-mouse-map)))
 
 (defun talktype-status-click ()
   "Show the user's services (`daemons'), where TalkType's is started and stopped."
