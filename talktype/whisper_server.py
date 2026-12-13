@@ -233,6 +233,7 @@ async def transcribe(
     file: UploadFile = File(...),
     language: str = Form(None),
     model: str = Form(None),
+    prompt: str = Form(None),
 ):
     """
     Transcribe an audio file.
@@ -240,6 +241,7 @@ async def transcribe(
     - **file**: Audio file (WAV, MP3, etc.)
     - **language**: Language code (e.g., "en", "es"). Auto-detect if not specified.
     - **model**: Model to use. Uses default if not specified.
+    - **prompt**: Whisper's initial_prompt (TalkType's text.prompt, #192).
 
     Returns:
     - **text**: Transcribed text
@@ -291,6 +293,7 @@ async def transcribe(
                 segments, info = whisper.transcribe(
                     tmp.name,
                     language=language,
+                    initial_prompt=prompt or None,
                     vad_filter=True,
                     vad_parameters={
                         "min_silence_duration_ms": 500,
@@ -298,7 +301,9 @@ async def transcribe(
                     },
                 )
             else:
-                segments, info = whisper.transcribe(tmp.name, language=language)
+                segments, info = whisper.transcribe(
+                    tmp.name, language=language, initial_prompt=prompt or None
+                )
 
             segments_list = [{"start": s.start, "end": s.end, "text": s.text} for s in segments]
             text = "".join(s["text"] for s in segments_list)

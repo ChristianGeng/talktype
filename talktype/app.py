@@ -648,6 +648,14 @@ Examples:
              "such switch (default: on)"
     )
     parser.add_argument(
+        "--prompt",
+        default=text.get("prompt"),
+        help="Free text sent as the prompt where the engine takes one: OpenAI "
+             "realtime (not gpt-realtime-whisper), OpenAI-compatible APIs, the "
+             "Whisper server and local Whisper (initial_prompt); after the "
+             "vocabulary, within 600 characters (default: none)"
+    )
+    parser.add_argument(
         "--kitty-socket",
         default=trans.get("kitty_socket", "unix:@kitty"),
         help="kitty's remote-control socket, as set by listen_on in kitty.conf; "
@@ -965,6 +973,9 @@ Examples:
         parser.error(f"text.api_vocabulary must be true or false, got {args.api_vocabulary!r}")
     if not isinstance(args.verbatim, bool):
         parser.error(f"text.verbatim must be true or false, got {args.verbatim!r}")
+    if args.prompt is not None and not isinstance(args.prompt, str):
+        parser.error(f"text.prompt must be text, got {type(args.prompt).__name__}")
+    args.prompt = (args.prompt or "").strip() or None
     # bool is an int subclass, so `hold_ms: true` must be caught by name.
     if isinstance(args.hold_ms, bool) or not isinstance(args.hold_ms, int) or args.hold_ms < 0:
         parser.error(f"hotkeys.hold_ms must be a whole number of milliseconds >= 0, got {args.hold_ms!r}")
@@ -1800,11 +1811,15 @@ def transcribe_api(wav_buffer: io.BytesIO, kind: str = "final") -> str:
     if is_openai_api(url):
         # OpenAI-compatible API format
         files = {"file": ("audio.wav", wav_buffer, "audio/wav")}
-        data = apiprompt.form(url, config.api_model, config.language, api_vocabulary_terms())
+        data = apiprompt.form(
+            url, config.api_model, config.language, api_vocabulary_terms(), api_prompt()
+        )
     else:
         # Custom API format (e.g., local faster-whisper server)
         files = {"file": ("audio.wav", wav_buffer, "audio/wav")}
         data = {"language": config.language}
+        if whisper_prompt():  # whisper_server.py's initial_prompt (#192)
+            data["prompt"] = whisper_prompt()
 
     if api_key and not safe_for_key(url):
         raise RuntimeError(
@@ -1929,6 +1944,49 @@ def verbatim_line() -> str:
     return "Verbatim: off: " + ", ".join(sent)
 
 
+def api_prompt() -> str | None:
+    """text.prompt (#192), for the engines that take a prompt; None if unset."""
+    return getattr(config, "prompt", None) or None
+
+
+def whisper_prompt() -> str | None:
+    """text.prompt as local Whisper's initial_prompt: its end, as the API
+    gets it (faster-whisper keeps the last 223 tokens of it beside the
+    hotwords, engines.WHISPER_HISTORY_TOKENS). Not for streaming passes:
+    their words are typed with no hallucination check, and Whisper may
+    return the prompt as the text of a pause; made_up() drops an echo
+    after the stop."""
+    return apiprompt.clipped(api_prompt()) or None
+
+
+def prompt_line() -> str:
+    """The start-up line for text.prompt: which engines in use get it, and
+    whether it was cut; counts only, never the text."""
+    prompt = api_prompt() or ""
+    takes = []
+    if (
+        config.stream
+        and config.stream_engine == "openai-realtime"
+        and config.realtime_model != "gpt-realtime-whisper"
+        and not apiprompt.is_mistral(config.realtime_url)
+    ):
+        takes.append("the realtime stream")
+    if uses_api_after_stop():
+        if capabilities.for_api(api_endpoint()).takes_prompt:
+            takes.append("the API")
+    # Whisper runs here only without the API mode: as the final pass and
+    # retry (final_engine not api), or streaming.
+    if not config.api and (
+        config.final_engine != "api" or (config.stream and config.stream_engine == "whisper")
+    ):
+        takes.append("Whisper")
+    if not takes:
+        return "Prompt: set, but no engine in use takes one"
+    kept = len(apiprompt.clipped(prompt))
+    cut = f", cut to its last {kept} characters" if kept < len(prompt) else ""
+    return f"Prompt: {len(prompt)} characters to {', '.join(takes)}{cut}"
+
+
 def api_vocabulary_terms() -> list[str]:
     """The terms that go with each API request: none unless text.api_vocabulary."""
     if not getattr(config, "api_vocabulary", False):
@@ -1944,13 +2002,20 @@ def api_vocabulary_line(url: str, terms: list[str]) -> str:
         return elevenlabs_vocabulary_line("API vocabulary", terms, elevenlabs.batch_keyterms(terms))
     if not is_openai_api(url):
         return "API vocabulary: none sent, the custom server takes no hint"
-    sent, fit = apiprompt.fields(url, terms)
-    if not sent:
-        return "API vocabulary: none sent, " + (
-            "text.vocabulary is empty" if not terms else "the first term is too long"
-        )
+    sent, fit = apiprompt.fields(url, terms, api_prompt())
+    if not fit:
+        return "API vocabulary: none sent, " + no_terms_reason(url, terms)
     rest = f"; the other {len(terms) - fit} don't fit" if fit < len(terms) else ""
     return f"API vocabulary: {fit} terms as {next(iter(sent))}{rest}"
+
+
+def no_terms_reason(url: str, terms: list[str]) -> str:
+    """Why no term of the vocabulary fits a prompt."""
+    if not terms:
+        return "text.vocabulary is empty"
+    if apiprompt.fields(url, terms)[1]:
+        return "text.prompt leaves no room for them"
+    return "the first term is too long"
 
 
 def realtime_vocabulary_line(terms: list[str]) -> str:
@@ -1958,13 +2023,11 @@ def realtime_vocabulary_line(terms: list[str]) -> str:
     RealtimeSession sends as the model's prompt, or why nothing."""
     if config.realtime_model == "gpt-realtime-whisper":
         return "Realtime vocabulary: none sent, gpt-realtime-whisper takes no prompt"
-    sent, fit = apiprompt.fields(config.realtime_url, terms)
-    if "prompt" not in sent:  # what RealtimeSession._prompt() sends; not Mistral's context_bias
-        if sent:
+    sent, fit = apiprompt.fields(config.realtime_url, terms, api_prompt())
+    if "prompt" not in sent or not fit:  # what RealtimeSession._prompt() sends
+        if "context_bias" in sent:  # Mistral's, not a prompt
             return "Realtime vocabulary: none sent, this realtime_url takes no prompt"
-        return "Realtime vocabulary: none sent, " + (
-            "text.vocabulary is empty" if not terms else "the first term is too long"
-        )
+        return "Realtime vocabulary: none sent, " + no_terms_reason(config.realtime_url, terms)
     rest = f"; the other {len(terms) - fit} don't fit" if fit < len(terms) else ""
     return f"Realtime vocabulary: {fit} terms as the prompt{rest}"
 
@@ -2111,9 +2174,10 @@ def api_hosted() -> bool:
 def made_up(text: str, hosted: bool) -> bool:
     """Whether `text` is likely a "Thank you." Whisper made up: a hosted
     provider's answer is what was said; Whisper's, local or behind an API,
-    goes through the hallucination check (#155). The stop, the retry key
-    and the API after a stream engine heard no words all use this rule."""
-    return not hosted and is_hallucination(text)
+    goes through the hallucination check (#155), and so does text.prompt
+    echoed back (#192). The stop, the retry key and the API after a stream
+    engine heard no words all use this rule."""
+    return not hosted and (is_hallucination(text) or apiprompt.echoes(text, api_prompt()))
 
 
 def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = None) -> Transcript:
@@ -2173,7 +2237,8 @@ def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = Non
         wav_buffer.seek(0)
         audio_for_whisper = tail.astype(np.float32)
         segments, _ = whisper_model.transcribe(
-            audio_for_whisper, language=whisper_language() or language, hotwords=hotwords
+            audio_for_whisper, language=whisper_language() or language, hotwords=hotwords,
+            initial_prompt=whisper_prompt(),
         )
         text = " ".join(seg.text for seg in segments).strip()
 
@@ -3326,7 +3391,7 @@ def transcribe_partial(audio: np.ndarray) -> tuple[list[str], list[float] | None
     global stream_language
     segments, info = whisper_model.transcribe(
         audio.astype(np.float32), language=whisper_language(), beam_size=1, word_timestamps=True,
-        hotwords=hotwords,
+        hotwords=hotwords,  # no initial_prompt: a pass is typed unchecked (#192)
     )
     if not config.language:
         stream_language = info.language
@@ -3874,8 +3939,12 @@ class RealtimeSession:
         """A piece of text arrived (under self._changed)."""
 
     def _prompt(self) -> str | None:
-        """The vocabulary as the model's prompt, with text.api_vocabulary."""
-        return apiprompt.fields(config.realtime_url, api_vocabulary_terms())[0].get("prompt")
+        """The vocabulary as the model's prompt, with text.api_vocabulary, then
+        text.prompt (#192); realtime.session_update drops it for
+        gpt-realtime-whisper."""
+        return apiprompt.fields(
+            config.realtime_url, api_vocabulary_terms(), api_prompt()
+        )[0].get("prompt")
 
     def _send_new(self):
         chunks = audio_chunks[self._fed:]
@@ -5108,7 +5177,8 @@ def create_retry_handler(retry_key):
                     # Skip WAV header (44 bytes) and convert to float32
                     audio = np.frombuffer(wav_buffer.read()[44:], dtype=np.int16).astype(np.float32) / 32767
                     segments, _ = whisper_model.transcribe(
-                        audio, language=whisper_language(), hotwords=hotwords
+                        audio, language=whisper_language(), hotwords=hotwords,
+                        initial_prompt=whisper_prompt(),
                     )
                     text = " ".join(seg.text for seg in segments).strip()
                     record_usage("retry", capabilities.ENTRIES["whisper"], len(audio) / SAMPLE_RATE)
@@ -5540,6 +5610,8 @@ def print_banner(engine_warning: str | None = None):
             print(f"Final pass and retry: {where}")
     if not verbatim():
         print(verbatim_line())
+    if api_prompt():
+        print(prompt_line())
     if getattr(config, "api_vocabulary", False):
         realtime_streams = config.stream and config.stream_engine in engines.CLOUD
         if realtime_streams and config.stream_engine == "mistral-realtime":

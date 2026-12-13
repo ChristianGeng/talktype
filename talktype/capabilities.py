@@ -103,11 +103,22 @@ class Capability:
     balance: Balance | None = None
     vocabulary_hint: str | None = None  # HINTS
     verbatim_switch: str | None = None  # VERBATIM_SWITCHES
+    # Whether text.prompt (#192) is sent: a real prompt, not a term list.
+    takes_prompt: bool = False
 
 
-def _local(name, label, output, languages, hint=None) -> Capability:
+def _local(name, label, output, languages, hint=None, prompt=False) -> Capability:
     return Capability(
-        name, label, output, "local", languages, True, None, 0.0, vocabulary_hint=hint
+        name,
+        label,
+        output,
+        "local",
+        languages,
+        True,
+        None,
+        0.0,
+        vocabulary_hint=hint,
+        takes_prompt=prompt,
     )
 
 
@@ -127,7 +138,7 @@ ENTRIES: dict[str, Capability] = {
     c.name: c
     for c in (
         # Whisper takes any of its ~100 codes and detects without one.
-        _local("whisper", "Whisper", "correcting", None, "hotwords"),
+        _local("whisper", "Whisper", "correcting", None, "hotwords", prompt=True),
         # parakeet.py takes no language: the model detects it.
         _local("parakeet", "Parakeet", "correcting", ()),
         # The codes with a prompt slot; a regional one (en-GB) takes its
@@ -153,6 +164,7 @@ ENTRIES: dict[str, Capability] = {
             default_model=realtime.DEFAULT_MODEL,
             model_key="realtime_model",
             vocabulary_hint="prompt",
+            takes_prompt=True,
         ),
         # Deltas, never corrected.
         Capability(
@@ -238,6 +250,7 @@ ENTRIES: dict[str, Capability] = {
             default_model=OPENAI_FORM_MODEL,
             model_key="api_model",
             vocabulary_hint="prompt",
+            takes_prompt=True,
         ),
         Capability(
             "mistral-api",
@@ -305,6 +318,7 @@ ENTRIES: dict[str, Capability] = {
             default_model=OPENAI_FORM_MODEL,
             model_key="api_model",
             vocabulary_hint="prompt",
+            takes_prompt=True,
         ),
         # Another OpenAI-compatible API (Groq, a local server with that form);
         # local when its host is this machine (capabilities_for).
@@ -320,9 +334,10 @@ ENTRIES: dict[str, Capability] = {
             default_model=OPENAI_FORM_MODEL,
             model_key="api_model",
             vocabulary_hint="prompt",
+            takes_prompt=True,
         ),
-        # A custom server such as whisper_server.py: the audio and
-        # `language` only; it detects without one.
+        # A custom server such as whisper_server.py: the audio, `language`
+        # (it detects without one) and text.prompt as `prompt` (#192).
         Capability(
             "server-api",
             "Whisper API server",
@@ -332,6 +347,7 @@ ENTRIES: dict[str, Capability] = {
             True,
             None,
             None,
+            takes_prompt=True,
         ),
     )
 }
@@ -460,7 +476,7 @@ def _entry(engine: str, trans: Mapping, api_url: str | None) -> Capability:
         # gpt-realtime-whisper takes none.
         url = _text(trans.get("realtime_url")) or realtime.DEFAULT_URL
         if model == "gpt-realtime-whisper" or "prompt" not in apiprompt.fields(url, ["x"])[0]:
-            entry = dataclasses.replace(entry, vocabulary_hint=None)
+            entry = dataclasses.replace(entry, vocabulary_hint=None, takes_prompt=False)
     if engine in STREAM_URLS:
         key, default = STREAM_URLS[engine]
         url = _text(trans.get(key)) or default

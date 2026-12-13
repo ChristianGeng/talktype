@@ -411,9 +411,23 @@ loads neither pynput, sounddevice nor X11
 - **`talktype/apiprompt.py`** — the form of an OpenAI-compatible API request
   (`is_openai`, `form`) and the [vocabulary](README.md#vocabulary) as its
   hint (`fields`: `prompt` or Mistral's `context_bias`). `transcribe_api`
-  in `talktype/app.py` sends `form(…, api_vocabulary_terms())`, empty unless
-  `text.api_vocabulary`; `bench/asr_compare.py` (engines `api`,
-  `api-vocab`) sends the same form to measure the hint.
+  in `talktype/app.py` sends `form(…, api_vocabulary_terms(), api_prompt())`,
+  empty unless `text.api_vocabulary` or `text.prompt`; `bench/asr_compare.py`
+  (engines `api`, `api-vocab`) sends the same form to measure the hint.
+  `text.prompt` (#192, README's [Prompt](README.md#prompt)) goes into the
+  same `prompt` after the glossary (`prompt_text(terms, prompt)`): whisper
+  reads a prompt's end, so the prompt, `clipped` to its last whole words
+  within `PROMPT_CHARS`, stays whole and the terms get the room left;
+  Mistral gets none. In the app `api_prompt()` is the text,
+  `whisper_prompt()` the clipped one for every `whisper_model.transcribe`
+  (`initial_prompt`) but the streaming pass (typed unchecked) and the
+  custom server's `prompt` field (`whisper_server.py` passes it on);
+  `made_up()` also drops a transcript that `echoes` the prompt (a run of
+  two or more of its words, Whisper's answer to near-silence); `RealtimeSession._prompt` sends it
+  (`realtime.session_update` drops it for `gpt-realtime-whisper`), and
+  `prompt_line()` is the `Prompt:` start-up line (lengths, never the
+  text). `capabilities.Capability.takes_prompt` marks the engines that
+  get it (the `text.prompt` column); `tests/test_prompt.py`.
 - **`talktype/keynames.py`** — key names as `get_hotkey` accepts them
   (`hotkey_name`, X keysym names such as `XF86Tools`) and their labels;
   shared by `talktype/app.py` and `setup_wizard.py`, so the wizard can name a

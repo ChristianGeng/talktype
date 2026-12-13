@@ -2,6 +2,8 @@
 
 from talktype import apiprompt
 
+CLEAN = "Technisches Diktat, saubere Zeichensetzung, ohne Füllwörter."
+
 OPENAI = "https://api.openai.com/v1/audio/transcriptions"
 MISTRAL = "https://api.mistral.ai/v1/audio/transcriptions"
 OPENROUTER = "https://openrouter.ai/api/v1/audio/transcriptions"
@@ -100,3 +102,89 @@ def test_the_form_for_mistral_carries_context_bias():
     # form() passes its URL on to fields(), so the provider decides the field.
     data = apiprompt.form(MISTRAL, "voxtral-mini-latest", "de", ["ONNX"])
     assert data["context_bias"] == ["ONNX"] and "prompt" not in data
+
+
+# --- text.prompt (#192) ---
+
+
+
+def test_a_prompt_alone_is_sent_as_the_prompt():
+    assert apiprompt.fields(OPENAI, [], CLEAN) == ({"prompt": CLEAN}, 0)
+
+
+def test_the_vocabulary_comes_first_the_prompt_last():
+    sent, fit = apiprompt.fields(OPENAI, ["ONNX", "LiveKit"], CLEAN)
+    assert sent == {"prompt": "Glossary: ONNX, LiveKit. " + CLEAN} and fit == 2
+
+
+def test_the_prompt_is_kept_whole_and_terms_fill_what_is_left():
+    terms = [f"term{i:03d}" for i in range(200)]
+    sent, fit = apiprompt.fields(OPENAI, terms, CLEAN)
+    assert sent["prompt"].endswith(" " + CLEAN)
+    assert len(sent["prompt"]) <= apiprompt.PROMPT_CHARS
+    assert 0 < fit < len(terms)
+    assert sent["prompt"] == apiprompt.prompt_text(terms[:fit], CLEAN)
+    assert len(apiprompt.prompt_text(terms[: fit + 1], CLEAN)) > apiprompt.PROMPT_CHARS
+
+
+def test_a_prompt_too_long_keeps_its_end_whole_words_and_no_terms():
+    long = " ".join(f"word{i}" for i in range(300))
+    sent, fit = apiprompt.fields(OPENAI, ["ONNX"], long)
+    assert fit == 0
+    assert len(sent["prompt"]) <= apiprompt.PROMPT_CHARS
+    assert long.endswith(sent["prompt"]) and sent["prompt"].startswith("word")
+    assert apiprompt.clipped(long) == sent["prompt"]
+    assert apiprompt.clipped(CLEAN) == CLEAN
+
+
+def test_mistral_gets_no_prompt():
+    assert apiprompt.fields(MISTRAL, ["ONNX"], CLEAN) == ({"context_bias": ["ONNX"]}, 1)
+    assert apiprompt.fields(MISTRAL, [], CLEAN) == ({}, 0)
+
+
+def test_without_a_prompt_everything_is_as_before():
+    for terms in ([], ["ONNX", "LiveKit"]):
+        assert apiprompt.fields(OPENAI, terms, "") == apiprompt.fields(OPENAI, terms)
+        assert apiprompt.fields(OPENAI, terms, None) == apiprompt.fields(OPENAI, terms)
+        assert apiprompt.form(OPENAI, None, "en", terms, "") == apiprompt.form(
+            OPENAI, None, "en", terms
+        )
+    assert apiprompt.prompt_text(["ONNX"]) == "Glossary: ONNX."
+
+
+def test_the_form_carries_the_prompt():
+    data = apiprompt.form(OPENAI, "gpt-4o-transcribe", "de", [], CLEAN)
+    assert data == {
+        "model": "gpt-4o-transcribe",
+        "language": "de",
+        "response_format": "json",
+        "prompt": CLEAN,
+    }
+
+
+def test_a_cut_on_a_word_boundary_keeps_the_first_word():
+    # The 600 characters kept start right after a space: "abcd" is whole.
+    words = ["abcd"] * 120  # 120 * 5 - 1 = 599 characters
+    prompt = "x" * 10 + " " + " ".join(words)
+    assert len(prompt) == 610
+    assert prompt[-apiprompt.PROMPT_CHARS] == " "  # the cut falls on a word boundary
+    assert apiprompt.clipped(prompt) == " ".join(words)
+
+
+def test_a_word_longer_than_the_budget_keeps_its_end():
+    prompt = "y" * (apiprompt.PROMPT_CHARS + 50)
+    assert apiprompt.clipped(prompt) == "y" * apiprompt.PROMPT_CHARS
+
+
+def test_a_transcript_that_is_a_run_of_the_prompt_echoes_it():
+    assert apiprompt.echoes("Saubere Zeichensetzung, ohne", CLEAN)
+    assert apiprompt.echoes(CLEAN, CLEAN)
+    assert apiprompt.echoes("technisches diktat", CLEAN)
+
+
+def test_speech_that_is_not_the_prompt_does_not_echo_it():
+    assert not apiprompt.echoes("ohne", CLEAN)  # one word may be said
+    assert not apiprompt.echoes("Diktat ohne Füllwörter", CLEAN)  # not a run
+    assert not apiprompt.echoes("Hallo Welt", CLEAN)
+    assert not apiprompt.echoes("Technisches Diktat", None)
+    assert not apiprompt.echoes("", CLEAN)
