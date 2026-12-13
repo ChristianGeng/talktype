@@ -209,6 +209,8 @@ def test_every_xdotool_type_and_key_is_followed_by_the_check(x, monkeypatch, sen
     monkeypatch.setattr(t, "time", SimpleNamespace(sleep=lambda s: None))
     send()
     names = [cmd[0] if cmd[0] != "xdotool" else cmd[1] for cmd, _ in x.calls]
+    # Before the paste keys, the #194 wait asks xinput what the user holds.
+    names = names[next(i for i, n in enumerate(names) if n in ("type", "key")):]
     assert names[0] in ("type", "key")
     assert names[1:3] == ["xinput", "xmodmap"]
     assert names[-1] == "keyup"

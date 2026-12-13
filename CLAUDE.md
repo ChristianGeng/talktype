@@ -460,7 +460,17 @@ loads neither pynput, sounddevice nor X11
   `xdotool keyup <keycode>`, except those another keyboard has down too
   (`held_keys()`: the user still holds them; `--clearmodifiers` pressed
   them back on XTEST). xinput and xmodmap are optional (`XINPUT`,
-  `XMODMAP`).
+  `XMODMAP`). Before the keys go out (#194), `ready_for_keys(focus)`
+  runs `wait_for_modifiers()`, then activates `target_window` (the final,
+  re-paste and retry paste) or raises `FocusLeft` if the focus moved (a
+  streamed chunk, #181); it is the one choke point of `stream_write`'s
+  type route, `paste_into_terminal`, `send_paste_keys` and `paste_now`'s
+  typing. `held_modifiers()` (`held_keys()` through `modifiers.stuck`) is
+  polled every `MODIFIER_WAIT_S` by `modifier_clock` (tests set both); at
+  `MODIFIER_WAIT_MAX_S` one `[keys]` line and `FocusLeft`, which the
+  sessions stop on and the final, re-paste and retry paths report as
+  `⚠️ FOCUS` (`report_unpasted`), the text kept in the history. Without
+  xinput nothing waits.
 - **`talktype/parakeet.py`** — NVIDIA Parakeet TDT through onnx-asr (extra
   `parakeet`); re-transcribes the recording on each streaming pass.
 - **`talktype/nemotron.py`** — NVIDIA Nemotron streaming through onnxruntime-genai

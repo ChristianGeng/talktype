@@ -1482,6 +1482,64 @@ def release_stuck_modifiers():
         pass
 
 
+# Keys wait while the user holds a modifier (#194): xdotool --clearmodifiers
+# would send it up, which ends an Alt+Tab half way. Asked again every
+# MODIFIER_WAIT_S; held for MODIFIER_WAIT_MAX_S, the keys are not sent.
+MODIFIER_WAIT_S = 0.05
+MODIFIER_WAIT_MAX_S = 30.0
+modifier_clock = time.monotonic  # the wait's clock; tests replace it
+
+
+def held_modifiers() -> list[tuple[int, str]]:
+    """The modifiers the user holds on a keyboard of their own, as
+    (keycode, name); none without xinput. XTimeout raises."""
+    if SYSTEM != "Linux" or not XINPUT:
+        return []
+    held = held_keys()
+    return modifiers.stuck(held, modifier_keys()) if held else []
+
+
+def wait_for_modifiers():
+    """Wait until the user lets go of every modifier (#194).
+
+    While Alt is held for Alt+Tab, xdotool's --clearmodifiers would send
+    Alt up and close the window switcher. The text waits instead, and the
+    caller checks the focus afterwards. One log line per wait, without
+    text. Held for MODIFIER_WAIT_MAX_S: FocusLeft, as if the focus had
+    moved (the text stays in the history). XTimeout raises. Runs where
+    the keys would have gone out: a session's writing thread, the final
+    paste's or the retry's thread, the re-paste key's listener call (as
+    its paste always did); never under state_lock.
+    """
+    held = held_modifiers()
+    if not held:
+        return
+    names = "+".join(name for _, name in held)
+    started = modifier_clock()
+    while held:
+        waited = modifier_clock() - started
+        if waited >= MODIFIER_WAIT_MAX_S:
+            reason = f"{names} held for {MODIFIER_WAIT_MAX_S:g} s"
+            log_keys(f"{reason}; keys not sent, taken as the focus moved")
+            raise FocusLeft(reason)
+        time.sleep(MODIFIER_WAIT_S)
+        held = held_modifiers()
+    log_keys(f"waited {modifier_clock() - started:.1f} s for {names} to be released")
+
+
+def ready_for_keys(focus: bool):
+    """Just before `xdotool type` or `key` into target_window: wait for
+    the user's modifiers (#194), then activate target_window (focus), or
+    raise FocusLeft if another window has the focus (a streamed chunk,
+    #181: checked last, after the wait)."""
+    wait_for_modifiers()
+    if focus:
+        focus_window(target_window)
+        time.sleep(0.05)
+    elif focus_left(target_window):
+        raise FocusLeft
+
+
 def require_focus(live, pinning: bool = False):
     """FocusLeft if a late write would need the focus the user took away.
 
@@ -2290,11 +2348,7 @@ def paste_now(
     """
     check_target()
     if types_instead(target_window, text):
-        if focus:
-            focus_window(target_window)
-            time.sleep(0.05)
-        elif focus_left(target_window):
-            raise FocusLeft
+        ready_for_keys(focus)
         type_text(text)
         return
     # Save old clipboard: a restore still waiting holds it (#119)
@@ -2327,12 +2381,9 @@ def send_paste_keys(focus: bool = True):
 
     Without focus (a streamed chunk, #181) the window is not activated;
     FocusLeft raises, before any key, if another window has the focus.
+    The keys wait while the user holds a modifier (#194).
     """
-    if focus:
-        focus_window(target_window)
-        time.sleep(0.05)
-    elif focus_left(target_window):  # checked last, just before the keys
-        raise FocusLeft
+    ready_for_keys(focus)  # checked last, just before the keys
 
     # Determine paste shortcut
     is_terminal = is_terminal_window(target_window) if target_window else False
@@ -3210,9 +3261,9 @@ def stream_write(
     if route == "type-or-paste":
         route = "type" if text.isascii() else "paste"
     if route == "type" and SYSTEM == "Linux":
-        # Keys go to the focus: never activate the window, stop if it moved (#181).
-        if focus_left(target_window):
-            raise FocusLeft
+        # Keys go to the focus: never activate the window, stop if it moved
+        # (#181), after the user let go of every modifier (#194).
+        ready_for_keys(focus=False)
         type_text(text)
     else:
         # In paste mode the session restores the clipboard once at the end;
@@ -3277,8 +3328,7 @@ def paste_into_terminal(text: str):
     except Exception as error:
         raise ClipboardUnavailable from error
     time.sleep(0.05)  # let xclip take the selection
-    if focus_left(target_window):  # checked last, just before the keys
-        raise FocusLeft
+    ready_for_keys(focus=False)  # checked last, just before the keys (#181, #194)
     x_keys(["xdotool", "key", "--clearmodifiers", "--delay", "50", "ctrl+shift+v"])
 
 
@@ -4629,6 +4679,8 @@ def report_unpasted(error: Exception | None = None):
     set_terminal_title("TalkType ⚠️")
     if isinstance(error, EmacsNotWritten):
         show_status("⚠️ NOT WRITTEN", error.detail)
+    elif isinstance(error, FocusLeft):  # a modifier held past the cap (#194)
+        show_status("⚠️ FOCUS", focus_moved_detail())
     else:
         show_status("⚠️ NOT WRITTEN", "No answer from X; the text is in the history")
 
@@ -4770,6 +4822,9 @@ def transcribe_and_paste(
                     unpasted = True
                 except EmacsNotWritten as error:
                     print(f"[paste] {error}", flush=True)
+                    unpasted = error
+                except FocusLeft as error:  # a modifier held past the cap (#194)
+                    print(f"[paste] {error}; not pasted", flush=True)
                     unpasted = error
                 else:
                     last_dictation.wrote(route, pasted)
@@ -5059,6 +5114,10 @@ def create_recovery_handler(recovery_key):
             print(f"[paste] {error}", flush=True)
             report_unpasted(error)
             return
+        except FocusLeft as error:  # a modifier held past the cap (#194)
+            print(f"[paste] {error}; not pasted", flush=True)
+            report_unpasted(error)
+            return
         last_dictation.wrote(route, " " + last_text)
         beep_success()
         set_terminal_title("TalkType ↩️")
@@ -5118,7 +5177,7 @@ def create_retry_handler(retry_key):
                     last_dictation.begin()
                     try:
                         route = write_text(" " + text)
-                    except (XTimeout, EmacsNotWritten) as error:
+                    except (XTimeout, EmacsNotWritten, FocusLeft) as error:
                         # The text goes to the history for the re-paste key;
                         # the recording stays for another retry, in case the
                         # history can't keep it on disk.

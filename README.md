@@ -1885,6 +1885,21 @@ kitty's focused pane, does a kitty window need the focus. Without
 streaming, the text is pasted after the stop into the window you
 started in, as before.
 
+**Alt+Tab while words are typed.** Keys and Ctrl+V wait while you hold
+a modifier (Alt, Ctrl, Shift, Super, AltGr) on your keyboard: `xdotool`
+would send it up, which closes GNOME's window switcher half way through
+Alt+Tab. Speech and transcription go on; the words are written once you
+let go, if the window you started in still has the focus, else the
+writing stops as above (`⚠️ FOCUS`). Held for 30 s, the words are not
+written either, and the journal says
+`[keys] Alt_L held for 30 s; keys not sent, taken as the focus moved`;
+each wait is one line such as
+`[keys] waited 1.2 s for Alt_L to be released`. The final paste and the
+re-paste and retry keys wait the same way. This needs `xinput`, as in
+[the stuck modifier check](#linux-every-key-acts-as-if-alt-or-ctrl-shift-were-held);
+without it keys go out at once, as before. Emacs and kitty get no keys
+and never wait.
+
 In GNOME Terminal, Tilix, Terminator, Alacritty, foot, Konsole, Xfce
 Terminal, MATE Terminal, LXTerminal, sakura, Terminology, WezTerm and st,
 `auto` pastes each chunk with Ctrl+Shift+V instead of typing it: a program that redraws on every key, such as Claude
@@ -2572,7 +2587,9 @@ with `xinput --query-state` and releases any modifier still down there
 back on that device when it ends, and one you let go of meanwhile stays
 down there. A modifier you still hold is down on your keyboard's own
 device too (`xinput --list --short` names it), and TalkType leaves it;
-the next `xdotool` call checks again. Every keyboard but XTEST counts as
+the next `xdotool` call checks again. Keys TalkType sends wait while you hold a
+modifier ([Alt+Tab while words are typed](#how-streamed-words-reach-the-window)),
+so this mostly catches modifiers from other tools. Every keyboard but XTEST counts as
 yours, a remote-desktop or macro tool's too, so the release is best-effort. This
 needs `xinput` (Ubuntu: package `xinput`); without it nothing is checked.
 By hand: `xinput --query-state "Virtual core XTEST keyboard" | grep down`,
