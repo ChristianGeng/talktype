@@ -1204,9 +1204,9 @@ stub: no test reads the user's files or asks the real systemd."
   (talktype-test--status
     (should (equal (talktype--status-text) " TT:?"))
     (talktype--status-take-listing talktype-test--listing 0)
-    (should (equal (talktype--status-text) " TT:gemini-live/de"))
+    (should (equal (talktype--status-text) " TT:Gem/de"))
     (talktype--status-take-service "active\n" 0)
-    (should (equal (talktype--status-text) " TT:gemini-live/de"))
+    (should (equal (talktype--status-text) " TT:Gem/de"))
     (talktype--status-take-service "inactive\n" 3)
     (should (equal (talktype--status-text) " TT:off"))
     (talktype--status-take-service "failed\n" 3)
@@ -1231,7 +1231,7 @@ stub: no test reads the user's files or asks the real systemd."
     ;; No systemctl: the service state is unknown, the rest still shows.
     (talktype--status-take-listing talktype-test--listing 0)
     (talktype--status-take-service nil nil)
-    (should (equal (talktype--status-text) " TT:gemini-live/de"))))
+    (should (equal (talktype--status-text) " TT:Gem/de"))))
 
 (ert-deftest talktype-test-status-lighter-opens-daemons-on-a-click ()
   (talktype-test--status
@@ -1275,7 +1275,7 @@ stub: no test reads the user's files or asks the real systemd."
             (let ((talktype-service-command '("sh" "-c" "echo active")))
               (talktype--status-refresh)
               (talktype-test--wait-for-status))
-            (should (equal (talktype--status-text) " TT:gemini-live/de")))
+            (should (equal (talktype--status-text) " TT:Gem/de")))
         (delete-file script)))))
 
 (ert-deftest talktype-test-mode-runs-no-status-process-twice-at-once ()
@@ -1408,7 +1408,7 @@ stub: no test reads the user's files or asks the real systemd."
     (talktype--status-take-listing talktype-test--listing 0)
     (dolist (state '("active" "activating" "reloading" "refreshing"))
       (talktype--status-take-service state 0)
-      (should (equal (talktype--status-text) " TT:gemini-live/de")))))
+      (should (equal (talktype--status-text) " TT:Gem/de")))))
 
 (ert-deftest talktype-test-mode-tick-watches-a-directory-made-later ()
   (skip-unless (and (require 'filenotify nil t) file-notify--library))
@@ -1483,3 +1483,65 @@ stub: no test reads the user's files or asks the real systemd."
     (talktype--status-take-listing talktype-test--listing 0)
     (talktype--status-take-service "inactive\n" 3)
     (should (equal (talktype--status-text) " TT:off"))))
+
+;;; #196: a shorter lighter
+
+(defun talktype-test--lighter-for (active &optional language)
+  "The status text for profile ACTIVE (a path) and LANGUAGE (default de)."
+  (let ((talktype--service-state "active")
+        (talktype--status-listing
+         `((active . ,active) (state . "link")
+           (language . ((language . ,(or language "de")))))))
+    (talktype--status-text)))
+
+(ert-deftest talktype-test-status-abbreviates-the-default-profiles ()
+  (dolist (case '(("api/elevenlabs-live" . " TT:11L/de")
+                  ("api/deepgram-live" . " TT:DG/de")
+                  ("api/gemini-live" . " TT:Gem/de")
+                  ("api/mistral-live" . " TT:Mis/de")
+                  ("api/openai-live" . " TT:OAI/de")
+                  ("api/openai-after-stop" . " TT:OAI·stop/de")
+                  ("api/mistral-after-stop" . " TT:Mis·stop/de")
+                  ("api/openai-phrases" . " TT:OAI-phrases/de")
+                  ("mixed/nemotron-openai" . " TT:Nem-OAI/de")
+                  ("local/parakeet" . " TT:Pk/de")
+                  ("local/nemotron" . " TT:Nem/de")
+                  ("work/custom" . " TT:custom/de")))
+    (should (equal (talktype-test--lighter-for (car case)) (cdr case)))))
+
+(ert-deftest talktype-test-status-abbreviations-nil-keeps-full-names ()
+  (let ((talktype-status-abbreviations nil))
+    (should (equal (talktype-test--lighter-for "api/elevenlabs-live")
+                   " TT:elevenlabs-live/de"))
+    (should (equal (talktype-test--lighter-for "api/openai-after-stop" "en")
+                   " TT:openai-after-stop/en"))))
+
+(ert-deftest talktype-test-status-abbreviation-to-nothing-keeps-the-name ()
+  (let ((talktype-status-abbreviations '(("\\`.*\\'" . ""))))
+    (should (equal (talktype-test--lighter-for "api/gemini-live")
+                   " TT:gemini-live/de")))
+  ;; An icon as replacement is shown as given.
+  (let ((talktype-status-abbreviations '(("-live\\'" . "") ("gemini" . "✦"))))
+    (should (equal (talktype-test--lighter-for "api/gemini-live") " TT:✦/de"))))
+
+(ert-deftest talktype-test-status-abbreviation-leaves-off-unknown-and-none ()
+  (talktype-test--status
+    (should (equal (talktype--status-text) " TT:?"))
+    (talktype--status-take-listing
+     "{\"active\": null, \"state\": \"none\", \"language\": {\"language\": null}}" 0)
+    (should (equal (talktype--status-text) " TT:none/auto"))
+    (talktype--status-take-service "inactive\n" 3)
+    (should (equal (talktype--status-text) " TT:off"))))
+
+(ert-deftest talktype-test-status-tooltip-names-the-full-profile ()
+  (talktype-test--status
+    (should (string-match-p
+             "mouse-1"
+             (get-text-property 1 'help-echo (talktype--status-lighter))))
+    (talktype--status-take-listing talktype-test--listing 0)
+    (let ((echo (get-text-property 1 'help-echo (talktype--status-lighter))))
+      (should (equal echo "TalkType: api/gemini-live, language de; mouse-1: the services")))
+    (talktype--status-take-service "inactive\n" 3)
+    (should (string-match-p
+             "not running"
+             (get-text-property 1 'help-echo (talktype--status-lighter))))))

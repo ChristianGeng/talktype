@@ -2178,10 +2178,22 @@ buffer `*TalkType usage*` (`q` closes it); with a prefix argument
 `talktype-usage-command` names the command, as for profiles.
 
 `M-x talktype-mode` (global; `(talktype-mode 1)` in your init file)
-shows TalkType in the mode line: ` TT:gemini-live/de` (the active
-profile's name and the dictation language, `auto` when the engine
-detects it), ` TT:off` while TalkType's service is not running, ` TT:?`
-until it has been read. mouse-1 on it opens `M-x daemons` if installed,
+shows TalkType in the mode line: ` TT:Gem/de` (the active
+profile's name, shortened, and the dictation language, `auto` when the
+engine detects it), ` TT:off` while TalkType's service is not running,
+` TT:?` until it has been read. The tooltip names the whole profile
+(`api/gemini-live`). `talktype-status-abbreviations` shortens the name:
+regexps and replacements applied in order, by default `-live` dropped,
+`-after-stop` as `·stop`, and `11L`, `DG`, `Gem`, `Mis`, `OAI`, `Nem`,
+`Pk` for the vendors and engines (`api/elevenlabs-live` is ` TT:11L/de`,
+`mixed/nemotron-openai` ` TT:Nem-OAI/de`). A replacement may be an
+icon; nil shows the full names:
+
+```elisp
+(setq talktype-status-abbreviations nil)
+```
+
+ mouse-1 on it opens `M-x daemons` if installed,
 where the service is started and stopped; the mode itself never starts
 or stops it. It reads `talktype-profile --json` in the background when
 `language.yaml`, `profile.yaml` or `config.yaml` in
