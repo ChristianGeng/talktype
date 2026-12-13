@@ -1895,7 +1895,12 @@ written either, and the journal says
 `[keys] Alt_L held for 30 s; keys not sent, taken as the focus moved`;
 each wait is one line such as
 `[keys] waited 1.2 s for Alt_L to be released`. The final paste and the
-re-paste and retry keys wait the same way. This needs `xinput`, as in
+re-paste and retry keys wait the same way, then activate the window you
+started in, as they always do (after an Alt+Tab, that takes you back to
+it). The re-paste key pastes from the key listener, so while it waits
+for a modifier other TalkType keys are handled only after you let go.
+A modifier bound as one of TalkType's own keys (say `Control_R` as a
+hold-to-talk record key) is not waited for. This needs `xinput`, as in
 [the stuck modifier check](#linux-every-key-acts-as-if-alt-or-ctrl-shift-were-held);
 without it keys go out at once, as before. Emacs and kitty get no keys
 and never wait.

@@ -212,3 +212,105 @@ def test_the_re_paste_key_past_the_cap_keeps_the_text(chrome, monkeypatch):
     hold(monkeypatch, chrome, {ALT_L})
     t.create_recovery_handler("f10")("f10")  # no exception out of the listener
     assert chrome.statuses[-1][0] == "⚠️ FOCUS"
+
+
+# --- after the review of #195 ---
+
+
+def test_the_cap_status_names_the_held_key(chrome, monkeypatch):
+    monkeypatch.setattr(t, "modifier_clock", Clock(10.0))
+    hold(monkeypatch, chrome, {ALT_L})
+    session = t.StreamingSession()
+    session.write(" plain")
+    session.stop()
+    assert chrome.statuses[-1][1].startswith("Alt_L held for 30 s; the text is in the history")
+
+
+@pytest.mark.parametrize("option", ["hotkey", "recovery_hotkey", "retry_hotkey", "undo_hotkey"])
+def test_a_modifier_bound_as_talktypes_own_key_is_not_waited_for(
+    chrome, monkeypatch, capsys, option
+):
+    # Control_R as a hold-to-talk record key is held the whole recording.
+    setattr(t.config, option, "ctrl_r")
+    hold(monkeypatch, chrome, {105})  # Control_R
+    session = t.StreamingSession()
+    session.write(" plain")
+    session.stop()
+    assert ran(chrome) == ["type"]
+    assert "waited" not in capsys.readouterr().out
+
+
+def test_another_modifier_with_an_own_key_is_still_waited_for(chrome, monkeypatch, capsys):
+    t.config.hotkey = "XF86Tools"  # an X key name, no modifier
+    fingers = hold(monkeypatch, chrome, {ALT_L}, set())
+    t.config.recovery_hotkey = "ctrl_r"
+    session = t.StreamingSession()
+    session.write(" plain")
+    session.stop()
+    assert fingers.sent_while_held == [[]]
+    assert "for Alt_L to be released" in capsys.readouterr().out
+
+
+def test_two_modifiers_are_named_in_one_line(chrome, monkeypatch, capsys):
+    hold(monkeypatch, chrome, {ALT_L, 50}, set())  # Alt+Shift+Tab
+    session = t.StreamingSession()
+    session.write(" plain")
+    session.stop()
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("[keys]")]
+    assert lines == ["[keys] waited 0.2 s for Shift_L+Alt_L to be released"]
+
+
+def no_answer_after(log, monkeypatch, *held):
+    fingers = Fingers(log, *held)
+
+    def keys():
+        if len(fingers.held) == 1 and not fingers.held[0]:
+            raise t.XTimeout("xinput --query-state: no answer in 2 s")
+        return fingers()
+
+    monkeypatch.setattr(t, "held_keys", keys)
+
+
+def test_x_not_answering_mid_wait_stops_the_stream_as_x11(chrome, monkeypatch):
+    no_answer_after(chrome, monkeypatch, {ALT_L}, set())
+    session = t.StreamingSession()
+    session.write(" plain")
+    session.stop()
+    assert [c for c in ran(chrome) if c in ("type", "key")] == []
+    assert session.route == "none"
+    assert chrome.statuses[-1][0] == "⚠️ X11"
+
+
+def test_x_not_answering_mid_wait_sends_no_final_paste(chrome, monkeypatch):
+    no_answer_after(chrome, monkeypatch, {ALT_L}, set())
+    with pytest.raises(t.XTimeout):
+        t.paste_text(" schön")
+    assert [c for c in ran(chrome) if c in ("key", "windowactivate")] == []
+
+
+def test_the_retry_key_past_the_cap_keeps_the_text(chrome, monkeypatch):
+    import threading
+
+    added = []
+    history = type("History", (), {
+        "get_pending_audio": lambda self: b"RIFF" + bytes(64),
+        "get_last": lambda self: added[-1] if added else None,
+        "add": lambda self, text, raw=None: added.append(text),
+        "clear_pending_audio": lambda self: None,
+    })()
+    monkeypatch.setattr(t, "history", history)
+    monkeypatch.setattr(t, "state", t.State.IDLE)
+    monkeypatch.setattr(t, "take_target", lambda: None)
+    monkeypatch.setattr(t, "uses_api_after_stop", lambda: True)
+    monkeypatch.setattr(t, "api_hosted", lambda: True, raising=False)
+    monkeypatch.setattr(t, "transcribe_api", lambda wav, kind: "hello world")
+    monkeypatch.setattr(t, "threading", threading)  # the retry's own thread
+    for name in ("beep_success", "beep_error", "set_terminal_title"):
+        monkeypatch.setattr(t, name, lambda *a, **k: None)
+    monkeypatch.setattr(t, "modifier_clock", Clock(10.0))
+    hold(monkeypatch, chrome, {ALT_L})
+    t.create_retry_handler("scroll_lock")("scroll_lock").join(5)
+    assert [c for c in ran(chrome) if c in ("type", "key", "windowactivate")] == []
+    assert added == ["hello world"]  # in the history for the re-paste key
+    assert chrome.statuses[-1][0] == "⚠️ FOCUS"
+    assert t.state == t.State.IDLE

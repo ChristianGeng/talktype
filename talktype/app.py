@@ -70,7 +70,7 @@ from talktype import streaming
 from talktype import undo
 from talktype import usage
 from talktype.hotkey import MODES, PressGate, RecordKey
-from talktype.keynames import hotkey_label, hotkey_name, x_keysym, x_keysym_name  # noqa: F401
+from talktype.keynames import hotkey_label, hotkey_name, key_identity, x_keysym, x_keysym_name  # noqa: F401
 
 # === Configuration ===
 SAMPLE_RATE = 16000
@@ -1431,8 +1431,10 @@ def modifier_keys() -> dict[int, str]:
 def held_keys() -> set[int]:
     """The keys down on any keyboard but the XTEST one: what the user holds.
 
-    Only asked when XTEST has a modifier down, which is rare. XTimeout
-    raises; any other failure counts as nothing held.
+    Asked when XTEST has a modifier down, and before every key send by
+    the #194 wait: `xinput --list` and one `--query-state` per keyboard,
+    about 11 ms for six calls (the master keyboard can't be queried).
+    XTimeout raises; any other failure counts as nothing held.
     """
     try:
         listing = x_output([XINPUT, "--list", "--short"]).decode()
@@ -1490,13 +1492,37 @@ MODIFIER_WAIT_MAX_S = 30.0
 modifier_clock = time.monotonic  # the wait's clock; tests replace it
 
 
+HOTKEY_OPTIONS = ("hotkey", "recovery_hotkey", "retry_hotkey", "undo_hotkey")
+
+
+def own_keysyms() -> set[int]:
+    """The X keysyms of TalkType's own keys (record, re-paste, retry, undo).
+
+    A modifier bound to one of them (Control_R as a hold-to-talk record
+    key) is held on purpose while TalkType writes, so it is not waited for.
+    """
+    keysyms = set()
+    for option in HOTKEY_OPTIONS:
+        key = key_identity(getattr(config, option, None))
+        if isinstance(key, keyboard.Key):
+            key = key.value.vk
+        if isinstance(key, int):
+            keysyms.add(key)
+    return keysyms
+
+
 def held_modifiers() -> list[tuple[int, str]]:
     """The modifiers the user holds on a keyboard of their own, as
-    (keycode, name); none without xinput. XTimeout raises."""
+    (keycode, name), but not TalkType's own keys (own_keysyms()); none
+    without xinput. XTimeout raises."""
     if SYSTEM != "Linux" or not XINPUT:
         return []
     held = held_keys()
-    return modifiers.stuck(held, modifier_keys()) if held else []
+    if not held:
+        return []
+    own = own_keysyms()
+    return [(code, name) for code, name in modifiers.stuck(held, modifier_keys())
+            if x_keysym(name) not in own]
 
 
 def wait_for_modifiers():
@@ -3283,13 +3309,16 @@ class FocusLeft(Exception):
     """A window other than target_window has the focus; keys would go there."""
 
 
-def focus_moved_detail() -> str:
+def focus_moved_detail(reason: str = "") -> str:
     """The status when a dictation stopped because the focus moved (#181):
-    the text is in the history, and the re-paste key, if bound, pastes it."""
+    the text is in the history, and the re-paste key, if bound, pastes it.
+    reason, if given, replaces "Focus moved": a modifier held past the
+    #194 cap (FocusLeft's text)."""
+    cause = reason or "Focus moved"
     key = getattr(config, "recovery_hotkey", None)
     if key and get_hotkey(key):
-        return f"Focus moved; the text is in the history, {hotkey_label(key)} pastes the rest"
-    return "Focus moved; the text is in the history"
+        return f"{cause}; the text is in the history, {hotkey_label(key)} pastes the rest"
+    return f"{cause}; the text is in the history"
 
 
 # (whole text, rest): after a dictation stopped because the focus moved
@@ -3520,12 +3549,12 @@ class StreamingSession:
         """
         try:
             StreamingSession._write(self, text, tail, route)
-        except FocusLeft:
+        except FocusLeft as error:
             # The user switched away: never take the focus back (#181).
             log_stream("focus moved to another window; stopped writing")
             self.route = "none"
             self.focus_moved = True
-            show_status("⚠️ FOCUS", focus_moved_detail())
+            show_status("⚠️ FOCUS", focus_moved_detail(str(error)))
         except XTimeout as error:
             log_stream(f"{error}; stopped writing")
             self.route = "none"
@@ -3597,13 +3626,13 @@ class StreamingSession:
             log_stream("clipboard unavailable; typing instead")
             self.route = "type"
             written = stream_write(text, self.route, getattr(self, "kitty_window", None))
-        except FocusLeft:
+        except FocusLeft as error:
             # Like Emacs stopping: nothing more is written for this recording,
             # and the window is never activated again (#181).
             log_stream("focus moved to another window; stopped writing")
             self.route = "none"
             self.focus_moved = True
-            show_status("⚠️ FOCUS", focus_moved_detail())
+            show_status("⚠️ FOCUS", focus_moved_detail(str(error)))
             return
         took = time.monotonic() - started
         if took > SLOW_WRITE_S:
@@ -4680,7 +4709,7 @@ def report_unpasted(error: Exception | None = None):
     if isinstance(error, EmacsNotWritten):
         show_status("⚠️ NOT WRITTEN", error.detail)
     elif isinstance(error, FocusLeft):  # a modifier held past the cap (#194)
-        show_status("⚠️ FOCUS", focus_moved_detail())
+        show_status("⚠️ FOCUS", focus_moved_detail(str(error)))
     else:
         show_status("⚠️ NOT WRITTEN", "No answer from X; the text is in the history")
 
