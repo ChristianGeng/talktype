@@ -2221,7 +2221,7 @@ of `11L`, `DG`, `Gem`, `Mis`, `OAI`, `Nem` and `Pk`. The logos are the
 vendors' marks, so TalkType ships none: `M-x talktype-fetch-icons`
 downloads them once, from each vendor's own site
 (`talktype-status-icon-urls`, over https only, each URL once, a whole
-PNG or SVG only), into `talktype-icon-directory`
+PNG or SVG only, no SVG using CSS variables, which Emacs draws empty), into `talktype-icon-directory`
 (`$XDG_CACHE_HOME/talktype/icons/`, else `~/.cache/talktype/icons/`)
 and names in the echo area which worked. It is the only command that
 goes to the network; the mode line never does. Emacs waits for it, up

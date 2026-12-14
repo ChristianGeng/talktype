@@ -1740,6 +1740,25 @@ batch Emacs shows none; `created' counts `create-image' calls."
         (end-of-file nil)))
     (should (= (length found) (length wanted)))))
 
+(ert-deftest talktype-test-icon-type-refuses-css-variables ()
+  "librsvg (2.52) draws nothing for a fill of var(--x): openai.com's
+favicon.svg came out empty.  Such an SVG is refused, so the fetch says so."
+  (should-not (talktype--icon-type
+               (concat "<svg><style>:root { --fill: #000; }</style>"
+                       "<path fill=\"var(--fill)\" d=\"M0 0h1\"/></svg>")))
+  (should-not (talktype--icon-type
+               "<svg><path style=\"fill: VAR( --x )\" d=\"M0 0h1\"/></svg>"))
+  ;; A name containing var, and fixed colours, are fine.
+  (should (eq (talktype--icon-type
+               "<svg><path id=\"variant\" fill=\"#000\" d=\"M0 0h1\"/></svg>")
+              'svg)))
+
+(ert-deftest talktype-test-openai-logo-is-a-png ()
+  "openai.com's favicon.svg needs CSS variables; its apple-icon.png doesn't."
+  (should (equal (alist-get "OAI" (default-value 'talktype-status-icon-urls)
+                            nil nil #'equal)
+                 "https://openai.com/apple-icon.png")))
+
 (ert-deftest talktype-test-icon-type-takes-only-png-and-svg ()
   (should (eq (talktype--icon-type talktype-test--png) 'png))
   (should (eq (talktype--icon-type "<svg xmlns=\"x\"></svg>") 'svg))
