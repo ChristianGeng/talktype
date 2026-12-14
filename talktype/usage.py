@@ -33,6 +33,7 @@ import os
 import sys
 import threading
 from collections.abc import Callable, Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import yaml
@@ -40,6 +41,7 @@ import yaml
 from talktype import apikey, balance, capabilities, profiles
 from talktype import language as languages
 from talktype import providers as provider_settings
+from talktype import usage_compare
 
 FILE_NAME = "usage.jsonl"
 KINDS = ("stream", "final", "retry")
@@ -51,6 +53,8 @@ START_TIMEOUT_S = 5
 KEY_SETTINGS = {
     "deepgram": ("deepgram_billing_key_command", "deepgram_billing_key_env"),
     "elevenlabs": ("elevenlabs_key_command", "elevenlabs_key_env"),
+    # Only for `--compare` (#227): Soniox's usage summary takes the plain key.
+    "soniox": ("soniox_key_command", "soniox_key_env"),
 }
 TEXT_SETTINGS = (
     *(key for pair in KEY_SETTINGS.values() for key in pair),
@@ -390,6 +394,12 @@ def query(
     timeout: float = balance.TIMEOUT_S,
 ) -> balance.Credit:
     """`name`'s balance; BalanceError if it can't be read (no key in the message)."""
+    return _ask(name, checked, queries[name], timeout)
+
+
+def _ask(name: str, checked: Mapping, call: Callable, timeout: float, *args):
+    """Read `name`'s key and call `call(secret, *args, **options)`; a
+    BalanceError without the key in it."""
     key = key_for(name, checked)
     if key is None:
         command_key, env_key = KEY_SETTINGS[name]
@@ -407,7 +417,7 @@ def query(
     if name == "deepgram" and checked.get("deepgram_project"):
         kwargs["project"] = checked["deepgram_project"]
     try:
-        return queries[name](secret, **kwargs)
+        return call(secret, *args, **kwargs)
     except balance.BalanceError as e:
         message = str(e)
         if len(secret) >= 8:  # a short one would garble the words, not hide a key
@@ -441,6 +451,50 @@ def balances(
         if name in used:
             shown.append((balance.LABELS[name], f"console only: {url}"))
     return shown
+
+
+def compare(
+    checked: Mapping,
+    used: Iterable[str],
+    records: Iterable[dict],
+    first: dt.date,
+    last: dt.date,
+    queries: Mapping[str, Callable] | None = None,
+    timeout: float = balance.TIMEOUT_S,
+) -> list[str]:
+    """The providers' own usage per day beside TalkType's records (#227),
+    as lines: for each provider with a key, asked in parallel; for a used
+    provider without one, where to set it; for a used one without a usage
+    API, that. Sorted by provider; no key in any line."""
+    queries = usage_compare.QUERIES if queries is None else queries
+    used = set(used) - {"local"}
+    records = list(records)
+    asked = [name for name in queries if key_for(name, checked) is not None]
+
+    def one(name: str) -> list[str]:
+        label = usage_compare.LABELS[name]
+        try:
+            billed = _ask(name, checked, queries[name], timeout, first, last)
+        except balance.BalanceError as e:
+            return [f"{label}: not read: {e}"]
+        except Exception as e:  # a bug: one line, not a traceback mid-report
+            return [f"{label}: not read: {type(e).__name__}"]
+        mine = usage_compare.own(records, name, first, last)
+        return usage_compare.lines(label, billed, mine, first, last)
+
+    found: dict[str, list[str]] = {}
+    if asked:
+        with ThreadPoolExecutor(max_workers=len(asked)) as pool:
+            for name, lines in zip(asked, pool.map(one, asked)):
+                found[usage_compare.LABELS[name]] = lines
+    for name in sorted(used):
+        label = usage_compare.LABELS.get(name, name.capitalize())
+        if name in queries and name not in asked:
+            command_key = KEY_SETTINGS[name][0]
+            found[label] = [f"{label}: set {SECTION}.{command_key} to compare"]
+        elif name in usage_compare.NO_API:
+            found[label] = [f"{label}: {usage_compare.NO_API[name]}"]
+    return [line for label in sorted(found) for line in found[label]]
 
 
 def low_balances(
@@ -616,6 +670,12 @@ def parser() -> argparse.ArgumentParser:
         "--days", type=int, default=DAYS, help=f"days to list (default {DAYS})"
     )
     p.add_argument("--no-balance", action="store_true", help="don't ask the providers")
+    p.add_argument(
+        "--compare",
+        action="store_true",
+        help="also ask the providers that report usage (Soniox, Deepgram) for "
+        "theirs per day and show it beside TalkType's records",
+    )
     p.add_argument("--json", action="store_true", help="print JSON")
     p.add_argument(
         "--profile",
@@ -639,8 +699,9 @@ def main(argv=None, today: dt.date | None = None, queries=balance.QUERIES) -> in
         return 1
     data = summary(records, today or dt.date.today(), args.days)
     shown = None
+    compared = None
     problem = None
-    if not args.no_balance:
+    if not args.no_balance or args.compare:
         try:
             config = load_config(profile=args.profile)
             checked = settings(config)
@@ -648,9 +709,16 @@ def main(argv=None, today: dt.date | None = None, queries=balance.QUERIES) -> in
             problem = f"config: {e}"
         else:
             used = set(data["total"]) | providers_in_use(config)
-            shown = balances(checked, used, queries)
+            if not args.no_balance:
+                shown = balances(checked, used, queries)
+            if args.compare:
+                today_ = today or dt.date.today()
+                first = today_ - dt.timedelta(days=args.days - 1)
+                compared = compare(checked, used, records, first, today_)
     unused = unused_providers(data, shown)
     if args.json:
+        if compared is not None:
+            data["compare"] = compared
         data["balances"] = None if shown is None else dict(shown)
         data["unused"] = unused
         if problem:
@@ -658,6 +726,10 @@ def main(argv=None, today: dt.date | None = None, queries=balance.QUERIES) -> in
         print(json.dumps(data))
     else:
         print(render(data, shown, args.days))
+        if compared is not None:
+            print("\nCompared with the providers' own figures (UTC days)")
+            for line in compared or ["  none: no provider used here reports usage"]:
+                print(f"  {line}")
         if unused:
             named = "; ".join(f"{p} ({', '.join(n)})" for p, n in unused.items())
             print(f"\nNot used in this period: {named}")

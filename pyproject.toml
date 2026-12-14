@@ -90,6 +90,7 @@ only_mutate = [
     "talktype/streaming.py",
     "talktype/undo.py",
     "talktype/usage.py",
+    "talktype/usage_compare.py",
     "talktype/wizard_config.py",
 ]
 pytest_add_cli_args_test_selection = [
@@ -126,5 +127,6 @@ pytest_add_cli_args_test_selection = [
     "tests/test_streaming.py",
     "tests/test_undo.py",
     "tests/test_usage.py",
+    "tests/test_usage_compare.py",
     "tests/test_wizard_config.py",
 ]

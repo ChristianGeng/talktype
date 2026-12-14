@@ -1045,6 +1045,17 @@ Return the messages it showed, once the process has ended."
     (should (equal (plist-get args :command) '("my-usage" "--no-balance")))
     (kill-buffer (plist-get args :buffer))))
 
+(ert-deftest talktype-test-usage-compare-passes-the-flag ()
+  (let ((talktype-usage-command "my-usage")
+        (talktype-usage-compare t)
+        args)
+    (cl-letf (((symbol-function 'make-process)
+               (lambda (&rest plist) (setq args plist) nil))
+              ((symbol-function 'message) #'ignore))
+      (talktype-usage))
+    (should (equal (plist-get args :command) '("my-usage" "--compare")))
+    (kill-buffer (plist-get args :buffer))))
+
 (ert-deftest talktype-test-usage-shows-the-summary-in-its-buffer ()
   (should (equal (talktype-test--usage-with-script
                   "#!/bin/sh\necho \"TalkType usage, estimated $*\"\necho \"  deepgram 2.0 min\"\n")

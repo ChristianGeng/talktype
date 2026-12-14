@@ -38,6 +38,7 @@ ENGINE = (
     # talktype-usage too (#138).
     "talktype.balance",
     "talktype.usage",
+    "talktype.usage_compare",
     # talktype-profile language (#139).
     "talktype.language",
     # usage.load_config resolves providers for them too (#130).

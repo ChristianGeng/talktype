@@ -800,6 +800,46 @@ Balances
   profile as TalkType does (`TALKTYPE_PROFILE`, else `profile.yaml`); for a
   TalkType started with `--profile PATH`, pass the same `--profile PATH`.
 
+#### Compare with the provider
+
+The usage file counts only what this machine sent. Anything else using the
+same key (another machine, another program, a leaked key) shows only in
+the provider's own figures, so for providers that report usage per day:
+
+```bash
+talktype-usage --compare               # the last 7 days beside the provider's figures
+talktype-usage --compare --no-balance  # only the comparison
+```
+
+```
+Compared with the providers' own figures (UTC days)
+  Deepgram 2026-12-14: 45.0 min billed, 10.0 min from TalkType here, 35.0 min not from this machine
+  ElevenLabs: no usage API (its endpoints are deprecated or undocumented for keys)
+  Soniox 2026-12-14: $0.12 billed, $0.05 from TalkType here, $0.07 not from this machine
+```
+
+- **Soniox** (`GET /v1/usage/summary`): the project's cost in USD per day;
+  the plain key works. Set `usage.soniox_key_command` or `soniox_key_env`
+  (same form as the balance keys above).
+- **Deepgram** (`GET /v1/projects/{id}/usage/breakdown`): audio hours per
+  day (shown in minutes), `listen` requests only, with the billing key and
+  `deepgram_project` of the balances. If Deepgram refuses it, the line
+  says the key may lack the usage scope; Deepgram's page doesn't name the
+  scope, so that is a hint.
+- **ElevenLabs, OpenAI, Mistral**: listed as "no usage API". ElevenLabs'
+  character-stats endpoint is deprecated and its replacement documents
+  neither the key it needs nor that it counts speech to text.
+- Days are UTC, the providers' days (TalkType's records are converted).
+  The comparison is in the provider's unit: USD for Soniox (TalkType's
+  figure is its estimate at list prices, or your `cost_per_min`), audio
+  time for Deepgram. A figure within half a cent or a second "matches";
+  TalkType above the provider is shown as "more than billed".
+- The providers are asked in parallel, each with a timeout of ten
+  seconds; a failure is one line (`Soniox: not read: …`), never a key.
+  `--json` adds the lines as `compare`. In Emacs, set
+  `talktype-usage-compare` to `t` to add `--compare` to `M-x
+  talktype-usage`.
+
 ### Profiles
 
 To switch between setups you use often (local streaming, the API only, …)

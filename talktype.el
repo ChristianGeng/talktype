@@ -111,6 +111,13 @@ lets the engine detect the language."
   :type 'string
   :group 'talktype)
 
+(defcustom talktype-usage-compare nil
+  "Non-nil: `talktype-usage' also passes `--compare' (#227).
+The summary then has a line per provider and day with the provider's own
+usage figure next to TalkType's records."
+  :type 'boolean
+  :group 'talktype)
+
 (defconst talktype--mode-line-indicator
   (propertize " ● REC" 'face 'talktype-recording)
   "Element in `global-mode-string' while a dictation is open.")
@@ -717,7 +724,8 @@ provider is asked."
         (make-process :name "talktype-usage"
                       :buffer buffer
                       :command (append (list talktype-usage-command)
-                                       (and no-balance '("--no-balance")))
+                                       (and no-balance '("--no-balance"))
+                                       (and talktype-usage-compare '("--compare")))
                       :connection-type 'pipe
                       :noquery t
                       :sentinel #'talktype--usage-sentinel)
