@@ -224,6 +224,14 @@ def test_a_server_closing_before_termination_is_a_failure(api):
     assert session.finish() == "Half"
 
 
+def test_a_close_after_terminate_without_termination_keeps_the_open_turn(api):
+    session = t.AssemblyAIRealtimeSession()
+    api.conn.at_end = [turn("Half"), None]
+    assert session.finish() == "Half"
+    assert session.failure == "the server closed the connection"
+    assert session.uncertain_end
+
+
 def test_no_termination_fails_after_the_deadline(api, monkeypatch):
     monkeypatch.setattr(t, "REALTIME_FINISH_S", 0.3)
     session = t.AssemblyAIRealtimeSession()
@@ -253,6 +261,30 @@ def test_typed_words_the_end_leaves_unconfirmed_keep_the_recording(api, monkeypa
     t.transcribe_and_paste(LOUD, session)
     assert session.uncertain_end
     assert api.history.pending is not None  # kept for the retry key
+
+
+def test_typed_words_a_shorter_final_leaves_keep_the_recording(api, monkeypatch):
+    api.env.config.type_interim = True
+    monkeypatch.setattr(t, "choose_route", lambda: "type")
+    session = t.AssemblyAIRealtimeSession()
+    api.conn.push(turn("call alice now"), turn("call alice now"), turn("call alice now"))
+    wait_for(lambda: typed(api) == " call alice")
+    api.conn.at_end = [turn("Call.", end=True), TERMINATION]
+    t.transcribe_and_paste(LOUD, session)
+    assert session.uncertain_end
+    assert api.history.pending is not None
+
+
+def test_typed_words_an_empty_final_drops_keep_the_recording(api, monkeypatch):
+    api.env.config.type_interim = True
+    monkeypatch.setattr(t, "choose_route", lambda: "type")
+    session = t.AssemblyAIRealtimeSession()
+    api.conn.push(turn("call alice now"), turn("call alice now"), turn("call alice now"))
+    wait_for(lambda: typed(api) == " call alice")
+    api.conn.at_end = [turn("", end=True), TERMINATION]
+    t.transcribe_and_paste(LOUD, session)
+    assert session.uncertain_end
+    assert api.history.pending is not None
 
 
 # --- the key never reaches a message, output, status or usage ---

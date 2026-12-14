@@ -166,6 +166,47 @@ def test_typed_words_an_empty_final_leaves_are_not_carried():
     assert not tr.segment.typed_ahead
 
 
+def test_typed_words_an_empty_final_drops_keep_the_recording():
+    tr = aa.Transcript(type_interim=True)
+    tr.feed(turn("call alice "))
+    tr.feed(turn("call alice "))
+    assert tr.segment.typed_ahead
+    tr.feed(turn("", end=True))
+    assert tr.uncertain
+
+
+def test_an_empty_final_does_not_block_the_turns_later_final():
+    tr = aa.Transcript()
+    assert tr.feed(turn("", end=True, order=3)) == []
+    assert tr.handle(turn("Hello.", end=True, order=3)) == " Hello."
+
+
+def test_an_empty_final_without_typed_words_is_certain():
+    tr = aa.Transcript(type_interim=True)
+    tr.feed(turn("", end=True))
+    assert not tr.uncertain
+
+
+def test_a_shorter_final_is_uncertain_and_carries_nothing_to_the_next_turn():
+    tr = aa.Transcript(type_interim=True)
+    tr.feed(turn("book flight now"))
+    tr.feed(turn("book flight now"))
+    tr.feed(turn("book flight now"))
+    assert tr.segment.typed_ahead
+    tr.feed(turn("Book.", end=True, order=0))
+    assert tr.uncertain
+    assert tr.segment.carry == []
+    # The next turn's similar opening word is new speech, not a revision.
+    assert tr.handle(turn("Flights are booked.", end=True, order=1)) == " Flights are booked."
+
+
+def test_the_language_hint_is_none_for_detection_codes():
+    for code in ("multi", "auto", "MULTI"):
+        assert aa.language(code) is None
+        assert "language_codes" not in query(aa.stream_url(aa.DEFAULT_URL, aa.DEFAULT_MODEL, code))
+    assert aa.language("de-AT") == "de"
+
+
 def test_the_last_provisional_word_is_not_typed_until_it_is_complete():
     tr = aa.Transcript(type_interim=True)
     tr.feed(turn("good mor"))

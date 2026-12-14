@@ -64,6 +64,9 @@ RATE = 16000  # pcm_s16le at the rate TalkType records at: no resampling
 CHUNK_BYTES = RATE * 2 // 10
 MIN_BYTES = RATE * 2 * 20 // 1000
 KEYTERMS = 100
+# Codes that ask a provider to detect the language (language.DETECT; not
+# imported: language imports capabilities, which imports this module).
+DETECT = ("multi", "auto")
 KEYTERM_CHARS = 50
 # The query's parameters TalkType decides; the URL's other ones are kept.
 FIXED = {"encoding": "pcm_s16le", "sample_rate": str(RATE)}
@@ -78,10 +81,12 @@ _WORD_END = (".", ",", "!", "?", ";", ":")
 
 def language(code: str | None) -> str | None:
     """The language hint: the language part of a code (`de` for `de-AT`),
-    lower case; None without one (AssemblyAI then detects)."""
+    lower case; None without one, or for `multi` / `auto` (detection codes
+    of other providers; AssemblyAI has no such code and then detects)."""
     if not isinstance(code, str) or not code.strip():
         return None
-    return re.split(r"[-_]", code.strip(), maxsplit=1)[0].lower()
+    part = re.split(r"[-_]", code.strip(), maxsplit=1)[0].lower()
+    return None if part in DETECT else part
 
 
 def keyterms_that_fit(terms: list[str] | None) -> list[str]:
@@ -198,16 +203,23 @@ class Transcript:
     def _end_of_turn(self, order, text: str) -> list[tuple[str, bool]]:
         if order is not None and order in self.done_turns:
             return []  # the same turn again (formatted): already written
-        self.done_turns.add(order)
         self.interim = ""
         if not text:
-            self.segment.final("")  # nothing heard: typed words carry nowhere
+            # Typed words on screen that were not heard after all: keep the
+            # recording. The order stays open for a later non-empty final.
+            self.uncertain = self.uncertain or self.segment.typed_ahead
+            self.segment.final("")
             return []
+        self.done_turns.add(order)
         out = []
         written = self._final(text)
         if written:
             out.append((written, False))
-        self.uncertain = self.uncertain or self.segment.uncertain
+        # A final covers the whole turn: typed words it left unconfirmed
+        # (carry) are uncertain, and belong to no later turn, which must
+        # not skip its own opening words as a revision of them.
+        self.uncertain = self.uncertain or self.segment.uncertain or bool(self.segment.carry)
+        self.segment.carry = []
         self.gap = True
         out.append(("", True))
         return out
