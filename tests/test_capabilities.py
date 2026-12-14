@@ -7,6 +7,7 @@ instead of repeating their constants, so the table can't drift from them.
 The last tests compare `capabilities_for` with what the app itself decides.
 """
 
+import datetime
 import inspect
 import os
 import sys
@@ -459,7 +460,55 @@ def test_the_price_comes_from_the_config_else_the_default():
     assert capabilities.cost_per_min(deepgram_live, config, None) == 0.0077
     assert capabilities.cost_per_min(ENTRIES["openai-api"], config) == 0.0
     assert capabilities.cost_per_min(ENTRIES["whisper"], config) == 0.0
-    assert capabilities.PRICE_DATE == "2026-12"
+
+
+def test_the_price_date_is_a_day():
+    """PRICE_DATE is the day the prices were read (#207), as YYYY-MM-DD."""
+    day = datetime.date.fromisoformat(capabilities.PRICE_DATE)
+    assert capabilities.PRICE_DATE == day.isoformat()
+
+
+def priced(entry):
+    return bool(entry.cost_per_min) or bool(entry.model_prices)
+
+
+def https(url):
+    parts = urllib.parse.urlsplit(url or "")
+    return parts.scheme == "https" and bool(parts.hostname) and "." in parts.hostname
+
+
+# The cloud entries without one vendor: the API URL decides who answers.
+NO_VENDOR = {"compatible-api", "server-api"}
+
+
+@pytest.mark.parametrize("name", [n for n, e in ENTRIES.items() if priced(e)])
+def test_every_price_names_its_page(name):
+    """provider-watch.yml reads each price_url monthly (#207)."""
+    assert https(ENTRIES[name].price_url), ENTRIES[name].price_url
+
+
+@pytest.mark.parametrize(
+    "name", [n for n, e in ENTRIES.items() if e.location == "cloud" and n not in NO_VENDOR]
+)
+def test_every_cloud_entry_names_its_changelog(name):
+    """provider-watch.yml reads each api_docs_url for API changes (#207)."""
+    assert https(ENTRIES[name].api_docs_url), ENTRIES[name].api_docs_url
+
+
+def test_unpriced_and_vendorless_entries_name_no_page():
+    for entry in ENTRIES.values():
+        if not priced(entry):
+            assert entry.price_url is None, entry.name
+        if entry.location == "local" or entry.name in NO_VENDOR:
+            assert entry.api_docs_url is None, entry.name
+
+
+def test_a_vendors_stream_and_api_share_their_pages():
+    """deepgram-realtime and deepgram-api are one vendor, one page each."""
+    for name, entry in ENTRIES.items():
+        if name.endswith("-realtime") and name.replace("-realtime", "-api") in ENTRIES:
+            api = ENTRIES[name.replace("-realtime", "-api")]
+            assert (entry.price_url, entry.api_docs_url) == (api.price_url, api.api_docs_url)
 
 
 @pytest.mark.parametrize(
