@@ -851,13 +851,16 @@ In the repository root:
   `api-changes.md` and `implement.md` (pages are data, not
   instructions). The Claude jobs hold a read-only token, an explicit
   `--allowedTools` (shell only for the test commands, in `implement`) and
-  `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`; Claude answers with a
+  `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` (with bubblewrap in `implement`,
+  whose commands run tests Claude wrote); Claude answers with a
   `--json-schema` structured output and leaves its change as a patch.
   Jobs without Claude then file the issues (`issues`: label
   `provider-api`, plus `breaking`; a title filed before is skipped) and
   open the pull requests (`prices-pr`, `implement-pr` as drafts): they
   apply the patch to a fresh checkout, refuse paths
-  `.github/provider-watch/check-paths.sh` doesn't list, and push only
+  `.github/provider-watch/check-paths.sh` doesn't list, defuse
+  mentions, `#N` and closing keywords in Claude's text
+  (`.github/provider-watch/defuse.sh`), and push only
   `provider-watch/*` branches. `tests/test_provider_watch.py` holds these
   guards.
 - `tests/` — pytest suite and `talktype-test.el` (ERT).

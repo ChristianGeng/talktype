@@ -19,10 +19,12 @@ name: Provider watch
 # say so, and the jobs that run Claude hold a read-only token, get only the
 # tools in their --allowedTools (no shell but the test commands), and run
 # with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, which keeps the Claude token out of
-# the commands' environment. Claude's answer reaches GitHub only through the
-# jobs after it, which run no code from the change: they apply its patch to a
-# fresh checkout, refuse paths outside check-paths.sh's list, and push only
-# provider-watch/* branches. Nothing merges and nothing pushes to main; a
+# the commands' environment (in implement, which runs tests Claude writes,
+# also in a PID namespace of their own). Claude's answer reaches GitHub only
+# through the jobs after it, which run no code from the change: they apply
+# its patch to a fresh checkout, refuse paths outside check-paths.sh's list,
+# defuse @mentions, #references and closing keywords (defuse.sh), and push
+# only provider-watch/* branches. Nothing merges and nothing pushes to main; a
 # person reviews every pull request, and a draft one is tried with a real
 # key first (CI has none).
 #
@@ -103,6 +105,11 @@ jobs:
           else
             echo "Claude gave no answer; see the log." >> "$GITHUB_STEP_SUMMARY"
           fi
+      # Before any code from the change runs.
+      - name: Paths
+        run: |
+          git add -A
+          bash .github/provider-watch/check-paths.sh prices
       # The table follows capabilities.py; Claude has no shell to run it.
       - name: Comparison table
         run: uv run python -m talktype.comparison README.md
@@ -159,8 +166,8 @@ jobs:
         run: |
           branch="provider-watch/prices-$(date -u +%Y-%m)"
           if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
-            echo "::warning::$branch exists already: delete it (closing its pull request) to propose again."
-            exit 0
+            echo "::error::$branch exists already: delete it (closing its pull request) to propose again."
+            exit 1
           fi
           git switch -c "$branch"
           git -c user.name='github-actions[bot]' \
@@ -168,9 +175,8 @@ jobs:
               commit -q -m "Update provider prices" \
               -m "Read from the vendors' pricing pages by provider-watch.yml: $RUN_URL"
           git push origin "HEAD:refs/heads/$branch"
-          zw=$(printf '​')  # no @mention from a page's text
           {
-            sed "s/@/@$zw/g" "$RUNNER_TEMP/out/body.md"
+            bash .github/provider-watch/defuse.sh < "$RUNNER_TEMP/out/body.md"
             echo
             echo "---"
             echo "Opened by [provider-watch.yml]($RUN_URL); the tests passed there."
@@ -246,10 +252,14 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
+      contents: read
       issues: write
     outputs:
       breaking: ${{ steps.file.outputs.breaking }}
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
       - name: File issues
         id: file
         env:
@@ -268,19 +278,18 @@ jobs:
             fi
           done
           gh issue list --label provider-api --state all --limit 500 --json title --jq '.[].title' > known.txt
-          zw=$(printf '​')  # no @mention from a page's text
           breaking=()
           n=$(jq '.changes | length' <<< "$CHANGES")
           for ((i = 0; i < n && i < 10; i++)); do
             vendor=$(jq -r ".changes[$i].vendor" <<< "$CHANGES" | tr -d '\r\n' | cut -c1-30)
             what=$(jq -r ".changes[$i].title" <<< "$CHANGES" | tr -d '\r\n' | cut -c1-100)
-            title="$vendor: $what"
+            title=$(printf '%s: %s\n' "$vendor" "$what" | bash .github/provider-watch/defuse.sh)
             if grep -Fxq -- "$title" known.txt; then
               echo "Filed before: $title" >> "$GITHUB_STEP_SUMMARY"
               continue
             fi
             {
-              jq -r ".changes[$i].body" <<< "$CHANGES" | sed "s/@/@$zw/g"
+              jq -r ".changes[$i].body" <<< "$CHANGES" | bash .github/provider-watch/defuse.sh
               echo
               echo "---"
               echo "Filed by [provider-watch.yml]($RUN_URL) from the vendor's pages; check the source before acting on it."
@@ -324,6 +333,16 @@ jobs:
           sudo apt-get install -y --no-install-recommends pulseaudio
           pulseaudio --start --exit-idle-time=-1
           pactl info
+      # Claude writes tests and runs them: its commands run in a PID
+      # namespace of their own (bubblewrap), so they can't read the Claude
+      # token from its process either, as claude-code-action does for
+      # untrusted input.
+      - name: Subprocess isolation
+        run: |
+          sudo apt-get install -y --no-install-recommends bubblewrap socat
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
       # The issue, for Claude to read: it has no gh.
       - name: Issue
         env:
@@ -355,7 +374,7 @@ jobs:
           prompt: ${{ steps.prompt.outputs.text }}
           claude_args: >-
             --max-turns 150
-            --allowedTools "WebFetch,WebSearch,Read,Edit,Write,Glob,Grep,Bash(xvfb-run -a uv run --python 3.13 pytest:*),Bash(emacs --batch -Q -L . -l tests/talktype-test.el:*),Bash(uv run python -m talktype.comparison README.md),Bash(git diff:*),Bash(git status:*)"
+            --allowedTools "WebFetch,WebSearch,Read,Edit,Write,Glob,Grep,Bash(xvfb-run -a uv run --python 3.13 pytest -q -p no:cacheprovider:*),Bash(emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit),Bash(uv run python -m talktype.comparison README.md),Bash(git diff:*),Bash(git status:*)"
             --json-schema '{"type":"object","properties":{"pr_title":{"type":"string"},"pr_body":{"type":"string"},"summary":{"type":"string"}},"required":["pr_title","pr_body","summary"]}'
       - name: Summary
         if: always()
@@ -438,21 +457,20 @@ jobs:
         run: |
           branch="provider-watch/issue-$ISSUE"
           if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
-            echo "::warning::$branch exists already."
-            exit 0
+            echo "::error::$branch exists already: delete it (closing its pull request) to propose again."
+            exit 1
           fi
-          title=$(tr -d '\r\n' < "$RUNNER_TEMP/out/title.txt" | cut -c1-72)
+          title=$(tr -d '\r\n' < "$RUNNER_TEMP/out/title.txt" | cut -c1-72 | bash .github/provider-watch/defuse.sh)
           title=${title:-"Follow the provider API change in #$ISSUE"}
           git switch -c "$branch"
           git -c user.name='github-actions[bot]' \
               -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
               commit -q -m "$title" -m "Closes #$ISSUE. Written by provider-watch.yml: $RUN_URL"
           git push origin "HEAD:refs/heads/$branch"
-          zw=$(printf '​')  # no @mention from a page's text
           {
             echo "Closes #$ISSUE"
             echo
-            sed "s/@/@$zw/g" "$RUNNER_TEMP/out/body.md"
+            bash .github/provider-watch/defuse.sh < "$RUNNER_TEMP/out/body.md"
             echo
             echo "---"
             echo "Written by Claude in [provider-watch.yml]($RUN_URL); tests there: **$(cat "$RUNNER_TEMP/out/tests.txt")**."

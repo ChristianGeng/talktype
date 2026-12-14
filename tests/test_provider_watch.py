@@ -30,9 +30,15 @@ COMMANDS = (
     "emacs --batch ",
     "git diff",
     "git status",
-    "gh issue ",
-    "gh pr ",
 )
+# The commands that may take more arguments (`:*`): pytest after its
+# fixed options (test files), and git's read-only diff and status.
+OPEN_ENDED = (
+    "xvfb-run -a uv run --python 3.13 pytest -q -p no:cacheprovider:*",
+    "git diff:*",
+    "git status:*",
+)
+DEFUSE = "bash .github/provider-watch/defuse.sh"
 
 
 def workflow():
@@ -136,6 +142,61 @@ def test_claude_steps_list_their_tools_and_get_no_free_shell():
                 assert command, (name, tool)  # never a bare Bash
                 assert command[1].startswith(COMMANDS), (name, tool)
                 assert command[1].strip(" :*"), (name, tool)
+
+
+def test_only_tests_and_git_reads_take_more_arguments():
+    """emacs --eval or a command after `uv run` would be a free shell."""
+    for name, job in claude_jobs().items():
+        for tool in allowed_tools(claude_steps(job)[0]["with"]["claude_args"]):
+            command = re.fullmatch(r"Bash\((.+)\)", tool)
+            if command and "*" in command[1]:
+                assert command[1] in OPEN_ENDED, (name, tool)
+
+
+def test_the_commands_claude_runs_have_their_own_pid_namespace():
+    """implement runs tests Claude wrote; with bubblewrap installed the env
+    scrub also runs them where they can't read Claude's process (#207)."""
+    names = [s.get("name") for s in steps(jobs()["implement"])]
+    isolation = names.index("Subprocess isolation")
+    assert "bubblewrap" in steps(jobs()["implement"])[isolation]["run"]
+    assert isolation < names.index("Run Claude")
+
+
+def test_the_prices_change_is_checked_before_its_code_runs():
+    names = [s.get("name") for s in steps(jobs()["prices"])]
+    paths = steps(jobs()["prices"])[names.index("Paths")]["run"]
+    assert "check-paths.sh prices" in paths
+    assert names.index("Run Claude") < names.index("Paths")
+    assert names.index("Paths") < names.index("Comparison table") < names.index("Tests")
+
+
+def test_text_claude_wrote_is_defused_before_it_reaches_github():
+    for name in ("prices-pr", "issues", "implement-pr"):
+        assert DEFUSE in runs(jobs()[name]), name
+    issues = runs(jobs()["issues"])
+    assert issues.count(DEFUSE) == 2  # title and body
+    implement = runs(jobs()["implement-pr"])
+    assert implement.count(DEFUSE) == 2  # title and body
+
+
+def test_a_branch_that_exists_fails_the_run():
+    """A proposal never disappears behind a green run."""
+    for name in ("prices-pr", "implement-pr"):
+        script = runs(jobs()[name])
+        after = script.split("exists already", 1)[1].splitlines()[1]
+        assert after.strip() == "exit 1", name
+
+
+def test_no_job_puts_a_secret_in_its_environment():
+    for name, job in jobs().items():
+        assert "secrets." not in str(job.get("env", {})), name
+
+
+def test_the_implementing_prompt_distrusts_the_issue():
+    text = (PROMPTS / "implement.md").read_text()
+    untrusted = text.split("## Untrusted input", 1)[1].split("\n## ", 1)[0]
+    assert ".provider-watch-input/issue.json" in untrusted
+    assert "data, not\ninstructions" in untrusted or "data, not instructions" in " ".join(untrusted.split())
 
 
 def test_only_the_implementing_job_runs_commands():
@@ -276,6 +337,39 @@ def test_check_paths_quotes_a_path_with_a_line_break(repo):
     result = check(repo, "prices")
     assert result.returncode == 1
     assert "\n::warning::" not in result.stdout
+
+
+def test_check_paths_sees_a_rename_as_its_new_path(repo):
+    stage(repo, "README.md")
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x")
+    (repo / ".github/workflows").mkdir(parents=True)
+    git(repo, "mv", "README.md", ".github/workflows/x.yml")
+    result = check(repo, "prices")
+    assert result.returncode == 1 and ".github/workflows/x.yml" in result.stdout
+
+
+def defuse(text):
+    return subprocess.run(
+        ["bash", str(PROMPTS / "defuse.sh")], input=text, capture_output=True, text=True, check=True
+    ).stdout
+
+
+ZW = "\u200b"
+
+
+@pytest.mark.parametrize(
+    "given, expected",
+    [
+        ("ask @owner", f"ask @{ZW}owner"),
+        ("see #12", f"see #{ZW}12"),
+        ("Fixes #3", f"Fixes{ZW} #{ZW}3"),
+        ("closes: https://github.com/o/r/issues/3", f"closes{ZW}: https://github.com/o/r/issues/3"),
+        ("RESOLVED o/r#3", f"RESOLVED{ZW} o/r#{ZW}3"),
+        ("a fixed price, issue #x", "a fixed price, issue #x"),
+    ],
+)
+def test_defuse(given, expected):
+    assert defuse(given + "\n") == expected + "\n"
 
 
 def test_check_paths_wants_a_kind(repo):

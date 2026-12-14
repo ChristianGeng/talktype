@@ -37,6 +37,7 @@ vendor's documented endpoint.
    run `uv run python -m talktype.comparison README.md`.
 6. Run the gate until it passes:
    - `xvfb-run -a uv run --python 3.13 pytest -q -p no:cacheprovider`
+     (test files after it run only those; nothing may come before `-q`)
    - `emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit`
 7. Only these paths may change: `talktype/*.py`, `tests/test_*.py`,
    `tests/conftest.py`, `README.md`, `CLAUDE.md`, `docs/*.md`. A change
