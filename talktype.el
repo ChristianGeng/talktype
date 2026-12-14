@@ -802,7 +802,9 @@ config.yaml reads the profile and language again."
     ("mistral" . "Mis")
     ("openai" . "OAI")
     ("nemotron" . "Nem")
-    ("parakeet" . "Pk"))
+    ("parakeet" . "Pk")
+    ("speechmatics" . "SM")
+    ("soniox" . "Snx"))
   "How `talktype-mode' shortens the profile's name in the mode line.
 An alist of (REGEXP . REPLACEMENT), applied in order with
 `replace-regexp-in-string' to the last part of the profile's path, each
@@ -861,7 +863,9 @@ show keeps the text of `talktype-status-abbreviations'."
     ("Mis" . "https://mistral.ai/favicon.svg")
     ("OAI" . "https://openai.com/apple-icon.png")
     ("Nem" . "https://www.nvidia.com/content/dam/en-zz/Solutions/about-nvidia/logo-and-brand/01-nvidia-logo-vert-500x200-2c50-d@2x.png")
-    ("Pk" . "https://www.nvidia.com/content/dam/en-zz/Solutions/about-nvidia/logo-and-brand/01-nvidia-logo-vert-500x200-2c50-d@2x.png"))
+    ("Pk" . "https://www.nvidia.com/content/dam/en-zz/Solutions/about-nvidia/logo-and-brand/01-nvidia-logo-vert-500x200-2c50-d@2x.png")
+    ("SM" . "https://www.speechmatics.com/apple-touch-icon.png")
+    ("Snx" . "https://soniox.com/icons/apple-touch-icon.png"))
   "Where `talktype-fetch-icons' gets the logo for each abbreviation.
 An alist of (ABBREVIATION . URL): ABBREVIATION is text that
 `talktype-status-abbreviations' leaves in the lighter, URL a PNG or SVG
