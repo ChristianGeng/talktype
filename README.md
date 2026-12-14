@@ -640,10 +640,10 @@ transcription:
   # cpu_threads: 8         # default: min(8, CPU count); local model
 
   streaming: false         # true: type while you speak (mode local)
-  stream_engine: whisper   # whisper | parakeet | nemotron | openai-realtime | mistral-realtime | deepgram-realtime | elevenlabs-realtime | gemini-realtime | speechmatics-realtime | soniox-realtime | gladia-realtime
+  stream_engine: whisper   # whisper | parakeet | nemotron | openai-realtime | mistral-realtime | deepgram-realtime | elevenlabs-realtime | gemini-realtime | speechmatics-realtime | soniox-realtime | assemblyai-realtime | gladia-realtime
   # final_engine: whisper  # engine after you stop (or api); default: the streaming engine
   stream_interval: 1.0     # seconds between passes (whisper, parakeet)
-  stream_tail: true        # Emacs: show unsettled words dimmed (whisper, parakeet, deepgram-realtime, elevenlabs-realtime, gemini-realtime, speechmatics-realtime, soniox-realtime, gladia-realtime)
+  stream_tail: true        # Emacs: show unsettled words dimmed (whisper, parakeet, deepgram-realtime, elevenlabs-realtime, gemini-realtime, speechmatics-realtime, soniox-realtime, assemblyai-realtime, gladia-realtime)
   parakeet_model: nemo-parakeet-tdt-0.6b-v3
   nemotron_model: onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4
   nemotron_threads: 4
@@ -664,10 +664,12 @@ transcription:
   speechmatics_max_delay: 1.0   # speechmatics-realtime: seconds a final may lag, 0.7 to 4
   soniox_realtime_model: stt-rt-v6   # soniox-realtime; see Soniox
   soniox_realtime_url: wss://stt-rt.soniox.com/transcribe-websocket
+  assemblyai_realtime_model: assemblyai-stt-3-7-realtime   # assemblyai-realtime; see AssemblyAI
+  assemblyai_realtime_url: wss://streaming.assemblyai.com/v3/ws
   gladia_realtime_model: solaria-1   # gladia-realtime; see Gladia
   gladia_realtime_url: https://api.gladia.io/v2/live   # the init request, which answers with the WebSocket URL
   gemini_type_interim: false   # older name of type_interim, for gemini-realtime only; type_interim wins when set
-  type_interim: false   # deepgram-, elevenlabs-, gemini-, speechmatics-, soniox-, gladia-realtime outside Emacs: type the interim words two results agree on (never corrected)
+  type_interim: false   # deepgram-, elevenlabs-, gemini-, speechmatics-, soniox-, assemblyai-, gladia-realtime outside Emacs: type the interim words two results agree on (never corrected)
 
   stream_output: auto      # auto | emacs | kitty | type | paste
   kitty_socket: unix:@kitty   # may contain {kitty_pid}
@@ -762,7 +764,7 @@ Balances
   and the summary says "your cost_per_min". The names are
   `whisper`, `parakeet`, `nemotron`, `openai-realtime`,
   `mistral-realtime`, `deepgram-realtime`, `elevenlabs-realtime`,
-  `gemini-realtime`, `speechmatics-realtime`, `soniox-realtime`, `gladia-realtime`, `openai-api`, `mistral-api`, `deepgram-api`,
+  `gemini-realtime`, `speechmatics-realtime`, `soniox-realtime`, `assemblyai-realtime`, `gladia-realtime`, `openai-api`, `mistral-api`, `deepgram-api`,
   `elevenlabs-api`, `speechmatics-api`, `openrouter-api`, `compatible-api` and `server-api`
   (the API is named by `api_url`'s provider):
 
@@ -785,9 +787,16 @@ Balances
     # ElevenLabs: the credits left in the plan
     # elevenlabs_key_command: gopass show -o api/elevenlabs/key
     # elevenlabs_key_env: ELEVENLABS_API_KEY
+    # Soniox: the prepaid USD left. The key needs the organization
+    # permission (Soniox console, API keys); a key with only speech-to-text
+    # gets a line saying so. Without these two, the key of
+    # `stream_engine: soniox-realtime` (`api_key_*`) is tried.
+    # soniox_key_command: gopass show -o api/soniox/org
+    # soniox_key_env: SONIOX_ORG_API_KEY
     low_balance:               # warn at start below these; off by default
       deepgram: 20             # USD
       # elevenlabs: 10000      # credits
+      # soniox: 5              # USD
   ```
 
   OpenAI and Mistral have no such query (OpenAI's needs an organisation
@@ -961,6 +970,17 @@ transcription:
 ```
 
 ```yaml
+# ~/.config/talktype/profiles/api/assemblyai-live.yaml: AssemblyAI while
+# you speak, retry by local Whisper (see AssemblyAI)
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: assemblyai-realtime
+  final_engine: whisper
+  api_key_command: gopass show -o api/assemblyai
+```
+
+```yaml
 # ~/.config/talktype/profiles/api/gladia-live.yaml: Gladia while you
 # speak, retry by local Whisper (see Gladia)
 transcription:
@@ -997,6 +1017,7 @@ name is then its path there without `.yaml`; profiles directly in
 ├── work.yaml                    → work
 ├── api/
 │   ├── deepgram-live.yaml       → api/deepgram-live
+│   ├── assemblyai-live.yaml     → api/assemblyai-live
 │   ├── elevenlabs-live.yaml     → api/elevenlabs-live
 │   ├── gemini-live.yaml         → api/gemini-live
 │   ├── gladia-live.yaml         → api/gladia-live
@@ -1281,7 +1302,8 @@ before it is merged.
 | ElevenLabs Scribe Realtime | `stream_engine: elevenlabs-realtime` | phrase | cloud; local at localhost | any code; detects without one | `keyterms` | `no_verbatim` | no | $0.00367 (`scribe_v2_realtime`); `scribe_v3_live` $0.00367; free at localhost | yes | `realtime` (`local` too without `final_engine: api`) |
 | Gemini Transcribe Live | `stream_engine: gemini-realtime` | phrase | cloud; local at localhost | any code; detects without one | `customVocabulary` | none | no | $0.0064 (`gemini-transcribe-live-1`); free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
 | Speechmatics Realtime | `stream_engine: speechmatics-realtime` | phrase | cloud; local at localhost | any code; `multi` without one | `additional_vocab` | `remove_disfluencies` | no | $0.0133 (`enhanced`), $0.00667 with `multi`; `standard` $0.0075, `melia-1` $0.00667, `oak-1` $0.00767; free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
-| Soniox Real-time | `stream_engine: soniox-realtime` | phrase | cloud; local at localhost | any code; detects without one | `context` terms | none | no | $0.002 (`stt-rt-v6`); free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
+| Soniox Real-time | `stream_engine: soniox-realtime` | phrase | cloud; local at localhost | any code; detects without one | `context` terms | none | no | $0.002 (`stt-rt-v6`); free at localhost | yes | `realtime` (`local` too without `final_engine: api`) |
+| AssemblyAI Realtime | `stream_engine: assemblyai-realtime` | phrase | cloud; local at localhost | any code; detects without one | `keyterms_prompt` | none | no | $0.005 (`assemblyai-stt-3-7-realtime`); free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
 | Gladia Real-time | `stream_engine: gladia-realtime` | phrase | cloud; local at localhost | 98 codes; detects without one | `custom_vocabulary` | none | no | $0.00717 (`solaria-1`); `solaria-3` $0.00583; free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
 | OpenAI API | `api_url` at api.openai.com | after stop | cloud | any code; detects without one | `prompt` | none | yes | $0.006 (`whisper-1`); `gpt-4o-transcribe` $0.006, `gpt-4o-mini-transcribe` $0.003 | no | none |
 | Mistral API | `api_url` at api.mistral.ai | after stop | cloud | any code; detects without one | `context_bias` | none | no | by model: `voxtral-mini-transcribe-3` $0.0035, `voxtral-small-transcribe-3` $0.004 | no | none |
@@ -1356,7 +1378,7 @@ for example
 An engine whose extra is there but fails to load (a dependency missing
 after an interrupted install, or a Nemotron model that fails to download
 or is broken) falls back the same way, and so do openai-realtime,
-mistral-realtime, deepgram-realtime, elevenlabs-realtime, gemini-realtime, speechmatics-realtime, soniox-realtime and gladia-realtime without an API key. A reinstall
+mistral-realtime, deepgram-realtime, elevenlabs-realtime, gemini-realtime, speechmatics-realtime, soniox-realtime, assemblyai-realtime and gladia-realtime without an API key. A reinstall
 leaves the Hugging Face cache alone, so for a Nemotron model that can't
 be downloaded or loaded the warning gives no install command. A model
 that fails to load names its cache directory instead (for example
@@ -2166,9 +2188,22 @@ transcription:
 - **Price.** $0.12 an hour, about $0.002 a minute (as of 2026-12);
   Soniox bills the whole time the connection is open, so TalkType closes
   it as soon as the answer is there. `talktype-usage` counts the audio
-  sent. There is no balance query. Without credit Soniox answers the
-  start request with `organization_balance_exhausted` (402), which fails
-  the stream like any other error.
+  sent. Without credit Soniox answers the start request with
+  `organization_balance_exhausted` (402), which fails the stream like any
+  other error.
+- **Balance** (#221). `talktype-usage` reads the prepaid USD left
+  (`GET /v1/organization/balance`) and `usage.low_balance.soniox` warns at
+  start, see [Usage and cost](#usage-and-cost). The key needs Soniox's
+  organization permission: set `usage.soniox_key_command` or
+  `soniox_key_env` to such a key, else the stream's `api_key_*` is tried,
+  as the flags and file set them for this run, and only while the
+  stream's URL is on a Soniox host (a local server's key never goes to
+  Soniox).
+  A speech-to-text-only key gets HTTP 403, shown as a balance line that
+  names the missing permission and the console
+  (`https://console.soniox.com`), never an error. An exhausted balance is
+  shown as such (with autopay, if on); with invoice billing there is no
+  prepaid balance and the line says so.
 
 A failed stream (no network, the key refused, an error response, the
 connection closed before `finished`, or the rest not through within 15 s
@@ -2277,6 +2312,98 @@ reference and pricing page); **it has not been tested against the live
 service**: that needs a key, and the Solaria-3 model the pricing page
 names is not in the init request's reference, so `gladia_realtime_model:
 solaria-3` is untried.
+
+### AssemblyAI: a turn's final text while you speak, a live tail in Emacs
+
+`--stream-engine assemblyai-realtime` sends the recording to
+[AssemblyAI's streaming API](https://www.assemblyai.com/docs/streaming/getting-started/transcribe-streaming-audio)
+(`assemblyai-stt-3-7-realtime`, AssemblyAI-STT-3.7-Realtime, by default)
+while you speak. AssemblyAI answers with `Turn` messages: partial ones
+while a turn goes on, and one with `end_of_turn` true when it is over, its
+text re-transcribed as a whole. TalkType types the final text of each turn
+and, in Emacs, shows the partial words as the dimmed tail. It needs the
+`realtime` extra, and `local` for the retry by Whisper below:
+
+```bash
+uv tool install --force 'talktype[local,realtime] @ git+https://github.com/ChristianGeng/talktype'
+```
+
+```yaml
+transcription:
+  mode: local                    # mode api turns streaming off
+  streaming: true
+  stream_engine: assemblyai-realtime
+  assemblyai_realtime_model: assemblyai-stt-3-7-realtime   # the default
+  final_engine: whisper          # the retry; no AssemblyAI batch request is built
+  api_key_command: gopass show -o api/assemblyai
+  language: de                   # optional; a bias, not a filter
+```
+
+- **Connection.** Each recording opens
+  `wss://streaming.assemblyai.com/v3/ws` (`assemblyai_realtime_url`; the
+  `streaming.us.` and `streaming.eu.assemblyai.com` hosts are the vendor's
+  too) with the [API key](#api-key) as the `Authorization` header alone,
+  without `Bearer`, under the same rules as the other cloud engines: only
+  over `wss` (or `ws` to this machine), never printed, read again after a
+  refusal (AssemblyAI closes with code 1008, "Unauthorized Connection"),
+  and a fallback to a local engine with a warning without a key or the
+  `realtime` extra. The settings are in the URL's query: `speech_model`,
+  `encoding=pcm_s16le`, `sample_rate=16000`, the language and, with
+  `text.api_vocabulary`, the vocabulary; a parameter you put in the URL
+  yourself (`mode`, `max_turn_silence`, ...) is kept. Nothing is sent
+  before the audio: raw 16 kHz mono PCM16 as binary messages of 100 ms (a
+  message must be 20 to 1000 ms, so a last piece under 20 ms joins the one
+  before it). When you stop, TalkType sends `{"type": "Terminate"}`, which
+  finalizes the open turn, and waits for it and for `Termination`.
+- **Language.** German is one of the 32 languages all of AssemblyAI's
+  real-time models handle (Universal-3.6 Pro and the 3.7 models alike), so
+  the default model does German. Streaming takes no single language code:
+  `transcription.language` goes as `language_codes`, a JSON list of its
+  language part (`["de"]` for `de-AT`), which AssemblyAI documents as a
+  bias, not a filter; without one the model finds the language itself.
+- **Vocabulary.** With `text.api_vocabulary` the terms go as
+  `keyterms_prompt`: at most 100 terms of at most 50 characters each (a
+  longer one, which AssemblyAI ignores, is left out). `text.prompt` is not
+  sent, and AssemblyAI has no filler-word switch, so `text.verbatim`
+  changes nothing.
+- **Text.** A turn's final text is typed whole, once (a repeated final of
+  the same `turn_order` is ignored; an empty one, which noise can give, is
+  too), and ends the phrase, so a number held back ("twenty" may become
+  "twenty two") is written then. If the session ends with a turn still
+  open, its partial text is written and the recording kept for the retry
+  key. Numbers, replacements and the vocabulary apply as with the other
+  engines. Routes, undo, history and the re-paste key work as with
+  Nemotron.
+- **Tail.** With `stream_tail` (default on) and the emacs route, the open
+  turn's partial text shows as the dictation's dimmed tail.
+- **Typing partial words outside Emacs (`type_interim`, default off,
+  #186).** As for [Deepgram](#deepgram-nova-3-final-text-with-a-live-tail-in-emacs):
+  the words the last two partial results agree on are typed while you
+  speak (the last one only once a space or a sentence mark ends it), the
+  final text writes only its words after them. Typed words are never
+  corrected; a contradicting final is aligned, nothing is lost, and the
+  recording is kept for the retry key.
+- **Retry.** The retry goes to local Whisper (`final_engine: whisper`, the
+  `local` extra) or to the `api_url` you set.
+- **Price.** $0.30 an hour, about $0.005 a minute (as of 2026-12), billed
+  per session duration: the time the connection is open, not the audio
+  sent; AssemblyAI gives new accounts $50 of credit. TalkType ends the
+  session as soon as the answer is there. `talktype-usage` counts the
+  audio sent. There is no balance query.
+
+A failed stream is handled as for
+[openai-realtime](#openai-realtime-streaming-from-the-cloud): the error
+beep and `STREAM FAILED` at once, the words typed so far stay, and the
+whole recording is kept for the retry key.
+
+Every recording goes to AssemblyAI, live, while you speak. The protocol is
+written from AssemblyAI's documentation (the pages are named in
+`talktype/assemblyai.py`); **it has not been run live yet**: no key was
+available when it was built. Two details are unchecked against the real
+server: the format of `language_codes` in the query (a JSON list, as
+`keyterms_prompt` is documented) and whether the backlog of audio recorded
+while connecting, sent faster than real time, is accepted ("Audio
+Transmission Rate Exceeded").
 
 ### How streamed words reach the window
 
@@ -2551,18 +2678,42 @@ alternate), for a key:
 
 `M-x talktype-usage` shows [what dictation costs](#usage-and-cost): it
 runs `talktype-usage` in the background and shows its summary in the
-buffer `*TalkType usage*` (`q` closes it); with a prefix argument
-(`C-u M-x talktype-usage`) it asks no provider for its balance.
-`talktype-usage-command` names the command, as for profiles.
+buffer `*TalkType usage*` (`q` closes it, `g` reads the usage again in the
+background with the same arguments, the old text staying meanwhile); with a
+prefix argument (`C-u M-x talktype-usage`) it asks no provider for its
+balance, and `g` keeps that.
+`talktype-usage-command` names the command, as for profiles;
+`talktype-usage-timeout` (120 s) kills one that hangs, so `g` works again.
+A refresh updates the buffer in place: each window keeps its line, an older
+result never replaces a newer one, and a view you closed stays closed.
 
 `M-x talktype-mode` (global; `(talktype-mode 1)` in your init file)
 shows TalkType in the mode line: ` TT:Gem/de` (the active
 profile's name, shortened, and the dictation language, `auto` when the
 engine detects it), ` TT:off` while TalkType's service is not running,
 ` TT:?` until it has been read. The tooltip names the whole profile
-(`api/gemini-live`). mouse-1 on the lighter opens `M-x daemons` if installed,
-where the service is started and stopped; the mode itself never starts
-or stops it. It reads `talktype-profile --json` in the background when
+(`api/gemini-live`). mouse-1 or mouse-3 on the lighter pops up a menu
+(`easy-menu`, GUI and text frames alike): **Profile** (a submenu per
+folder, the active profile ticked), **Language** (`auto` and the engine's
+codes, the current one ticked), **Usage and cost**, **Services** (`M-x
+daemons` if installed, where the service is started and stopped; the mode
+itself never starts or stops it), **Reload logos**, **Fetch logos** and
+**Turn off the lighter**. The menu is built from what the mode last read
+and runs no process (opening it starts a background read, so profiles
+added since show up the next time); profiles directly in `profiles/` are
+under "Top-level profiles"; before the first read, Profile and Language
+show "not read yet", and nothing is ticked when the config can't be
+read. Language ends with **none** (the profile's or config's language
+again) and offers no code the engine lacks; while `profile.yaml` is a
+regular file the profile entries are disabled until it is moved. `M-x talktype-dispatch` offers the same actions as a
+`transient` prefix (Emacs 28 and later; without transient it pops up the
+menu at point), for example:
+
+```elisp
+(global-set-key (kbd "C-c t d") #'talktype-dispatch)
+```
+
+It reads `talktype-profile --json` in the background when
 `language.yaml`, `profile.yaml` or `config.yaml` in
 `talktype-config-directory` changes (also when switched from a shell)
 and after `talktype-switch-profile` and `talktype-set-language`, and
@@ -2572,7 +2723,7 @@ directory made later is watched from the next check on. A command that
 can't be run is named once in the echo area, and the mode line shows
 ` TT:?`. Dictation does not need the mode. `talktype-command-map` holds the commands for a prefix key of
 your choice (`p` profile, `l` language, `t` toggle language, `u` usage,
-`z` undo):
+`d` dispatch, `z` undo):
 
 ```elisp
 (define-key talktype-mode-map (kbd "C-c t") talktype-command-map)
@@ -3107,7 +3258,7 @@ Sound settings.
 
 A dictation with a cloud stream engine (`openai-realtime`,
 `mistral-realtime`, `deepgram-realtime`, `elevenlabs-realtime`,
-`gemini-realtime`, `speechmatics-realtime`, `soniox-realtime`, `gladia-realtime`) logs one line when it finishes (also after a failure),
+`gemini-realtime`, `speechmatics-realtime`, `soniox-realtime`, `assemblyai-realtime`, `gladia-realtime`) logs one line when it finishes (also after a failure),
 in milliseconds after the record key:
 
 ```

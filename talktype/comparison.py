@@ -50,6 +50,7 @@ HINT = {
     "customVocabulary": "`customVocabulary`",
     "additional_vocab": "`additional_vocab`",
     "context": "`context` terms",
+    "keyterms_prompt": "`keyterms_prompt`",
     "custom_vocabulary": "`custom_vocabulary`",
     None: "none",
 }

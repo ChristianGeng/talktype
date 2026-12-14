@@ -51,6 +51,7 @@ START_TIMEOUT_S = 5
 KEY_SETTINGS = {
     "deepgram": ("deepgram_billing_key_command", "deepgram_billing_key_env"),
     "elevenlabs": ("elevenlabs_key_command", "elevenlabs_key_env"),
+    "soniox": ("soniox_key_command", "soniox_key_env"),
 }
 TEXT_SETTINGS = (
     *(key for pair in KEY_SETTINGS.values() for key in pair),
@@ -330,15 +331,16 @@ def render(data: dict, balances: list[tuple[str, str]] | None, days: int = DAYS)
 # === Settings and balances ===
 
 
-def settings(config: Mapping) -> dict:
-    """The config's `usage:` section, checked; ValueError for a bad value."""
+def settings(config: Mapping, stream: Mapping | None = None) -> dict:
+    """The config's `usage:` section, checked; ValueError for a bad value.
+
+    `stream` is the transcription settings in effect (the app passes the
+    command line's over the file's); default: the config's own."""
     given = config.get(SECTION)
-    if given is None:
-        return {}
-    if not isinstance(given, Mapping):
+    if given is not None and not isinstance(given, Mapping):
         raise ValueError(f"{SECTION} must be a mapping, got {given!r}")
     checked = {}
-    for key, value in given.items():
+    for key, value in (given or {}).items():
         if key in TEXT_SETTINGS:
             if value is None:
                 continue
@@ -351,6 +353,38 @@ def settings(config: Mapping) -> dict:
         else:
             known = ", ".join((*TEXT_SETTINGS, "low_balance"))
             raise ValueError(f"{SECTION}: unknown key {key!r}; one of {known}")
+    return _soniox_stream_key(
+        config.get("transcription") if stream is None else stream, checked
+    )
+
+
+def _soniox_stream_key(transcription, checked: dict) -> dict:
+    """Without a key of its own for Soniox's balance (#221), the Soniox
+    stream's key is tried; it reads the balance only with the organization
+    permission, else the balance line says so. Only for a stream on
+    Soniox's own hosts: the key of a local or other server never goes to
+    Soniox."""
+    command_key, env_key = KEY_SETTINGS["soniox"]
+    if (
+        command_key in checked
+        or env_key in checked
+        or not isinstance(transcription, Mapping)
+        or transcription.get("stream_engine") != "soniox-realtime"
+    ):
+        return checked
+    url = transcription.get("soniox_realtime_url")
+    if url is not None and not (
+        isinstance(url, str)
+        and capabilities._host(url) in capabilities.vendor_hosts("soniox-realtime")
+    ):
+        return checked
+    for source, setting in (
+        ("api_key_command", command_key),
+        ("api_key_env", env_key),
+    ):
+        value = transcription.get(source)
+        if isinstance(value, str) and value.strip():
+            checked[setting] = value if source.endswith("command") else value.strip()
     return checked
 
 

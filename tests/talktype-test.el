@@ -1080,6 +1080,200 @@ Return the messages it showed, once the process has ended."
     (should-error (talktype-usage) :type 'user-error)
     (should (= (length (buffer-list)) before))))
 
+(defun talktype-test--usage-buffer (text no-balance)
+  "Make the usage buffer with TEXT as `talktype-usage' left it."
+  (with-current-buffer (get-buffer-create "*TalkType usage*")
+    (let ((inhibit-read-only t))
+      (erase-buffer)
+      (insert text))
+    (special-mode)
+    (setq talktype--usage-no-balance no-balance
+          revert-buffer-function #'talktype--usage-revert)
+    (current-buffer)))
+
+(ert-deftest talktype-test-usage-g-runs-the-command-again ()
+  (let ((talktype-usage-command "my-usage")
+        (runs nil))
+    (with-current-buffer (talktype-test--usage-buffer "old\n" t)
+      (cl-letf (((symbol-function 'make-process)
+                 (lambda (&rest plist) (push plist runs) nil))
+                ((symbol-function 'message) #'ignore))
+        (revert-buffer)
+        (should (equal (plist-get (car runs) :command)
+                       '("my-usage" "--no-balance")))
+        (should talktype--usage-refreshing)
+        (should (equal (buffer-string) "old\n"))
+        ;; A second g while one runs starts nothing.
+        (revert-buffer)
+        (should (= (length runs) 1))
+        (kill-buffer (plist-get (car runs) :buffer))))
+    (kill-buffer "*TalkType usage*")))
+
+(ert-deftest talktype-test-usage-g-without-prefix-asks-the-providers ()
+  (let ((talktype-usage-command "my-usage") runs)
+    (with-current-buffer (talktype-test--usage-buffer "old\n" nil)
+      (cl-letf (((symbol-function 'make-process)
+                 (lambda (&rest plist) (push plist runs) nil))
+                ((symbol-function 'message) #'ignore))
+        (revert-buffer)
+        (should (equal (plist-get (car runs) :command) '("my-usage")))
+        (kill-buffer (plist-get (car runs) :buffer))))
+    (kill-buffer "*TalkType usage*")))
+
+(ert-deftest talktype-test-usage-g-refreshes-and-keeps-the-line ()
+  (talktype-test--usage-with-script "#!/bin/sh\nprintf 'a\\nb\\nc\\n'\n" t)
+  (with-current-buffer "*TalkType usage*"
+    (goto-char (point-min))
+    (forward-line 1)
+    (should (equal (line-number-at-pos) 2)))
+  (let* ((file (make-temp-file "talktype-usage-" nil ".sh"
+                               "#!/bin/sh\nprintf \"x $*\\ny\\n\"\n"))
+         (talktype-usage-command file)
+         process)
+    (unwind-protect
+        (with-current-buffer "*TalkType usage*"
+          (set-file-modes file #o700)
+          (cl-letf* ((make (symbol-function 'make-process))
+                     ((symbol-function 'make-process)
+                      (lambda (&rest a) (setq process (apply make a))))
+                     ((symbol-function 'display-buffer) #'ignore)
+                     ((symbol-function 'message) #'ignore))
+            (revert-buffer)
+            (should talktype--usage-refreshing)
+            (while (process-live-p process)
+              (accept-process-output process 0.1))
+            (accept-process-output nil 0.1))
+          (should (equal (buffer-string) "x --no-balance\ny\n"))
+          (should-not talktype--usage-refreshing)
+          (should (equal (line-number-at-pos) 2)))
+      (delete-file file)))
+  (kill-buffer "*TalkType usage*"))
+
+(defun talktype-test--fake-process (serial refresh)
+  "A finished process whose output is in a buffer; SERIAL, REFRESH as set."
+  (let ((p (make-pipe-process :name "tt-fake" :noquery t
+                              :buffer (generate-new-buffer " *tt-fake*"))))
+    (process-put p 'talktype-serial serial)
+    (process-put p 'talktype-refresh refresh)
+    (delete-process p)
+    p))
+
+(ert-deftest talktype-test-usage-older-result-is-dropped ()
+  (let ((buf (talktype-test--usage-buffer "new\n" nil)))
+    (with-current-buffer buf (setq talktype--usage-applied 5))
+    (cl-letf (((symbol-function 'message) #'ignore)
+              ((symbol-function 'display-buffer) #'ignore))
+      (let ((old (talktype-test--fake-process 3 t)))
+        (with-current-buffer (process-buffer old) (insert "stale\n"))
+        (talktype--usage-sentinel old "finished\n")))
+    (with-current-buffer buf
+      (should (equal (buffer-string) "new\n")))
+    (kill-buffer buf)))
+
+(ert-deftest talktype-test-usage-older-process-keeps-the-flag-of-a-newer ()
+  (let ((buf (talktype-test--usage-buffer "x\n" nil))
+        (newer (make-pipe-process :name "tt-newer" :noquery t)))
+    (unwind-protect
+        (progn
+          (with-current-buffer buf (setq talktype--usage-refreshing newer))
+          (talktype--usage-done (talktype-test--fake-process 1 nil))
+          (with-current-buffer buf
+            (should (eq talktype--usage-refreshing newer)))
+          (talktype--usage-done newer)
+          (with-current-buffer buf
+            (should-not talktype--usage-refreshing)))
+      (delete-process newer)
+      (kill-buffer buf))))
+
+(ert-deftest talktype-test-usage-flag-cleared-when-showing-fails ()
+  (let ((buf (talktype-test--usage-buffer "x\n" nil))
+        (p (talktype-test--fake-process 9 nil)))
+    (with-current-buffer buf (setq talktype--usage-refreshing p))
+    (with-current-buffer (process-buffer p) (insert "y\n"))
+    (cl-letf (((symbol-function 'message) #'ignore)
+              ((symbol-function 'display-buffer)
+               (lambda (&rest _) (error "boom"))))
+      (should-error (talktype--usage-sentinel p "finished\n")))
+    (with-current-buffer buf
+      (should-not talktype--usage-refreshing))
+    (kill-buffer buf)))
+
+(ert-deftest talktype-test-usage-refresh-does-not-reopen-a-closed-view ()
+  (let ((buf (talktype-test--usage-buffer "x\n" nil)) shown)
+    (cl-letf (((symbol-function 'display-buffer)
+               (lambda (&rest _) (setq shown t))))
+      (talktype--usage-show "y\n" (talktype-test--fake-process 2 t))
+      (should-not shown)
+      (talktype--usage-show "z\n" (talktype-test--fake-process 3 nil))
+      (should shown))
+    (kill-buffer buf)))
+
+(ert-deftest talktype-test-usage-keeps-the-line-of-the-usage-buffer ()
+  "The line comes from the usage buffer, not the buffer current in the sentinel."
+  (let ((buf (talktype-test--usage-buffer "a\nb\nc\n" nil)))
+    (with-current-buffer buf (goto-char (point-min)) (forward-line 2))
+    (with-temp-buffer
+      (insert "1\n2\n3\n4\n5\n6\n")
+      (cl-letf (((symbol-function 'display-buffer) #'ignore))
+        (talktype--usage-show "a\nb\nc\nd\n"
+                              (talktype-test--fake-process 4 t))))
+    (with-current-buffer buf
+      (should (= (line-number-at-pos) 3)))
+    ;; A shorter summary: the last line.
+    (talktype--usage-show "a\nb\n" (talktype-test--fake-process 5 t))
+    (with-current-buffer buf
+      (should (= (line-number-at-pos) 2)))
+    (kill-buffer buf)))
+
+(ert-deftest talktype-test-usage-windows-keep-their-own-lines ()
+  (let ((buf (talktype-test--usage-buffer "a\nb\nc\nd\n" nil)))
+    (save-window-excursion
+      (delete-other-windows)
+      (let ((w1 (selected-window)) (w2 (split-window)))
+        (set-window-buffer w1 buf) (set-window-buffer w2 buf)
+        (set-window-point w1 (with-current-buffer buf
+                              (talktype--usage-line-position 1)))
+        (set-window-point w2 (with-current-buffer buf
+                              (talktype--usage-line-position 3)))
+        (cl-letf (((symbol-function 'display-buffer) #'ignore))
+          (talktype--usage-show "a\nb\nc\nd\n"
+                                (talktype-test--fake-process 6 t)))
+        (with-current-buffer buf
+          (should (= (line-number-at-pos (window-point w1)) 1))
+          (should (= (line-number-at-pos (window-point w2)) 3)))))
+    (kill-buffer buf)))
+
+(ert-deftest talktype-test-usage-timeout-kills-a-hung-command ()
+  (let* ((file (make-temp-file "talktype-usage-" nil ".sh"
+                               "#!/bin/sh\nsleep 30\n"))
+         (talktype-usage-command file)
+         (talktype-usage-timeout 0.2)
+         process)
+    (unwind-protect
+        (cl-letf (((symbol-function 'message) #'ignore))
+          (set-file-modes file #o700)
+          (setq process (talktype--usage-start nil t))
+          (should (process-live-p process))
+          (let ((n 0))
+            (while (and (process-live-p process) (< (setq n (1+ n)) 50))
+              (accept-process-output nil 0.1)))
+          (should-not (process-live-p process)))
+      (when (process-live-p process) (delete-process process))
+      (delete-file file))))
+
+(ert-deftest talktype-test-usage-buffer-mentions-g ()
+  (talktype-test--usage-with-script "#!/bin/sh\necho hi\n")
+  (with-current-buffer "*TalkType usage*"
+    ;; `format-mode-line' gives "" in a batch Emacs without a frame, so
+    ;; evaluate the header's own :eval form.
+    (should (eq header-line-format talktype--usage-header))
+    (should (string-match-p "g refreshes"
+                            (eval (cadr header-line-format) t)))
+    (setq talktype--usage-refreshing t)
+    (should (string-match-p "refreshing"
+                            (eval (cadr header-line-format) t))))
+  (kill-buffer "*TalkType usage*"))
+
 ;;; talktype-test.el ends here
 
 ;;; Language (#139)
@@ -1115,9 +1309,32 @@ Return the messages it showed, once the process has ended."
       (should (equal (talktype--read-language) "en"))
       (should (equal seen
                      '("TalkType language (active: de, set here): "
-                       ("auto" "de" "en" "none") t "de"
+                       ("auto" "de" "en" "none") nil "de"
                        ("  (the engine detects it)" "  (active)" nil
                         "  (the profile's or config's language)")))))))
+
+;; Gladia lists bare codes and `talktype-profile language' takes a
+;; regional one by its language part; completion must not block it.
+(ert-deftest talktype-test-read-language-takes-a-regional-code-of-a-listed-base ()
+  (talktype-test--listing
+      "{\"language\": \"de\", \"override\": null, \"choices\": [\"de\", \"pt\"], \"only\": true}"
+    (dolist (typed '("pt-PT" "pt_PT" "de-AT" "pt"))
+      (let ((completing-read-function (lambda (&rest _) typed)))
+        (should (equal (talktype--read-language) typed))))))
+
+(ert-deftest talktype-test-read-language-refuses-a-code-whose-base-is-not-listed ()
+  (talktype-test--listing
+      "{\"language\": \"de\", \"override\": null, \"choices\": [\"de\", \"pt\"], \"only\": true}"
+    (dolist (typed '("yue" "yue-HK" "xx"))
+      (let ((completing-read-function (lambda (&rest _) typed)))
+        (should-error (talktype--read-language) :type 'user-error)))))
+
+(ert-deftest talktype-test-read-language-takes-auto-and-none-when-only ()
+  (talktype-test--listing
+      "{\"language\": \"de\", \"override\": null, \"choices\": [\"de\"], \"only\": true}"
+    (dolist (typed '("auto" "none"))
+      (let ((completing-read-function (lambda (&rest _) typed)))
+        (should (equal (talktype--read-language) typed))))))
 
 (ert-deftest talktype-test-read-language-allows-any-code-when-the-engine-does ()
   (talktype-test--listing
@@ -1314,13 +1531,250 @@ stub: no test reads the user's files or asks the real systemd."
     (talktype--status-take-service nil nil)
     (should (equal (talktype--status-text) " TT:Gem/de"))))
 
-(ert-deftest talktype-test-status-lighter-opens-daemons-on-a-click ()
+(defconst talktype-test--menu-listing
+  "{\"active\": \"api/gemini-live\", \"state\": \"link\",
+    \"profiles\": [\"api/gemini-live\", \"api/openai-live\", \"local/parakeet\"],
+    \"groups\": {\"api\": [\"api/gemini-live\", \"api/openai-live\"],
+                 \"local\": [\"local/parakeet\"]},
+    \"language\": {\"language\": \"de\", \"choices\": [\"de\", \"en\"]}}"
+  "A listing with groups, for the menu's tests.")
+
+(defun talktype-test--menu-find (items label)
+  "The item or submenu of ITEMS (an easy-menu list) named LABEL."
+  (seq-find (lambda (i)
+              (or (and (vectorp i) (equal (aref i 0) label))
+                  (and (consp i) (equal (car i) label))))
+            items))
+
+(defun talktype-test--menu-run (item)
+  "Evaluate the callback of the easy-menu ITEM vector."
+  (let ((callback (aref item 1)))
+    (if (symbolp callback) (funcall callback) (eval callback t))))
+
+(ert-deftest talktype-test-menu-profiles-grouped-active-ticked ()
   (talktype-test--status
-    (let ((lighter (talktype--status-lighter)))
-      (should (equal (substring-no-properties lighter) " TT:?"))
-      (should (eq (lookup-key (get-text-property 1 'local-map lighter)
-                              [mode-line mouse-1])
-                  #'talktype-status-click)))
+    (talktype--status-take-listing talktype-test--menu-listing 0)
+    (let* ((menu (cdr (talktype--status-menu)))
+           (profile (talktype-test--menu-find menu "Profile"))
+           (api (talktype-test--menu-find (cdr profile) "api"))
+           (local (talktype-test--menu-find (cdr profile) "local"))
+           (gemini (talktype-test--menu-find (cdr api) "gemini-live"))
+           (openai (talktype-test--menu-find (cdr api) "openai-live"))
+           (none (talktype-test--menu-find (cdr profile) "none")))
+      (should api) (should local)
+      (should (= 1 (length (cdr local))))
+      (should (plist-get (cddr (append gemini nil)) :selected))
+      (should-not (plist-get (cddr (append openai nil)) :selected))
+      (should-not (plist-get (cddr (append none nil)) :selected))
+      (let (called)
+        (cl-letf (((symbol-function 'talktype-switch-profile)
+                   (lambda (name) (setq called name))))
+          (talktype-test--menu-run openai))
+        (should (equal called "api/openai-live"))))))
+
+(ert-deftest talktype-test-menu-languages-current-ticked ()
+  (talktype-test--status
+    (talktype--status-take-listing talktype-test--menu-listing 0)
+    (let* ((menu (cdr (talktype--status-menu)))
+           (language (talktype-test--menu-find menu "Language"))
+           (items (seq-filter #'vectorp (cdr language))))
+      (should (equal (mapcar (lambda (i) (aref i 0)) items)
+                     '("auto" "de" "en" "none")))
+      (should (equal (mapcar (lambda (i) (plist-get (cddr (append i nil)) :selected))
+                             items)
+                     '(nil t nil nil)))
+      (let (called)
+        (cl-letf (((symbol-function 'talktype-set-language)
+                   (lambda (code) (setq called code))))
+          (talktype-test--menu-run (talktype-test--menu-find items "none")))
+        (should (equal called "none")))
+      (let (called)
+        (cl-letf (((symbol-function 'talktype-set-language)
+                   (lambda (code) (setq called code))))
+          (talktype-test--menu-run (talktype-test--menu-find items "en")))
+        (should (equal called "en"))))))
+
+(ert-deftest talktype-test-menu-other-items-call-their-commands ()
+  (talktype-test--status
+    (talktype--status-take-listing talktype-test--menu-listing 0)
+    (let ((menu (cdr (talktype--status-menu))))
+      (dolist (case '(("Usage and cost" . talktype-usage)
+                      ("Services" . talktype-status-click)
+                      ("Reload logos" . talktype-reload-icons)
+                      ("Fetch logos" . talktype-fetch-icons)))
+        (should (eq (aref (talktype-test--menu-find menu (car case)) 1)
+                    (cdr case))))
+      (let ((off (talktype-test--menu-find menu "Turn off the lighter"))
+            (seen nil))
+        (cl-letf (((symbol-function 'talktype-mode)
+                   (lambda (arg) (setq seen arg))))
+          (talktype-test--menu-run off))
+        (should (equal seen -1))))))
+
+(ert-deftest talktype-test-menu-not-read-yet-runs-no-process ()
+  (talktype-test--status
+    (let ((menu (cdr (talktype--status-menu))))
+      (dolist (label '("Profile" "Language"))
+        (let ((items (cdr (talktype-test--menu-find menu label))))
+          (should (= 1 (length items)))
+          (should (equal (aref (car items) 0) "not read yet"))
+          (should (eq (plist-get (cddr (append (car items) nil)) :active) nil)))))
+    (let ((before (process-list)))
+      (talktype--menu-keymap)
+      (should (equal before (process-list))))))
+
+(ert-deftest talktype-test-menu-keymap-is-a-keymap ()
+  (talktype-test--status
+    (talktype--status-take-listing talktype-test--menu-listing 0)
+    (should (keymapp (talktype--menu-keymap)))))
+
+(ert-deftest talktype-test-lighter-binds-mouse-1-and-3-to-the-menu ()
+  (talktype-test--status
+    (let* ((lighter (talktype--status-lighter))
+           (map (get-text-property 1 'local-map lighter)))
+      (should (eq (lookup-key map [mode-line mouse-1]) #'talktype-status-menu))
+      (should (eq (lookup-key map [mode-line mouse-3]) #'talktype-status-menu))
+      (should (string-match-p "mouse-1: menu"
+                              (get-text-property 1 'help-echo lighter))))))
+
+(ert-deftest talktype-test-dispatch-suffixes-call-the-same-commands ()
+  (should (commandp #'talktype-dispatch))
+  (should (eq (lookup-key talktype-command-map "d") #'talktype-dispatch))
+  (let ((commands (mapcar #'caddr talktype--dispatch-suffixes)))
+    (dolist (command '(talktype-switch-profile talktype-set-language
+                       talktype-usage talktype-status-click
+                       talktype-reload-icons talktype-fetch-icons))
+      (should (memq command commands)))
+    (dolist (command commands)
+      (should (commandp command)))))
+
+(ert-deftest talktype-test-dispatch-falls-back-to-the-popup-menu ()
+  (talktype-test--status
+    (let (popped)
+      (cl-letf (((symbol-function 'require)
+                 (lambda (feature &rest _) (not (eq feature 'transient))))
+                ((symbol-function 'popup-menu)
+                 (lambda (menu &rest _) (setq popped menu))))
+        (talktype-dispatch))
+      (should (keymapp popped)))))
+
+(ert-deftest talktype-test-menu-top-level-profiles-get-a-label ()
+  (talktype-test--status
+    (talktype--status-take-listing
+     "{\"active\": \"work\", \"state\": \"link\", \"profiles\": [\"work\"],
+       \"groups\": {\"\": [\"work\"]},
+       \"language\": {\"language\": null, \"choices\": [\"en\"]}}" 0)
+    (let* ((profile (talktype-test--menu-find
+                     (cdr (talktype--status-menu)) "Profile"))
+           (labels (mapcar (lambda (i) (if (consp i) (car i) i)) (cdr profile))))
+      (should-not (member "" labels))
+      (let ((top (talktype-test--menu-find (cdr profile) "Top-level profiles")))
+        (should (equal (aref (cadr top) 0) "work"))))))
+
+(ert-deftest talktype-test-menu-language-error-ticks-nothing ()
+  (talktype-test--status
+    (talktype--status-take-listing
+     "{\"active\": null, \"state\": \"none\", \"profiles\": [],
+       \"language\": {\"language\": null, \"choices\": [\"en\"],
+                      \"error\": \"cannot read\"}}" 0)
+    (let ((items (cdr (talktype-test--menu-find
+                       (cdr (talktype--status-menu)) "Language"))))
+      (should-not (seq-some (lambda (i) (plist-get (cddr (append i nil)) :selected))
+                            items)))))
+
+(ert-deftest talktype-test-menu-language-ticks-a-regional-current ()
+  (talktype-test--status
+    (talktype--status-take-listing
+     "{\"active\": null, \"state\": \"none\", \"profiles\": [],
+       \"language\": {\"language\": \"en-GB\", \"choices\": [\"de\", \"en\"]}}" 0)
+    (let* ((items (seq-filter #'vectorp
+                              (cdr (talktype-test--menu-find
+                                    (cdr (talktype--status-menu)) "Language"))))
+           (names (mapcar (lambda (i) (aref i 0)) items)))
+      (should (equal names '("auto" "en-GB" "de" "en" "none")))
+      (should (equal (seq-filter
+                      (lambda (i) (plist-get (cddr (append i nil)) :selected))
+                      items)
+                     (list (talktype-test--menu-find items "en-GB")))))))
+
+(ert-deftest talktype-test-menu-language-stale-current-not-offered ()
+  (talktype-test--status
+    (talktype--status-take-listing
+     "{\"active\": null, \"state\": \"none\", \"profiles\": [],
+       \"language\": {\"language\": \"yue\", \"choices\": [\"en\"],
+                      \"stale\": [\"Nemotron\"]}}" 0)
+    (let ((names (mapcar (lambda (i) (aref i 0))
+                         (seq-filter #'vectorp
+                                     (cdr (talktype-test--menu-find
+                                           (cdr (talktype--status-menu))
+                                           "Language"))))))
+      (should (equal names '("auto" "en" "none"))))))
+
+(ert-deftest talktype-test-menu-regular-profile-file-disables-profiles ()
+  (talktype-test--status
+    (talktype--status-take-listing
+     "{\"active\": null, \"state\": \"file\", \"profiles\": [\"work\"],
+       \"language\": {\"language\": null, \"choices\": [\"en\"]}}" 0)
+    (let ((items (seq-filter #'vectorp
+                             (cdr (talktype-test--menu-find
+                                   (cdr (talktype--status-menu)) "Profile")))))
+      (should items)
+      (dolist (i items)
+        (should-not (plist-get (cddr (append i nil)) :active))
+        (should-not (plist-get (cddr (append i nil)) :selected))))))
+
+(ert-deftest talktype-test-menu-keymap-holds-the-actions ()
+  (talktype-test--status
+    (talktype--status-take-listing talktype-test--menu-listing 0)
+    (let ((text (format "%S" (talktype--menu-keymap))))
+      (dolist (label '("Profile" "Language" "Usage and cost" "Services"
+                       "Reload logos" "Turn off the lighter"))
+        (should (string-match-p (regexp-quote label) text))))))
+
+(ert-deftest talktype-test-dispatch-defines-the-transient-on-first-use ()
+  (skip-unless (require 'transient nil t))
+  (let (shown)
+    (when (fboundp 'talktype--transient) (fmakunbound 'talktype--transient))
+    (unwind-protect
+        (cl-letf (((symbol-function 'transient-setup)
+                   (lambda (name &rest _) (setq shown name))))
+          (talktype-dispatch)
+          (should (fboundp 'talktype--transient))
+          (should (eq shown 'talktype--transient)))
+      (fmakunbound 'talktype--transient))))
+
+(ert-deftest talktype-test-menu-opening-reads-the-status-again ()
+  (talktype-test--status
+    (let (refreshed popped)
+      (cl-letf (((symbol-function 'talktype--status-refresh)
+                 (lambda (&rest args) (setq refreshed (list args))))
+                ((symbol-function 'popup-menu)
+                 (lambda (&rest args) (setq popped args))))
+        (talktype-status-menu 'event))
+      (should (equal refreshed '(nil)))
+      (should (eq (cadr popped) 'event)))))
+
+(ert-deftest talktype-test-dispatch-fallback-pops-up-at-point ()
+  (talktype-test--status
+    (let (popped)
+      (cl-letf (((symbol-function 'require)
+                 (lambda (feature &rest _) (not (eq feature 'transient))))
+                ((symbol-function 'posn-at-point) (lambda (&rest _) 'at-point))
+                ((symbol-function 'popup-menu)
+                 (lambda (_menu &optional position) (setq popped position))))
+        (talktype-dispatch))
+      (should (eq popped 'at-point)))))
+
+(ert-deftest talktype-test-dispatch-opens-the-transient ()
+  (skip-unless (require 'transient nil t))
+  (let (shown)
+    (cl-letf (((symbol-function 'talktype--transient)
+               (lambda () (setq shown t))))
+      (talktype-dispatch))
+    (should shown)))
+
+(ert-deftest talktype-test-status-click-opens-daemons ()
+  (talktype-test--status
     (let (called)
       (cl-letf (((symbol-function 'daemons) (lambda () (interactive) (setq called t))))
         (talktype-status-click))
@@ -1624,7 +2078,7 @@ stub: no test reads the user's files or asks the real systemd."
              (get-text-property 1 'help-echo (talktype--status-lighter))))
     (talktype--status-take-listing talktype-test--listing 0)
     (let ((echo (get-text-property 1 'help-echo (talktype--status-lighter))))
-      (should (equal echo "TalkType: api/gemini-live, language de; mouse-1: the services")))
+      (should (equal echo "TalkType: api/gemini-live, language de; mouse-1: menu")))
     (talktype--status-take-service "inactive\n" 3)
     (should (string-match-p
              "not running"
@@ -1666,12 +2120,12 @@ stub: no test reads the user's files or asks the real systemd."
        "{\"active\": null, \"state\": \"none\", \"language\": {\"language\": \"de\"}}" 0)
       (should (equal (talktype--status-text) " TT:none/de"))
       (should (equal (get-text-property 1 'help-echo (talktype--status-lighter))
-                     "TalkType: no profile, language de; mouse-1: the services")))))
+                     "TalkType: no profile, language de; mouse-1: menu")))))
 
 (ert-deftest talktype-test-status-tooltip-before-anything-is-read ()
   (talktype-test--status
     (should (equal (get-text-property 1 'help-echo (talktype--status-lighter))
-                   "TalkType: profile and language not read yet; mouse-1: the services"))))
+                   "TalkType: profile and language not read yet; mouse-1: menu"))))
 
 ;;; Provider logos in the lighter (#198)
 
@@ -1732,7 +2186,7 @@ batch Emacs shows none; `created' counts `create-image' calls."
       (should-not (get-text-property 1 'display lighter))
       (should-not (get-text-property 7 'display lighter))
       (should (equal (get-text-property 7 'help-echo lighter)
-                     "TalkType: api/deepgram-live, language de; mouse-1: the services")))))
+                     "TalkType: api/deepgram-live, language de; mouse-1: menu")))))
 
 (ert-deftest talktype-test-status-icons-for-a-mixed-profile ()
   (talktype-test--icons t

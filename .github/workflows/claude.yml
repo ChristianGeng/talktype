@@ -88,6 +88,10 @@ jobs:
       # them). A fetched page is untrusted text too, which is why this is
       # on the trusted path only and every change still goes through a
       # pull request that a person reviews and merges.
+      # It may open that pull request itself (`gh pr create`; the repository
+      # lets Actions create pull requests), never merge it.
+      # It may fetch and merge main into its branch (`git fetch`, `git merge`)
+      # to resolve conflicts; it commits and pushes through the action.
       - name: Trusted thread
         id: trust
         env:
@@ -110,7 +114,7 @@ jobs:
             echo "::notice::Text by others in #$N: Claude runs without shell tools."
             echo 'args=' >> "$GITHUB_OUTPUT"
           else
-            echo 'args=--allowedTools "Bash(uv:*),Bash(xvfb-run:*),Bash(emacs:*),Bash(TALKTYPE_EXPECT_BEAUPY=*),Bash(TALKTYPE_REQUIRE_E2E=*),Bash(bash -n:*),Bash(shellcheck:*),WebFetch,WebSearch"' >> "$GITHUB_OUTPUT"
+            echo 'args=--allowedTools "Bash(uv:*),Bash(xvfb-run:*),Bash(emacs:*),Bash(TALKTYPE_EXPECT_BEAUPY=*),Bash(TALKTYPE_REQUIRE_E2E=*),Bash(bash -n:*),Bash(shellcheck:*),Bash(gh pr create:*),Bash(git fetch:*),Bash(git merge:*),WebFetch,WebSearch"' >> "$GITHUB_OUTPUT"
           fi
           rm authors.txt
       - name: Run Claude

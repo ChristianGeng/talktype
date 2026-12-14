@@ -300,8 +300,8 @@ loads neither pynput, sounddevice nor X11
   `engines.choose`); `entry()` is one engine's entry for the app's
   settings. `cost_per_min()` reads the config's `cost_per_min:`
   overrides, which price the usage records (#138); `balance` is
-  `balance.deepgram` for the Deepgram entries and `balance.elevenlabs`
-  for the ElevenLabs ones. `hosted_provider` tells a hosted provider
+  `balance.deepgram` for the Deepgram entries, `balance.elevenlabs`
+  for the ElevenLabs ones and `balance.soniox` for Soniox's (#221). `hosted_provider` tells a hosted provider
   not running Whisper from Whisper (#155): the Whisper server, an
   OpenAI-compatible API, and OpenAI or OpenRouter with a `whisper-*`
   model (`whisper_model`; `whisper-1` without `api_model`).
@@ -324,8 +324,11 @@ loads neither pynput, sounddevice nor X11
   provider by day and month; `settings` checks the config's `usage:`
   section (balance keys, `low_balance`), `balances` and `low_balances`
   query `talktype/balance.py` (Deepgram's projects and balances with a
-  `billing:read` key, ElevenLabs' subscription; OpenAI and Mistral are
-  console only), `warn_at_start` in a thread of its own;
+  `billing:read` key, ElevenLabs' subscription, Soniox's
+  `/v1/organization/balance` with an organization-permission key: a 403
+  is a line naming the permission, invoice billing an error, an exhausted
+  balance a note; `settings` takes `soniox_key_*`, else the Soniox stream's
+  `api_key_*`; OpenAI and Mistral are console only), `warn_at_start` in a thread of its own;
   `unused_providers` (#159) names the providers the profiles use
   (`profile_cli.available`, each merged over config.yaml without the
   active profile or language file) with no usage in the listed days and
@@ -775,6 +778,38 @@ loads neither pynput, sounddevice nor X11
   the output, a status, a close reason or the usage file, with the real
   client too. No retry engine: the async API needs upload, job and
   polling; the retry goes to Whisper or an `api_url`.
+- **`talktype/assemblyai.py`** — AssemblyAI streaming for
+  `stream_engine: assemblyai-realtime` (#215, same extra; behaviour in the
+  README's [AssemblyAI section](README.md#assemblyai-a-turns-final-text-while-you-speak-a-live-tail-in-emacs);
+  the doc pages each detail comes from are in the module docstring; **not
+  run live**: no key in CI): `stream_url` (the settings in the query:
+  `speech_model`, `pcm_s16le`, 16 kHz, `language_codes` as a JSON list of
+  the language part, a bias, `keyterms_prompt` within `keyterms_that_fit`:
+  100 terms of at most 50 characters; the URL's other parameters kept; **no
+  key**: it goes as the `Authorization` header alone, no scheme,
+  `realtime.connect(..., header="Authorization")`), `chunks` (binary,
+  100 ms; the server wants 20 to 1000 ms, so a remainder under 20 ms joins
+  the piece before or is padded), `terminate` (`{"type": "Terminate"}`,
+  which finalizes the open turn), `REGION_HOSTS` (the US and EU hosts, for
+  `providers.stream_url`) and `Transcript`: a `Turn` with `end_of_turn` is
+  written whole and ends a turn (the `("", True)` marker), once per
+  `turn_order` (a formatted repeat is ignored; an empty one writes
+  nothing); a partial `Turn` is `interim` (the Emacs tail), and with
+  `type_interim` goes through `interim.Segment` (the last word only
+  complete after a space or sentence mark); `Termination` after
+  `committing()` answers, and a turn still open then (or `flush()` after a
+  failure) is written from its partial text and sets `uncertain`;
+  `Error` (`error_code`, `error`) sets `error`, and 1008 or
+  "Unauthorized Connection" `refused` (`refused_text`: AssemblyAI closes
+  with 1008, no HTTP status, so `AssemblyAIRealtimeSession._fail` also
+  forgets the key by it); `scrub` cuts the session's own key (`_secret`,
+  any length) and key-like runs from every failure text.
+  `tests/test_assemblyai_session.py` fails if the key reaches a message, the
+  URL, the output, a status, a close reason or the usage file, with the
+  real client too. `AssemblyAIRealtimeSession` in `talktype/app.py` is
+  `DeepgramRealtimeSession` with these hooks (`_setup` returns None).
+  No `text.verbatim` switch, no `text.prompt`; no retry engine (the retry
+  goes to Whisper or an `api_url`, as Soniox).
 - **`talktype/gladia.py`** — Gladia live for `stream_engine: gladia-realtime`
   (#216, same extra; behaviour in the README's
   [Gladia section](README.md#gladia-final-utterances-while-you-speak-a-live-tail-in-emacs)).
@@ -881,7 +916,18 @@ In the repository root:
   follows, so the other elements are wrapped unchanged as one element
   behind `""` and TalkType's follow. The emacsclient
   functions never depend on it. `talktype-command-map` is unbound
-  (`talktype-mode-map` stays empty).
+  (`talktype-mode-map` stays empty). The lighter's mouse-1 and mouse-3
+  (`talktype--status-mouse-map`) call `talktype-status-menu` (#213), a
+  popup of `talktype--status-menu` (an `easy-menu` list; the items are in
+  the README's [Mode line section](README.md#emacs)), built from
+  `talktype--status-listing` only (never a process; "not read yet"
+  without a listing; the empty folder is "Top-level profiles", an
+  errored language listing ticks nothing). Opening it starts
+  `talktype--status-refresh`, since the watch ignores profile files.
+  `talktype-dispatch` is a `transient` prefix over
+  `talktype--dispatch-suffixes`, defined on first call after
+  `(require 'transient nil t)`, else the popup at point; `d` in
+  `talktype-command-map`.
 - **`install.sh`** — Linux installer: system packages per distro
   (apt/dnf/pacman/zypper), uv via the official installer if missing, then
   `uv tool install --force --managed-python --python 3.13 'talktype[<extras>] @ git+…'`

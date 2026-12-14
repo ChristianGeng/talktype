@@ -92,6 +92,7 @@ SAMPLE_PROFILES = {
     "api/gemini-live": ("gemini-realtime", None, "whisper"),
     "api/speechmatics-live": ("speechmatics-realtime", None, "speechmatics-api"),
     "api/soniox-live": ("soniox-realtime", None, "whisper"),
+    "api/assemblyai-live": ("assemblyai-realtime", None, "whisper"),
     "api/gladia-live": ("gladia-realtime", None, "whisper"),
     "local/nemotron": ("nemotron", None, "whisper"),
     "local/parakeet": ("parakeet", "parakeet", "whisper"),
