@@ -35,6 +35,7 @@ from typing import NamedTuple
 
 from talktype import (
     apiprompt,
+    assemblyai,
     balance,
     deepgram,
     elevenlabs,
@@ -60,7 +61,7 @@ LOCATIONS = ("local", "cloud")
 # for the rest): Whisper's hotwords, OpenAI's prompt, Mistral's
 # context_bias, Deepgram's keyterm, ElevenLabs' keyterms, Gemini's
 # customVocabulary, Speechmatics' additional_vocab, Soniox's context
-# terms; None: no hint.
+# terms, AssemblyAI's keyterms_prompt; None: no hint.
 HINTS = (
     "hotwords",
     "prompt",
@@ -70,6 +71,7 @@ HINTS = (
     "customVocabulary",
     "additional_vocab",
     "context",
+    "keyterms_prompt",
 )
 # The provider's own switch for filler words and disfluencies, which
 # text.verbatim false turns on (#188): ElevenLabs' no_verbatim, Deepgram's
@@ -160,6 +162,8 @@ SPEECHMATICS_PRICES = "https://www.speechmatics.com/pricing.md"  # the page as M
 SPEECHMATICS_CHANGES = "https://speechmatics.featurebase.app/en/changelog"
 SONIOX_PRICES = "https://soniox.com/pricing"
 SONIOX_CHANGES = "https://docs.soniox.com/stt/models"  # models, changelog, deprecations
+ASSEMBLYAI_PRICES = "https://www.assemblyai.com/pricing"
+ASSEMBLYAI_CHANGES = "https://www.assemblyai.com/docs/streaming/select-the-speech-model"  # models and deprecations
 OPENROUTER_CHANGES = "https://openrouter.ai/docs/changelog"
 
 # How the prices are read: OpenAI bills realtime transcription at the
@@ -173,7 +177,9 @@ OPENROUTER_CHANGES = "https://openrouter.ai/docs/changelog"
 # without the opt-in model-training discount (33% off): real-time Enhanced
 # $0.80, Standard $0.45, Melia 1 $0.40, Oak 1 $0.46; pre-recorded $0.75,
 # $0.45, $0.24, $0.30; Soniox's real-time $0.12 an
-# hour, billed for the stream's whole duration.
+# hour, billed for the stream's whole duration; AssemblyAI's
+# AssemblyAI-STT-3.7-Realtime $0.30 an hour, billed per session duration
+# (the connection open, not the audio sent).
 ENTRIES: dict[str, Capability] = {
     c.name: c
     for c in (
@@ -327,6 +333,25 @@ ENTRIES: dict[str, Capability] = {
             price_url=SONIOX_PRICES,
             api_docs_url=SONIOX_CHANGES,
             balance=balance.soniox,
+        ),
+        # A turn's final text typed whole when the turn ends; the open
+        # turn's partial text to the Emacs tail. German is one of the 32
+        # languages the real-time models share; language_codes only biases.
+        Capability(
+            "assemblyai-realtime",
+            "AssemblyAI Realtime",
+            "phrase",
+            "cloud",
+            None,
+            True,
+            None,
+            0.005,
+            model_prices={"assemblyai-stt-3-7-realtime": 0.005},
+            default_model=assemblyai.DEFAULT_MODEL,
+            model_key="assemblyai_realtime_model",
+            vocabulary_hint="keyterms_prompt",
+            price_url=ASSEMBLYAI_PRICES,
+            api_docs_url=ASSEMBLYAI_CHANGES,
         ),
         Capability(
             "openai-api",
@@ -489,9 +514,13 @@ STREAM_URLS = {
     "gemini-realtime": ("gemini_realtime_url", gemini.DEFAULT_URL),
     "speechmatics-realtime": ("speechmatics_realtime_url", speechmatics.DEFAULT_URL),
     "soniox-realtime": ("soniox_realtime_url", soniox.DEFAULT_URL),
+    "assemblyai-realtime": ("assemblyai_realtime_url", assemblyai.DEFAULT_URL),
 }
 # Hosts besides the default's that belong to an engine's vendor (its regions).
-STREAM_HOSTS = {"speechmatics-realtime": speechmatics.REGION_HOSTS}
+STREAM_HOSTS = {
+    "speechmatics-realtime": speechmatics.REGION_HOSTS,
+    "assemblyai-realtime": assemblyai.REGION_HOSTS,
+}
 
 
 def vendor_hosts(engine: str) -> set[str]:
