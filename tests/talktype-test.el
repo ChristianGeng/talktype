@@ -1052,6 +1052,7 @@ Return the messages it showed, once the process has ended."
   (with-current-buffer "*TalkType usage*"
     (should (equal (buffer-string)
                    "TalkType usage, estimated \n  deepgram 2.0 min\n"))
+    (should (eq major-mode 'talktype-usage-mode))
     (should (derived-mode-p 'special-mode))
     (should buffer-read-only))
   (talktype-test--usage-with-script "#!/bin/sh\necho \"args: $*\"\n" t)
@@ -1086,7 +1087,7 @@ Return the messages it showed, once the process has ended."
     (let ((inhibit-read-only t))
       (erase-buffer)
       (insert text))
-    (special-mode)
+    (talktype-usage-mode)
     (setq talktype--usage-no-balance no-balance
           revert-buffer-function #'talktype--usage-revert)
     (current-buffer)))
@@ -1108,6 +1109,56 @@ Return the messages it showed, once the process has ended."
         (should (= (length runs) 1))
         (kill-buffer (plist-get (car runs) :buffer))))
     (kill-buffer "*TalkType usage*")))
+
+(ert-deftest talktype-test-usage-mode-keys ()
+  (should (eq (lookup-key talktype-usage-mode-map "g") 'revert-buffer))
+  (should (eq (lookup-key talktype-usage-mode-map "q") 'quit-window))
+  (with-temp-buffer
+    (talktype-usage-mode)
+    (should (derived-mode-p 'special-mode))
+    (should (eq (key-binding "g") 'revert-buffer))))
+
+(ert-deftest talktype-test-usage-evil-setup-binds-motion-state ()
+  (let (initial bindings)
+    (cl-letf (((symbol-function 'evil-set-initial-state)
+               (lambda (&rest args) (push args initial)))
+              ((symbol-function 'evil-define-key*)
+               (lambda (&rest args) (push args bindings))))
+      (talktype--usage-evil-setup))
+    (should (equal initial '((talktype-usage-mode motion))))
+    (should (member (list 'motion talktype-usage-mode-map
+                          "gr" #'revert-buffer "q" #'quit-window)
+                    bindings))))
+
+(ert-deftest talktype-test-usage-evil-is-not-touched-without-evil ()
+  (should-not (featurep 'evil))
+  (should-not (fboundp 'evil-set-initial-state))
+  ;; Loading the file without evil runs no evil function.
+  (load (expand-file-name "talktype.el"
+                          (file-name-directory
+                           (locate-library "talktype")))
+        nil t)
+  (should-not (fboundp 'evil-define-key*)))
+
+(ert-deftest talktype-test-usage-evil-setup-runs-when-evil-loads ()
+  ;; The file was loaded before, so its hook on `evil' is already in
+  ;; `after-load-alist'; drop it (restored afterwards) to count only
+  ;; this load's.
+  (let (initial bindings (features features)
+        (after-load-alist (copy-sequence after-load-alist)))
+    (cl-letf (((symbol-function 'evil-set-initial-state)
+               (lambda (&rest args) (push args initial)))
+              ((symbol-function 'evil-define-key*)
+               (lambda (&rest args) (push args bindings))))
+      (setq after-load-alist (assq-delete-all 'evil after-load-alist))
+      (load (expand-file-name "talktype.el"
+                              (file-name-directory
+                               (locate-library "talktype")))
+            nil t)
+      (should-not initial)
+      (provide 'evil)
+      (should (equal initial '((talktype-usage-mode motion))))
+      (should bindings))))
 
 (ert-deftest talktype-test-usage-g-without-prefix-asks-the-providers ()
   (let ((talktype-usage-command "my-usage") runs)
