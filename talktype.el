@@ -672,59 +672,171 @@ it to a key to switch with one press."
 (defconst talktype--usage-buffer "*TalkType usage*"
   "The buffer `talktype-usage' shows the summary in.")
 
+;; Buffer-local state of the usage buffer, kept across refreshes.
+(defvar-local talktype--usage-no-balance nil
+  "Whether the summary in this buffer was made with `--no-balance'.")
+(defvar-local talktype--usage-refreshing nil
+  "The process `g' started for this buffer and waits for, else nil.
+It is t when the process is not known.")
+(defvar-local talktype--usage-applied 0
+  "The serial of the newest request whose output this buffer shows.")
+(defvar talktype--usage-serial 0
+  "Counts the requests `talktype--usage-start' made.")
+
+(defcustom talktype-usage-timeout 120
+  "Seconds after which a running `talktype-usage-command' is killed.
+A hung command would otherwise keep `g' from refreshing for good.
+nil: never."
+  :type '(choice (natnum :tag "Seconds") (const :tag "Never" nil))
+  :group 'talktype)
+
+(defconst talktype--usage-header
+  '(:eval (if talktype--usage-refreshing
+              "TalkType usage: refreshing..."
+            "TalkType usage: g refreshes, q closes"))
+  "The header line of `talktype--usage-buffer'.")
+
+(defun talktype--usage-done (process)
+  "Mark the refresh of PROCESS as over, if it is the one being waited for."
+  (let ((timer (process-get process 'talktype-timer))
+        (buffer (get-buffer talktype--usage-buffer)))
+    (when timer (cancel-timer timer))
+    (when buffer
+      (with-current-buffer buffer
+        (when (or (eq talktype--usage-refreshing process)
+                  (eq talktype--usage-refreshing t))
+          (setq talktype--usage-refreshing nil))
+        (force-mode-line-update)))))
+
+(defun talktype--usage-lines ()
+  "The line of point, then (WINDOW . LINE) for each window of this buffer."
+  (cons (line-number-at-pos (point) t)
+        (mapcar (lambda (window)
+                  (cons window (line-number-at-pos (window-point window) t)))
+                (get-buffer-window-list nil nil t))))
+
+(defun talktype--usage-line-position (line)
+  "The position of LINE, or of the last line if the buffer has fewer."
+  (save-excursion
+    (goto-char (point-min))
+    (forward-line (1- line))
+    (when (and (eobp) (not (bobp)) (bolp))
+      (forward-line -1))
+    (point)))
+
+(defun talktype--usage-show (output process)
+  "Put OUTPUT of PROCESS into the usage buffer, keeping every point's line."
+  (with-current-buffer (get-buffer-create talktype--usage-buffer)
+    (let* ((shown (get-buffer-window (current-buffer) t))
+           (lines (talktype--usage-lines))
+           (inhibit-read-only t))
+      (erase-buffer)
+      (insert output)
+      (goto-char (talktype--usage-line-position (car lines)))
+      (unless (derived-mode-p 'special-mode)
+        (special-mode))
+      (setq talktype--usage-no-balance
+            (process-get process 'talktype-no-balance)
+            talktype--usage-applied (process-get process 'talktype-serial)
+            header-line-format talktype--usage-header
+            revert-buffer-function #'talktype--usage-revert)
+      (dolist (entry (cdr lines))
+        (when (window-live-p (car entry))
+          (set-window-point (car entry)
+                            (talktype--usage-line-position (cdr entry)))))
+      ;; A refresh doesn't bring back a view the user closed.
+      (when (or shown (not (process-get process 'talktype-refresh)))
+        (display-buffer (current-buffer))))))
+
 (defun talktype--usage-sentinel (process _event)
   "Show the output of the usage PROCESS once it has ended.
 The summary goes to `talktype--usage-buffer', also when the command
 failed after printing it (a config it can't read for the balances);
-without output, the echo area says how it ended."
+without output, the echo area says how it ended.  Output older than
+what the buffer shows is dropped."
   (unless (process-live-p process)
-    (let ((buffer (process-buffer process))
-          (output ""))
-      (when (buffer-live-p buffer)
-        (setq output (with-current-buffer buffer (buffer-string)))
-        (kill-buffer buffer))
-      (if (string-empty-p (string-trim output))
-          (message "TalkType: %s"
-                   (if (eq (process-status process) 'exit)
-                       (format "%s exited with %d" talktype-usage-command
-                               (process-exit-status process))
-                     (format "%s %s" talktype-usage-command
-                             (process-status process))))
-        (with-current-buffer (get-buffer-create talktype--usage-buffer)
-          (let ((inhibit-read-only t))
-            (erase-buffer)
-            (insert output)
-            (goto-char (point-min)))
-          (special-mode)
-          (display-buffer (current-buffer)))
-        (message "TalkType: usage%s"
-                 (if (and (eq (process-status process) 'exit)
-                          (/= (process-exit-status process) 0))
-                     (format " (%s exited with %d)" talktype-usage-command
-                             (process-exit-status process))
-                   ""))))))
+    (unwind-protect
+        (let ((buffer (process-buffer process))
+              (output ""))
+          (when (buffer-live-p buffer)
+            (setq output (with-current-buffer buffer (buffer-string)))
+            (kill-buffer buffer))
+          (cond
+           ((string-empty-p (string-trim output))
+            (message "TalkType: %s"
+                     (if (eq (process-status process) 'exit)
+                         (format "%s exited with %d" talktype-usage-command
+                                 (process-exit-status process))
+                       (format "%s %s" talktype-usage-command
+                               (process-status process)))))
+           ((let ((current (get-buffer talktype--usage-buffer)))
+              (and current
+                   (<= (or (process-get process 'talktype-serial) 0)
+                       (buffer-local-value 'talktype--usage-applied current))))
+            (message "TalkType: ignored an older usage result"))
+           (t
+            (talktype--usage-show output process)
+            (message "TalkType: usage%s"
+                     (if (and (eq (process-status process) 'exit)
+                              (/= (process-exit-status process) 0))
+                         (format " (%s exited with %d)" talktype-usage-command
+                                 (process-exit-status process))
+                       "")))))
+      (talktype--usage-done process))))
+
+(defun talktype--usage-start (no-balance &optional refresh)
+  "Start `talktype-usage-command' in the background; NO-BALANCE as a prefix.
+REFRESH marks a request of `g'.  Return the process (t if none)."
+  (let ((buffer (generate-new-buffer " *talktype-usage*")))
+    (condition-case err
+        (let ((process
+               (make-process :name "talktype-usage"
+                             :buffer buffer
+                             :command (append (list talktype-usage-command)
+                                              (and no-balance
+                                                   '("--no-balance")))
+                             :connection-type 'pipe
+                             :noquery t
+                             :sentinel #'talktype--usage-sentinel)))
+          (when process
+            (process-put process 'talktype-no-balance (and no-balance t))
+            (process-put process 'talktype-refresh refresh)
+            (process-put process 'talktype-serial
+                         (setq talktype--usage-serial
+                               (1+ talktype--usage-serial)))
+            (when talktype-usage-timeout
+              (process-put process 'talktype-timer
+                           (run-at-time talktype-usage-timeout nil
+                                        (lambda ()
+                                          (when (process-live-p process)
+                                            (delete-process process)))))))
+          (or process t))
+      (error
+       (kill-buffer buffer)
+       (user-error "TalkType: can't run %s: %s"
+                   talktype-usage-command (error-message-string err))))))
+
+(defun talktype--usage-revert (&rest _)
+  "Read the usage again, as `g' does: same arguments, in the background.
+The old text stays meanwhile; a second call while one runs does nothing."
+  (if (and talktype--usage-refreshing
+           (or (eq talktype--usage-refreshing t)
+               (process-live-p talktype--usage-refreshing)))
+      (message "TalkType: usage is already being refreshed")
+    (setq talktype--usage-refreshing
+          (talktype--usage-start talktype--usage-no-balance t))
+    (force-mode-line-update)
+    (message "TalkType: refreshing usage...")))
 
 ;;;###autoload
 (defun talktype-usage (&optional no-balance)
   "Show TalkType's dictation minutes, estimated cost and balances.
 Runs `talktype-usage-command' in the background, since asking the
 providers for their balances takes a moment; the summary appears in
-the buffer *TalkType usage*.  With a prefix argument NO-BALANCE, no
-provider is asked."
+the buffer *TalkType usage*, where `g' reads it again with the same
+arguments.  With a prefix argument NO-BALANCE, no provider is asked."
   (interactive "P")
-  (let ((buffer (generate-new-buffer " *talktype-usage*")))
-    (condition-case err
-        (make-process :name "talktype-usage"
-                      :buffer buffer
-                      :command (append (list talktype-usage-command)
-                                       (and no-balance '("--no-balance")))
-                      :connection-type 'pipe
-                      :noquery t
-                      :sentinel #'talktype--usage-sentinel)
-      (error
-       (kill-buffer buffer)
-       (user-error "TalkType: can't run %s: %s"
-                   talktype-usage-command (error-message-string err)))))
+  (talktype--usage-start no-balance)
   (message "TalkType: reading usage..."))
 
 ;;; Status in the mode line (#183)

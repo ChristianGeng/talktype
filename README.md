@@ -2437,9 +2437,14 @@ alternate), for a key:
 
 `M-x talktype-usage` shows [what dictation costs](#usage-and-cost): it
 runs `talktype-usage` in the background and shows its summary in the
-buffer `*TalkType usage*` (`q` closes it); with a prefix argument
-(`C-u M-x talktype-usage`) it asks no provider for its balance.
-`talktype-usage-command` names the command, as for profiles.
+buffer `*TalkType usage*` (`q` closes it, `g` reads the usage again in the
+background with the same arguments, the old text staying meanwhile); with a
+prefix argument (`C-u M-x talktype-usage`) it asks no provider for its
+balance, and `g` keeps that.
+`talktype-usage-command` names the command, as for profiles;
+`talktype-usage-timeout` (120 s) kills one that hangs, so `g` works again.
+A refresh updates the buffer in place: each window keeps its line, an older
+result never replaces a newer one, and a view you closed stays closed.
 
 `M-x talktype-mode` (global; `(talktype-mode 1)` in your init file)
 shows TalkType in the mode line: ` TT:Gem/de` (the active
