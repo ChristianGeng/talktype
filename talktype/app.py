@@ -4922,19 +4922,35 @@ class GladiaRealtimeSession(DeepgramRealtimeSession):
     def _init(self, url: str, key: str) -> str:
         """POST the init request; the WebSocket URL of its answer."""
         body = gladia.init_body(config.gladia_realtime_model, config.language, self._prompt())
-        try:
-            response = requests.post(
-                url,
-                json=body,
-                headers=gladia.headers(key),
-                timeout=GLADIA_INIT_S,
-                allow_redirects=False,
-                proxies=gladia.proxies(url),
-            )
-        except requests.RequestException as e:
-            raise realtime.RealtimeError(
-                f"could not reach {redacted(url)}: {type(e).__name__}"
-            ) from None
+        # requests' timeout bounds connect and each read, not the whole
+        # request: a server dripping bytes could hold the start. The post
+        # runs in a thread the start waits for at most GLADIA_INIT_S.
+        outcome: dict = {}
+
+        def post():
+            try:
+                outcome["response"] = requests.post(
+                    url,
+                    json=body,
+                    headers=gladia.headers(key),
+                    timeout=GLADIA_INIT_S,
+                    allow_redirects=False,
+                    proxies=gladia.proxies(url),
+                )
+            except BaseException as e:  # handed to the waiting thread
+                outcome["error"] = e
+
+        worker = threading.Thread(target=post, name="gladia-init", daemon=True)
+        worker.start()
+        worker.join(GLADIA_INIT_S)
+        if worker.is_alive():
+            raise realtime.RealtimeError(f"no answer from {redacted(url)} within {GLADIA_INIT_S:g} s")
+        error = outcome.get("error")
+        if isinstance(error, requests.RequestException):
+            raise realtime.RealtimeError(f"could not reach {redacted(url)}: {type(error).__name__}") from None
+        if error is not None:
+            raise error
+        response = outcome["response"]
         if response.status_code >= 300:
             status = response.status_code
             why = gladia.error_message(response.text)

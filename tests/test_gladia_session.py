@@ -330,12 +330,42 @@ def test_typed_words_the_end_leaves_unconfirmed_keep_the_recording(api, monkeypa
     assert api.history.pending is not None
 
 
-def test_the_partial_utterance_is_the_emacs_tail(api):
+def test_the_partial_utterance_is_the_emacs_tail(api, monkeypatch):
     api.env.config.stream_tail = True
+    calls = []
+    monkeypatch.setattr(t, "choose_route", lambda: "emacs")
+    monkeypatch.setattr(t, "emacs_call", lambda *a: True)
+    monkeypatch.setattr(
+        t,
+        "stream_write",
+        lambda text, route, kitty_window=None, tail=None: calls.append((text, tail))
+        or (True if tail is not None else None),
+    )
     session = t.GladiaRealtimeSession()
     api.conn.push(utt("Noch nicht", final=False))
-    wait_for(lambda: session._transcript.interim == "Noch nicht")
+    wait_for(lambda: calls == [("", " Noch nicht")])
+    api.conn.push(utt("Noch nicht fertig.", final=True))
+    wait_for(lambda: "".join(c[0] for c in calls) == " Noch nicht fertig.")
+    assert session.tail == ""  # the final text removes it
     session.finish()
+
+
+def test_a_slow_dripping_init_fails_at_a_total_deadline(api, monkeypatch):
+    monkeypatch.setattr(t, "GLADIA_INIT_S", 0.2)
+    release = threading.Event()
+
+    def slow(url, **kw):  # every read is in time, the answer never completes
+        release.wait(10)
+        return Answer()
+
+    monkeypatch.setattr(t.requests, "post", slow)
+    session = t.GladiaRealtimeSession()
+    try:
+        session.finish()
+    finally:
+        release.set()
+    assert session.failure == f"no answer from {gl.DEFAULT_URL} within 0.2 s"
+    assert api.opened == []
 
 
 def test_seconds_sent_follows_each_chunks_own_length(api):
