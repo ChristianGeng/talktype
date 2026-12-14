@@ -842,6 +842,8 @@ arguments.  With a prefix argument NO-BALANCE, no provider is asked."
 ;;; Status in the mode line (#183)
 
 (defvar talktype-mode)                  ; the minor mode below
+(declare-function talktype--transient "talktype")
+(declare-function image-flush "image")
 (declare-function file-notify-add-watch "filenotify")
 (declare-function file-notify-rm-watch "filenotify")
 (declare-function file-notify-valid-p "filenotify")
@@ -1389,15 +1391,16 @@ redisplay."
   "The tooltip of the status: the whole profile path and the language.
 PARTS as for `talktype--status-text'."
   (pcase (or parts (talktype--status-parts))
-    ('off "TalkType: not running; mouse-1: the services")
-    ('nil "TalkType: profile and language not read yet; mouse-1: the services")
+    ('off "TalkType: not running; mouse-1: menu")
+    ('nil "TalkType: profile and language not read yet; mouse-1: menu")
     (`(,profile ,language)
-     (format "TalkType: %s, language %s; mouse-1: the services"
+     (format "TalkType: %s, language %s; mouse-1: menu"
              (or profile "no profile") language))))
 
 (defvar talktype--status-mouse-map
   (let ((map (make-sparse-keymap)))
-    (define-key map [mode-line mouse-1] #'talktype-status-click)
+    (define-key map [mode-line mouse-1] #'talktype-status-menu)
+    (define-key map [mode-line mouse-3] #'talktype-status-menu)
     map)
   "Keymap of the status in the mode line.")
 
@@ -1408,6 +1411,122 @@ PARTS as for `talktype--status-text'."
                 'help-echo (talktype--status-help parts)
                 'mouse-face 'mode-line-highlight
                 'local-map talktype--status-mouse-map)))
+
+;;; The menu of the lighter (#213)
+
+(defun talktype--menu-profile-items ()
+  "The Profile submenu's items, from the cached listing; runs no process.
+Profiles are grouped by folder (`groups'), the active one is a ticked
+radio item.  \"none\" is always offered."
+  (let ((listing talktype--status-listing))
+    (if (not listing)
+        (list ["not read yet" ignore :active nil])
+      (let* ((state (alist-get 'state listing))
+             ;; "file": a regular profile.yaml, so nothing is ticked.
+             (active (cond ((equal state "file") nil)
+                           ((member state '("none" "missing")) "none")
+                           (t (or (alist-get 'active listing) "none"))))
+             (item (lambda (name)
+                     (vector (file-name-nondirectory name)
+                             `(talktype-switch-profile ,name)
+                             :style 'radio :selected (equal name active)
+                             ;; A regular profile.yaml: `use' refuses.
+                             :active (not (equal state "file")))))
+             (items nil))
+        (pcase-dolist (`(,folder . ,names) (alist-get 'groups listing))
+          ;; The empty folder (profiles/NAME.yaml) needs a label: GTK
+          ;; draws a submenu with an empty one as a separator.
+          (let ((label (if (symbolp folder) (symbol-name folder) folder)))
+            (push (cons (if (string-empty-p label) "Top-level profiles" label)
+                        (mapcar item names))
+                  items)))
+        (setq items (nreverse items))
+        ;; Without groups, the flat list.
+        (when (and (null items) (alist-get 'profiles listing))
+          (setq items (mapcar item (alist-get 'profiles listing))))
+        (append items (list "--" (funcall item "none")))))))
+
+(defun talktype--menu-language-items ()
+  "The Language submenu's items, from the cached listing; runs no process."
+  (if (not talktype--status-listing)
+      (list ["not read yet" ignore :active nil])
+    (let* ((info (alist-get 'language talktype--status-listing))
+           (unknown (alist-get 'error info))
+           (current (or (alist-get 'language info) "auto")))
+      ;; An unreadable config: nothing is ticked, as the lighter shows ?.
+      (append
+       (mapcar (lambda (code)
+                 (vector code `(talktype-set-language ,code)
+                         :style 'radio
+                         :selected (and (not unknown) (equal code current))))
+               ;; The current code too, when only its base is a choice
+               ;; (en-GB with en); not a stale one, which the engine
+               ;; lacks and `talktype-set-language' would refuse.
+               (delete-dups
+                (append (list "auto")
+                        (and (not unknown) (stringp current)
+                             (null (alist-get 'stale info))
+                             (list current))
+                        (alist-get 'choices info))))
+       ;; Drop the override: the profile's or config's language again.
+       (list "--" (vector "none" '(talktype-set-language "none")))))))
+
+(defun talktype--status-menu ()
+  "The lighter's menu as an `easy-menu' definition, built from the cache."
+  `("TalkType"
+    ("Profile" ,@(talktype--menu-profile-items))
+    ("Language" ,@(talktype--menu-language-items))
+    ["Usage and cost" talktype-usage]
+    ["Services" talktype-status-click]
+    "--"
+    ["Reload logos" talktype-reload-icons]
+    ["Fetch logos" talktype-fetch-icons]
+    "--"
+    ["Turn off the lighter" (talktype-mode -1)]))
+
+(defun talktype--menu-keymap ()
+  "The lighter's menu as a keymap for `popup-menu'."
+  (easy-menu-create-menu "TalkType" (cdr (talktype--status-menu))))
+
+(defun talktype-status-menu (event)
+  "Pop up the lighter's menu at EVENT: profile, language, usage, services."
+  (interactive "e")
+  ;; Read again in the background, so the next menu knows profiles
+  ;; added since: the watch ignores profile files.  Never waits.
+  (talktype--status-refresh)
+  (popup-menu (talktype--menu-keymap) event))
+
+(defun talktype-mode-off ()
+  "Turn `talktype-mode' off."
+  (interactive)
+  (talktype-mode -1))
+
+(defconst talktype--dispatch-suffixes
+  '(("p" "Profile" talktype-switch-profile)
+    ("l" "Language" talktype-set-language)
+    ("t" "Toggle language" talktype-toggle-language)
+    ("u" "Usage and cost" talktype-usage)
+    ("s" "Services" talktype-status-click)
+    ("r" "Reload logos" talktype-reload-icons)
+    ("f" "Fetch logos" talktype-fetch-icons)
+    ("o" "Turn off the lighter" talktype-mode-off))
+  "The suffixes of `talktype-dispatch': key, description, command.")
+
+;;;###autoload
+(defun talktype-dispatch ()
+  "Show TalkType's actions in a `transient' prefix.
+Without transient, the lighter's menu pops up at point."
+  (interactive)
+  (if (require 'transient nil t)
+      (progn
+        (unless (fboundp 'talktype--transient)
+          (eval `(transient-define-prefix talktype--transient ()
+                   "TalkType's actions."
+                   [:description "TalkType" ,@talktype--dispatch-suffixes])
+                t))
+        (funcall 'talktype--transient))
+    (talktype--status-refresh)
+    (popup-menu (talktype--menu-keymap) (posn-at-point))))
 
 (defun talktype-status-click ()
   "Show the user's services (`daemons'), where TalkType's is started and stopped."
@@ -1624,6 +1743,7 @@ above 0, not %S" talktype-status-interval))
     (define-key map "l" #'talktype-set-language)
     (define-key map "t" #'talktype-toggle-language)
     (define-key map "u" #'talktype-usage)
+    (define-key map "d" #'talktype-dispatch)
     (define-key map "z" #'talktype-undo-last)
     map)
   "TalkType's commands, for a prefix key of your choice:
@@ -1637,8 +1757,9 @@ above 0, not %S" talktype-status-interval))
 (define-minor-mode talktype-mode
   "Show TalkType's profile and language in the mode line.
 The status, ` TT:PROFILE/LANGUAGE', or ` TT:off' while TalkType's
-service is not running, goes into `global-mode-string'; mouse-1 on it
-opens `daemons', where the service is started and stopped.  It is
+service is not running, goes into `global-mode-string'; mouse-1 or
+mouse-3 on it opens a menu (profile, language, usage, services,
+logos); `talktype-dispatch' offers the same on the keyboard.  It is
 read in the background: the profile and language when a file in
 `talktype-config-directory' changes and after
 `talktype-switch-profile' and `talktype-set-language', the service

@@ -882,7 +882,18 @@ In the repository root:
   follows, so the other elements are wrapped unchanged as one element
   behind `""` and TalkType's follow. The emacsclient
   functions never depend on it. `talktype-command-map` is unbound
-  (`talktype-mode-map` stays empty).
+  (`talktype-mode-map` stays empty). The lighter's mouse-1 and mouse-3
+  (`talktype--status-mouse-map`) call `talktype-status-menu` (#213), a
+  popup of `talktype--status-menu` (an `easy-menu` list; the items are in
+  the README's [Mode line section](README.md#emacs)), built from
+  `talktype--status-listing` only (never a process; "not read yet"
+  without a listing; the empty folder is "Top-level profiles", an
+  errored language listing ticks nothing). Opening it starts
+  `talktype--status-refresh`, since the watch ignores profile files.
+  `talktype-dispatch` is a `transient` prefix over
+  `talktype--dispatch-suffixes`, defined on first call after
+  `(require 'transient nil t)`, else the popup at point; `d` in
+  `talktype-command-map`.
 - **`install.sh`** — Linux installer: system packages per distro
   (apt/dnf/pacman/zypper), uv via the official installer if missing, then
   `uv tool install --force --managed-python --python 3.13 'talktype[<extras>] @ git+…'`
