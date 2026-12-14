@@ -775,6 +775,38 @@ loads neither pynput, sounddevice nor X11
   the output, a status, a close reason or the usage file, with the real
   client too. No retry engine: the async API needs upload, job and
   polling; the retry goes to Whisper or an `api_url`.
+- **`talktype/assemblyai.py`** — AssemblyAI streaming for
+  `stream_engine: assemblyai-realtime` (#215, same extra; behaviour in the
+  README's [AssemblyAI section](README.md#assemblyai-a-turns-final-text-while-you-speak-a-live-tail-in-emacs);
+  the doc pages each detail comes from are in the module docstring; **not
+  run live**: no key in CI): `stream_url` (the settings in the query:
+  `speech_model`, `pcm_s16le`, 16 kHz, `language_codes` as a JSON list of
+  the language part, a bias, `keyterms_prompt` within `keyterms_that_fit`:
+  100 terms of at most 50 characters; the URL's other parameters kept; **no
+  key**: it goes as the `Authorization` header alone, no scheme,
+  `realtime.connect(..., header="Authorization")`), `chunks` (binary,
+  100 ms; the server wants 20 to 1000 ms, so a remainder under 20 ms joins
+  the piece before or is padded), `terminate` (`{"type": "Terminate"}`,
+  which finalizes the open turn), `REGION_HOSTS` (the US and EU hosts, for
+  `providers.stream_url`) and `Transcript`: a `Turn` with `end_of_turn` is
+  written whole and ends a turn (the `("", True)` marker), once per
+  `turn_order` (a formatted repeat is ignored; an empty one writes
+  nothing); a partial `Turn` is `interim` (the Emacs tail), and with
+  `type_interim` goes through `interim.Segment` (the last word only
+  complete after a space or sentence mark); `Termination` after
+  `committing()` answers, and a turn still open then (or `flush()` after a
+  failure) is written from its partial text and sets `uncertain`;
+  `Error` (`error_code`, `error`) sets `error`, and 1008 or
+  "Unauthorized Connection" `refused` (`refused_text`: AssemblyAI closes
+  with 1008, no HTTP status, so `AssemblyAIRealtimeSession._fail` also
+  forgets the key by it); `scrub` cuts the session's own key (`_secret`,
+  any length) and key-like runs from every failure text.
+  `tests/test_assemblyai_session.py` fails if the key reaches a message, the
+  URL, the output, a status, a close reason or the usage file, with the
+  real client too. `AssemblyAIRealtimeSession` in `talktype/app.py` is
+  `DeepgramRealtimeSession` with these hooks (`_setup` returns None).
+  No `text.verbatim` switch, no `text.prompt`; no retry engine (the retry
+  goes to Whisper or an `api_url`, as Soniox).
 - **`talktype/setup_wizard.py`** — first-run wizard (mode, hotkey by key press,
   model, language, optional systemd user service); writes the config.
   `wizard_config.py` (`updated`, `clashes`, `shown`) is its config logic

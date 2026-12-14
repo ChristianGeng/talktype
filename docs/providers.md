@@ -310,6 +310,36 @@ of 2026-12). The connection and the error answer were checked live
 yet. A regional language code goes as its language part (`de` for
 `de-AT`), as a hint.
 
+### AssemblyAI (`assemblyai-realtime`)
+
+AssemblyAI's streaming API, `assemblyai-stt-3-7-realtime`
+(AssemblyAI-STT-3.7-Realtime) by default. It answers with turns: partial
+ones while you speak, one marked `end_of_turn` when the turn is over.
+TalkType types a turn's final text whole, a turn at a time.
+
+```yaml
+# ~/.config/talktype/profiles/api/assemblyai-live.yaml: AssemblyAI while
+# you speak, retry by local Whisper (see AssemblyAI)
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: assemblyai-realtime
+  final_engine: whisper
+  api_key_command: gopass show -o api/assemblyai
+```
+
+Caveats: **billed per session duration** (the connection open, not the
+audio sent), so TalkType sends `Terminate` and closes as soon as the last
+words are there. The key goes as the `Authorization` header alone, with no
+`Bearer`. German is one of the 32 languages the real-time models share,
+this one included; the language goes as a bias (`language_codes`), not a
+filter. The retry goes to local Whisper (this profile needs the `local`
+extra) or to an `api_url` you set: TalkType has no AssemblyAI batch
+request. No filler-word switch, so `text.verbatim` changes nothing.
+$0.30 an hour, about $0.005 a minute (as of 2026-12), $50 free credit for
+new accounts. The protocol was written from the documentation and has not
+been run live yet.
+
 ## APIs after you stop
 
 The whole recording goes to the API once you stop, in mode api (no
