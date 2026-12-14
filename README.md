@@ -2446,9 +2446,23 @@ shows TalkType in the mode line: ` TT:Gem/de` (the active
 profile's name, shortened, and the dictation language, `auto` when the
 engine detects it), ` TT:off` while TalkType's service is not running,
 ` TT:?` until it has been read. The tooltip names the whole profile
-(`api/gemini-live`). mouse-1 on the lighter opens `M-x daemons` if installed,
-where the service is started and stopped; the mode itself never starts
-or stops it. It reads `talktype-profile --json` in the background when
+(`api/gemini-live`). mouse-1 or mouse-3 on the lighter pops up a menu
+(`easy-menu`, GUI and text frames alike): **Profile** (a submenu per
+folder, the active profile ticked), **Language** (`auto` and the engine's
+codes, the current one ticked), **Usage and cost**, **Services** (`M-x
+daemons` if installed, where the service is started and stopped; the mode
+itself never starts or stops it), **Reload logos**, **Fetch logos** and
+**Turn off the lighter**. The menu is built from what the mode last read
+and runs no process; before the first read, Profile and Language show
+"not read yet". `M-x talktype-dispatch` offers the same actions as a
+`transient` prefix (Emacs 28 and later; without transient it pops up the
+menu at point), for example:
+
+```elisp
+(global-set-key (kbd "C-c t d") #'talktype-dispatch)
+```
+
+It reads `talktype-profile --json` in the background when
 `language.yaml`, `profile.yaml` or `config.yaml` in
 `talktype-config-directory` changes (also when switched from a shell)
 and after `talktype-switch-profile` and `talktype-set-language`, and
@@ -2458,7 +2472,7 @@ directory made later is watched from the next check on. A command that
 can't be run is named once in the echo area, and the mode line shows
 ` TT:?`. Dictation does not need the mode. `talktype-command-map` holds the commands for a prefix key of
 your choice (`p` profile, `l` language, `t` toggle language, `u` usage,
-`z` undo):
+`d` dispatch, `z` undo):
 
 ```elisp
 (define-key talktype-mode-map (kbd "C-c t") talktype-command-map)

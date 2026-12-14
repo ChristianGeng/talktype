@@ -1314,13 +1314,137 @@ stub: no test reads the user's files or asks the real systemd."
     (talktype--status-take-service nil nil)
     (should (equal (talktype--status-text) " TT:Gem/de"))))
 
-(ert-deftest talktype-test-status-lighter-opens-daemons-on-a-click ()
+(defconst talktype-test--menu-listing
+  "{\"active\": \"api/gemini-live\", \"state\": \"link\",
+    \"profiles\": [\"api/gemini-live\", \"api/openai-live\", \"local/parakeet\"],
+    \"groups\": {\"api\": [\"api/gemini-live\", \"api/openai-live\"],
+                 \"local\": [\"local/parakeet\"]},
+    \"language\": {\"language\": \"de\", \"choices\": [\"de\", \"en\"]}}"
+  "A listing with groups, for the menu's tests.")
+
+(defun talktype-test--menu-find (items label)
+  "The item or submenu of ITEMS (an easy-menu list) named LABEL."
+  (seq-find (lambda (i)
+              (or (and (vectorp i) (equal (aref i 0) label))
+                  (and (consp i) (equal (car i) label))))
+            items))
+
+(defun talktype-test--menu-run (item)
+  "Evaluate the callback of the easy-menu ITEM vector."
+  (let ((callback (aref item 1)))
+    (if (symbolp callback) (funcall callback) (eval callback t))))
+
+(ert-deftest talktype-test-menu-profiles-grouped-active-ticked ()
   (talktype-test--status
-    (let ((lighter (talktype--status-lighter)))
-      (should (equal (substring-no-properties lighter) " TT:?"))
-      (should (eq (lookup-key (get-text-property 1 'local-map lighter)
-                              [mode-line mouse-1])
-                  #'talktype-status-click)))
+    (talktype--status-take-listing talktype-test--menu-listing 0)
+    (let* ((menu (cdr (talktype--status-menu)))
+           (profile (talktype-test--menu-find menu "Profile"))
+           (api (talktype-test--menu-find (cdr profile) "api"))
+           (local (talktype-test--menu-find (cdr profile) "local"))
+           (gemini (talktype-test--menu-find (cdr api) "gemini-live"))
+           (openai (talktype-test--menu-find (cdr api) "openai-live"))
+           (none (talktype-test--menu-find (cdr profile) "none")))
+      (should api) (should local)
+      (should (= 1 (length (cdr local))))
+      (should (plist-get (cddr (append gemini nil)) :selected))
+      (should-not (plist-get (cddr (append openai nil)) :selected))
+      (should-not (plist-get (cddr (append none nil)) :selected))
+      (let (called)
+        (cl-letf (((symbol-function 'talktype-switch-profile)
+                   (lambda (name) (setq called name))))
+          (talktype-test--menu-run openai))
+        (should (equal called "api/openai-live"))))))
+
+(ert-deftest talktype-test-menu-languages-current-ticked ()
+  (talktype-test--status
+    (talktype--status-take-listing talktype-test--menu-listing 0)
+    (let* ((menu (cdr (talktype--status-menu)))
+           (language (talktype-test--menu-find menu "Language"))
+           (items (cdr language)))
+      (should (equal (mapcar (lambda (i) (aref i 0)) items) '("auto" "de" "en")))
+      (should (equal (mapcar (lambda (i) (plist-get (cddr (append i nil)) :selected))
+                             items)
+                     '(nil t nil)))
+      (let (called)
+        (cl-letf (((symbol-function 'talktype-set-language)
+                   (lambda (code) (setq called code))))
+          (talktype-test--menu-run (talktype-test--menu-find items "en")))
+        (should (equal called "en"))))))
+
+(ert-deftest talktype-test-menu-other-items-call-their-commands ()
+  (talktype-test--status
+    (talktype--status-take-listing talktype-test--menu-listing 0)
+    (let ((menu (cdr (talktype--status-menu))))
+      (dolist (case '(("Usage and cost" . talktype-usage)
+                      ("Services" . talktype-status-click)
+                      ("Reload logos" . talktype-reload-icons)
+                      ("Fetch logos" . talktype-fetch-icons)))
+        (should (eq (aref (talktype-test--menu-find menu (car case)) 1)
+                    (cdr case))))
+      (let ((off (talktype-test--menu-find menu "Turn off the lighter"))
+            (seen nil))
+        (cl-letf (((symbol-function 'talktype-mode)
+                   (lambda (arg) (setq seen arg))))
+          (talktype-test--menu-run off))
+        (should (equal seen -1))))))
+
+(ert-deftest talktype-test-menu-not-read-yet-runs-no-process ()
+  (talktype-test--status
+    (let ((menu (cdr (talktype--status-menu))))
+      (dolist (label '("Profile" "Language"))
+        (let ((items (cdr (talktype-test--menu-find menu label))))
+          (should (= 1 (length items)))
+          (should (equal (aref (car items) 0) "not read yet"))
+          (should (eq (plist-get (cddr (append (car items) nil)) :active) nil)))))
+    (let ((before (process-list)))
+      (talktype--menu-keymap)
+      (should (equal before (process-list))))))
+
+(ert-deftest talktype-test-menu-keymap-is-a-keymap ()
+  (talktype-test--status
+    (talktype--status-take-listing talktype-test--menu-listing 0)
+    (should (keymapp (talktype--menu-keymap)))))
+
+(ert-deftest talktype-test-lighter-binds-mouse-1-and-3-to-the-menu ()
+  (talktype-test--status
+    (let* ((lighter (talktype--status-lighter))
+           (map (get-text-property 1 'local-map lighter)))
+      (should (eq (lookup-key map [mode-line mouse-1]) #'talktype-status-menu))
+      (should (eq (lookup-key map [mode-line mouse-3]) #'talktype-status-menu))
+      (should (string-match-p "mouse-1: menu"
+                              (get-text-property 1 'help-echo lighter))))))
+
+(ert-deftest talktype-test-dispatch-suffixes-call-the-same-commands ()
+  (should (commandp #'talktype-dispatch))
+  (should (eq (lookup-key talktype-command-map "d") #'talktype-dispatch))
+  (let ((commands (mapcar #'caddr talktype--dispatch-suffixes)))
+    (dolist (command '(talktype-switch-profile talktype-set-language
+                       talktype-usage talktype-status-click
+                       talktype-reload-icons talktype-fetch-icons))
+      (should (memq command commands)))
+    (dolist (command commands)
+      (should (commandp command)))))
+
+(ert-deftest talktype-test-dispatch-falls-back-to-the-popup-menu ()
+  (talktype-test--status
+    (let (popped)
+      (cl-letf (((symbol-function 'require)
+                 (lambda (feature &rest _) (not (eq feature 'transient))))
+                ((symbol-function 'popup-menu)
+                 (lambda (menu &rest _) (setq popped menu))))
+        (talktype-dispatch))
+      (should (keymapp popped)))))
+
+(ert-deftest talktype-test-dispatch-opens-the-transient ()
+  (skip-unless (require 'transient nil t))
+  (let (shown)
+    (cl-letf (((symbol-function 'talktype--transient)
+               (lambda () (setq shown t))))
+      (talktype-dispatch))
+    (should shown)))
+
+(ert-deftest talktype-test-status-click-opens-daemons ()
+  (talktype-test--status
     (let (called)
       (cl-letf (((symbol-function 'daemons) (lambda () (interactive) (setq called t))))
         (talktype-status-click))
@@ -1624,7 +1748,7 @@ stub: no test reads the user's files or asks the real systemd."
              (get-text-property 1 'help-echo (talktype--status-lighter))))
     (talktype--status-take-listing talktype-test--listing 0)
     (let ((echo (get-text-property 1 'help-echo (talktype--status-lighter))))
-      (should (equal echo "TalkType: api/gemini-live, language de; mouse-1: the services")))
+      (should (equal echo "TalkType: api/gemini-live, language de; mouse-1: menu")))
     (talktype--status-take-service "inactive\n" 3)
     (should (string-match-p
              "not running"
@@ -1666,12 +1790,12 @@ stub: no test reads the user's files or asks the real systemd."
        "{\"active\": null, \"state\": \"none\", \"language\": {\"language\": \"de\"}}" 0)
       (should (equal (talktype--status-text) " TT:none/de"))
       (should (equal (get-text-property 1 'help-echo (talktype--status-lighter))
-                     "TalkType: no profile, language de; mouse-1: the services")))))
+                     "TalkType: no profile, language de; mouse-1: menu")))))
 
 (ert-deftest talktype-test-status-tooltip-before-anything-is-read ()
   (talktype-test--status
     (should (equal (get-text-property 1 'help-echo (talktype--status-lighter))
-                   "TalkType: profile and language not read yet; mouse-1: the services"))))
+                   "TalkType: profile and language not read yet; mouse-1: menu"))))
 
 ;;; Provider logos in the lighter (#198)
 
@@ -1732,7 +1856,7 @@ batch Emacs shows none; `created' counts `create-image' calls."
       (should-not (get-text-property 1 'display lighter))
       (should-not (get-text-property 7 'display lighter))
       (should (equal (get-text-property 7 'help-echo lighter)
-                     "TalkType: api/deepgram-live, language de; mouse-1: the services")))))
+                     "TalkType: api/deepgram-live, language de; mouse-1: menu")))))
 
 (ert-deftest talktype-test-status-icons-for-a-mixed-profile ()
   (talktype-test--icons t
