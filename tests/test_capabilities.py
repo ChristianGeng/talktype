@@ -66,6 +66,8 @@ def test_every_entry_uses_the_stated_values():
             assert entry.balance is balance.deepgram
         elif name.startswith("elevenlabs-"):
             assert entry.balance is balance.elevenlabs
+        elif name.startswith("soniox-"):
+            assert entry.balance is balance.soniox
         else:
             assert entry.balance is None
         # A price of its own only where something is sent for no language.

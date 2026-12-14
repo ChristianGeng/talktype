@@ -300,8 +300,8 @@ loads neither pynput, sounddevice nor X11
   `engines.choose`); `entry()` is one engine's entry for the app's
   settings. `cost_per_min()` reads the config's `cost_per_min:`
   overrides, which price the usage records (#138); `balance` is
-  `balance.deepgram` for the Deepgram entries and `balance.elevenlabs`
-  for the ElevenLabs ones. `hosted_provider` tells a hosted provider
+  `balance.deepgram` for the Deepgram entries, `balance.elevenlabs`
+  for the ElevenLabs ones and `balance.soniox` for Soniox's (#221). `hosted_provider` tells a hosted provider
   not running Whisper from Whisper (#155): the Whisper server, an
   OpenAI-compatible API, and OpenAI or OpenRouter with a `whisper-*`
   model (`whisper_model`; `whisper-1` without `api_model`).
@@ -324,8 +324,11 @@ loads neither pynput, sounddevice nor X11
   provider by day and month; `settings` checks the config's `usage:`
   section (balance keys, `low_balance`), `balances` and `low_balances`
   query `talktype/balance.py` (Deepgram's projects and balances with a
-  `billing:read` key, ElevenLabs' subscription; OpenAI and Mistral are
-  console only), `warn_at_start` in a thread of its own;
+  `billing:read` key, ElevenLabs' subscription, Soniox's
+  `/v1/organization/balance` with an organization-permission key: a 403
+  is a line naming the permission, invoice billing an error, an exhausted
+  balance a note; `settings` takes `soniox_key_*`, else the Soniox stream's
+  `api_key_*`; OpenAI and Mistral are console only), `warn_at_start` in a thread of its own;
   `unused_providers` (#159) names the providers the profiles use
   (`profile_cli.available`, each merged over config.yaml without the
   active profile or language file) with no usage in the listed days and
