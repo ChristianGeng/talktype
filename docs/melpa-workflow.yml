@@ -1,0 +1,30 @@
+# Copy to .github/workflows/melpa.yml (#223). It is here because the GitHub
+# App that prepared it may not write workflow files.
+#
+# What MELPA checks of talktype.el: package-lint, checkdoc and a
+# byte-compile with warnings as errors, on the oldest Emacs the package
+# supports (Package-Requires) and the newest. tests/melpa-checks.sh is the
+# same script to run locally.
+name: melpa
+
+on:
+  push:
+    branches: [main]
+    paths: [talktype.el, tests/melpa-checks.sh, .github/workflows/melpa.yml]
+  pull_request:
+    paths: [talktype.el, tests/melpa-checks.sh, .github/workflows/melpa.yml]
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        emacs_version: ["27.1", "release-snapshot"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: purcell/setup-emacs@master
+        with:
+          version: ${{ matrix.emacs_version }}
+      - name: package-lint, checkdoc, byte-compile
+        run: tests/melpa-checks.sh

@@ -2405,6 +2405,25 @@ and `(use-package! talktype)` in `config.el`, then `doom sync` and restart
 Emacs (`doom/reload` does not add a newly installed package to the
 `load-path`).
 
+From MELPA (once the package is accepted there; until then use the clone
+or the recipe above), the package is `talktype`:
+
+```elisp
+(use-package talktype
+  :ensure t)                                ; or M-x package-install RET talktype RET
+```
+
+The recipe MELPA is given is
+
+```elisp
+(talktype :fetcher github :repo "ChristianGeng/talktype" :files ("talktype.el"))
+```
+
+Installing the package gives Emacs the functions and the lighter
+(`talktype-mode`); it does nothing else without the TalkType program, which
+records, transcribes and calls the functions through `emacsclient`. Install
+that first (see [Installation](#installation)).
+
 `talktype.el` is only the Emacs side: the dictation, the profiles and the
 service come from TalkType itself, installed as a uv tool (see
 [Installation](#installation)). The two are updated separately, `uv tool
