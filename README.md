@@ -2684,6 +2684,11 @@ prefix argument (`C-u M-x talktype-usage`) it asks no provider for its
 balance, and `g` keeps that.
 `talktype-usage-command` names the command, as for profiles;
 `talktype-usage-timeout` (120 s) kills one that hangs, so `g` works again.
+The buffer is in `talktype-usage-mode`, derived from `special-mode`, so
+it can be configured by mode. Under evil (Doom Emacs) `g` is evil's own
+prefix, so the buffer starts in motion state and `gr` refreshes it (`q`
+still closes it); `SPC b r` in Doom (`M-x revert-buffer`) works too. Nothing
+changes without evil, which TalkType does not depend on.
 A refresh updates the buffer in place: each window keeps its line, an older
 result never replaces a newer one, and a view you closed stays closed.
 

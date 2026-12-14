@@ -712,6 +712,29 @@ nil: never."
             "TalkType usage: g refreshes, q closes"))
   "The header line of `talktype--usage-buffer'.")
 
+(define-derived-mode talktype-usage-mode special-mode "TalkType-usage"
+  "Major mode of the buffer `talktype-usage' shows its summary in.
+\\{talktype-usage-mode-map}"
+  :group 'talktype)
+
+(define-key talktype-usage-mode-map "g" #'revert-buffer)
+(define-key talktype-usage-mode-map "q" #'quit-window)
+
+(declare-function evil-set-initial-state "evil-core")
+(declare-function evil-define-key* "evil-core")
+
+(defun talktype--usage-evil-setup ()
+  "Make the usage buffer refresh under evil, which takes `g' for itself.
+The mode starts in motion state, where `gr' (evil-collection's key
+for refreshing) reverts the buffer and `q' closes it."
+  (evil-set-initial-state 'talktype-usage-mode 'motion)
+  (evil-define-key* 'motion talktype-usage-mode-map
+                    "gr" #'revert-buffer
+                    "q" #'quit-window))
+
+(with-eval-after-load 'evil
+  (talktype--usage-evil-setup))
+
 (defun talktype--usage-done (process)
   "Mark the refresh of PROCESS as over, if it is the one being waited for."
   (let ((timer (process-get process 'talktype-timer))
@@ -749,8 +772,8 @@ nil: never."
       (erase-buffer)
       (insert output)
       (goto-char (talktype--usage-line-position (car lines)))
-      (unless (derived-mode-p 'special-mode)
-        (special-mode))
+      (unless (derived-mode-p 'talktype-usage-mode)
+        (talktype-usage-mode))
       (setq talktype--usage-no-balance
             (process-get process 'talktype-no-balance)
             talktype--usage-applied (process-get process 'talktype-serial)
