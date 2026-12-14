@@ -450,13 +450,13 @@ def test_the_vocabulary_line():
         t.soniox_vocabulary_line(["a"])
         == "Realtime vocabulary: 1 terms as context terms"
     )
-    assert t.soniox_vocabulary_line(["x" * (sx.TERM_CHARS + 1)]) == (
+    assert t.soniox_vocabulary_line(["x" * sx.TERM_BYTES]) == (
         "Realtime vocabulary: none sent, the first term is too long"
     )
-    many = ["x" * 1000] * 7
+    many = ["x" * 999] * 7
+    fit = sx.TERM_BYTES // 1000
     assert t.soniox_vocabulary_line(many) == (
-        f"Realtime vocabulary: {sx.TERM_CHARS // 1000} terms as context terms; "
-        f"the other {7 - sx.TERM_CHARS // 1000} don't fit"
+        f"Realtime vocabulary: {fit} terms as context terms; the other {7 - fit} don't fit"
     )
 
 
@@ -575,3 +575,16 @@ def test_the_servers_reason_wins_over_the_closed_connection_it_leaves(api, capsy
             assert session.failure == "Organization balance exhausted. (402 organization_balance_exhausted)"
     finally:
         server.shutdown()
+
+
+def test_typed_words_the_end_leaves_unconfirmed_keep_the_recording(api, monkeypatch):
+    # #204 review: "send it" typed ahead, Soniox settles only "send".
+    api.env.config.type_interim = True
+    monkeypatch.setattr(t, "choose_route", lambda: "type")
+    session = t.SonioxRealtimeSession()
+    api.conn.push(resp(tok("send it ", False)), resp(tok("send it ", False)))
+    wait_for(lambda: typed(api) == " send it")
+    api.conn.at_end = [resp(tok("send")), FINISHED]
+    t.transcribe_and_paste(LOUD, session)
+    assert session.uncertain_end
+    assert api.history.pending is not None  # kept for the retry key

@@ -8,7 +8,7 @@ import pytest
 from talktype import soniox
 
 
-def tok(text, final):
+def tok(text, final=True):
     return {"text": text, "is_final": final}
 
 
@@ -57,18 +57,27 @@ def test_no_terms_no_context():
 
 
 def test_terms_that_fit_keep_the_order_within_the_limit():
-    terms = ["a" * 1000] * 20
+    terms = ["a" * 999] * 20
     kept = soniox.terms_that_fit(terms)
-    assert kept == terms[: soniox.TERM_CHARS // 1000]
-    assert sum(map(len, kept)) <= soniox.TERM_CHARS
-    assert soniox.terms_that_fit(["x" * (soniox.TERM_CHARS + 1), "y"]) == []
+    # Each term costs its UTF-8 bytes and one for the separator.
+    assert kept == terms[: soniox.TERM_BYTES // 1000]
+    assert soniox.terms_that_fit(["x" * soniox.TERM_BYTES, "y"]) == []
     assert soniox.terms_that_fit([]) == []
 
 
-def test_terms_stay_far_below_the_context_limit():
-    # "Context is too long: N tokens, the maximum is 8000 tokens": a token is
-    # at least one character, so the characters bound the tokens.
-    assert soniox.TERM_CHARS <= 8000
+def test_terms_are_counted_in_bytes_not_characters():
+    # A CJK character is three bytes and may be several tokens: 6000 of them
+    # would not fit in 8000 tokens.
+    han = "語" * 999
+    kept = soniox.terms_that_fit([han] * 10)
+    assert len(kept) == soniox.TERM_BYTES // (3 * 999 + 1)
+    assert sum(len(t.encode()) + 1 for t in kept) <= soniox.TERM_BYTES
+
+
+def test_terms_stay_below_the_context_limit():
+    # "Context is too long: N tokens, the maximum is 8000 tokens": a token
+    # of a byte-level tokenizer covers at least one byte.
+    assert soniox.TERM_BYTES < 8000
 
 
 # --- audio and the end ---
@@ -309,3 +318,73 @@ def test_scrub_cuts_the_own_key_whatever_its_length():
     assert soniox.scrub("bad short-key here", "short-key") == "bad [redacted] here"
     assert soniox.scrub("x" * 40) == "[redacted]"
     assert soniox.scrub("fine", "") == "fine"
+
+
+# --- separators as Soniox sends them (#204 review) ---
+
+
+def test_a_continuation_without_a_space_keeps_the_tokens_separators():
+    # The provisional text started with a space, so "3" was released; the
+    # final continuation came without one.
+    t = soniox.Transcript()
+    out = t.handle(resp(tok("It"), tok(" costs"), tok(" 3"), tok(" dollars", False)))
+    assert out == " It costs 3"
+    t.committing()
+    out += t.handle(resp(tok(".50"))) + t.handle(resp(finished=True))
+    assert out == " It costs 3.50"
+
+
+def test_cjk_text_is_released_without_spaces():
+    t = soniox.Transcript()
+    assert t.handle(resp(tok("你好"), tok("世", False))) == "你好"  # no space before CJK, also at the start
+    assert t.handle(resp(tok("世界"), tok("。"))) == "世界。"
+    assert t.interim == ""
+
+
+def test_japanese_after_an_endpoint_gets_no_space():
+    t = soniox.Transcript()
+    assert t.handle(resp(tok("はい"), tok("。"), tok("<end>"))) == "はい。"
+    assert t.handle(resp(tok("いいえ"), tok("。"))) == "いいえ。"
+
+
+def test_after_an_endpoint_the_next_phrase_gets_a_space():
+    t = soniox.Transcript()
+    assert t.handle(resp(tok("Ja"), tok("."), tok("<end>"))) == " Ja."
+    assert t.handle(resp(tok("Nein"), tok(" "), tok("x", False))) == " Nein"
+
+
+def test_a_phrase_starting_with_a_space_gets_no_second_one():
+    t = soniox.Transcript()
+    t.handle(resp(tok("Ja"), tok("<end>")))
+    assert t.handle(resp(tok(" Nein"), tok(" "), tok("x", False))) == " Nein"
+
+
+# --- typed-ahead words a phrase's end leaves unconfirmed (#204 review) ---
+
+
+def test_typed_words_an_endpoint_leaves_unconfirmed_are_uncertain_and_carry_nothing():
+    t = soniox.Transcript(type_interim=True)
+    t.feed(resp(tok("send it ", False)))
+    assert t.handle(resp(tok("send it ", False))) == " send it"
+    t.feed(resp(tok("send"), tok("<end>")))
+    assert t.uncertain
+    # The next phrase's "it" is written, not taken for the typed one.
+    assert t.handle(resp(tok(" it"), tok(" works"), tok("<end>"))) == " it works"
+
+
+def test_typed_words_finished_leaves_unconfirmed_are_uncertain():
+    t = soniox.Transcript(type_interim=True)
+    t.feed(resp(tok("send it ", False)))
+    t.feed(resp(tok("send it ", False)))
+    t.committing()
+    t.feed(resp(tok("send")))
+    t.feed(resp(finished=True))
+    assert t.done() and t.uncertain
+
+
+def test_typed_words_the_final_confirms_are_certain():
+    t = soniox.Transcript(type_interim=True)
+    t.feed(resp(tok("send it ", False)))
+    t.feed(resp(tok("send it ", False)))
+    assert t.handle(resp(tok("send"), tok(" it"), tok("<end>"))) == ""
+    assert not t.uncertain

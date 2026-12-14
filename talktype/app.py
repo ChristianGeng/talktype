@@ -614,8 +614,8 @@ Examples:
         action=argparse.BooleanOptionalAction,
         default=trans.get("stream_tail", True),
         help="In Emacs, show the words a whisper or parakeet pass has not settled "
-             "on yet, or deepgram-realtime's interim result or elevenlabs-realtime's "
-             "partial transcript, dimmed after the settled "
+             "on yet, or deepgram-realtime's interim result, elevenlabs-realtime's "
+             "partial transcript or soniox-realtime's provisional words, dimmed after the settled "
              "text, rewritten every pass (default: on)"
     )
     parser.add_argument(
@@ -1119,9 +1119,8 @@ def check_realtime():
 
 def needs_local_model() -> bool:
     """Whether Whisper loads (with mode local): not if a cloud engine
-    (engines.CLOUD: openai-realtime, mistral-realtime, deepgram-realtime,
-    elevenlabs-realtime) streams and final_engine is api, as then nothing
-    transcribes locally (#126, #132, #135, #134)."""
+    (engines.CLOUD) streams and final_engine is api, as then nothing
+    transcribes locally (#126, #132, #135, #134, #171, #200)."""
     return not (
         config.stream and config.stream_engine in engines.CLOUD and config.final_engine == "api"
     )

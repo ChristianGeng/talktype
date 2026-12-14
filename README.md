@@ -1928,10 +1928,11 @@ written from Google's documentation; it has not been run live yet.
 token is sent once and never changed, provisional ones are replaced by
 the next answer. TalkType types only final text, so nothing it typed is
 rewritten, and in Emacs shows the provisional words as the dimmed tail.
-Like the other cloud engines it needs only the `realtime` extra:
+It needs the `realtime` extra, and `local` for the retry by Whisper below
+(with `final_engine: api` and an `api_url` instead, `realtime` alone):
 
 ```bash
-uv tool install --force 'talktype[realtime] @ git+https://github.com/ChristianGeng/talktype'
+uv tool install --force 'talktype[local,realtime] @ git+https://github.com/ChristianGeng/talktype'
 ```
 
 ```yaml
@@ -1960,12 +1961,17 @@ transcription:
   detection, the language as a hint (`language_hints`, its language
   part: `de` for `de-AT`; without one, none) and, with
   `text.api_vocabulary`, the vocabulary as `context.terms` (whole terms,
-  at most 6000 characters, within Soniox's 8000 tokens of context). When
+  at most 6000 bytes of UTF-8 text, which normally stays within Soniox's
+  8000 tokens of context; too long a context fails the stream). When
   you stop, TalkType sends an empty text message, as Soniox asks, and
   waits for the last final tokens and the `finished` answer.
-- **Text.** Final tokens are typed as they arrive, a word at a time: a
-  word whose last piece is final may still grow ("do" then "ing"), so it
-  waits until a space follows it, or the end. Endpoint detection sends
+- **Text.** Final tokens are typed as they arrive, a word at a time, with
+  the spaces Soniox sends (a space is added only before a phrase, never
+  next to Chinese or Japanese characters): a word whose last piece is
+  final may still grow ("do" then "ing"), so it waits until a space
+  follows it, or the end. A Chinese or Japanese character is written at
+  once; text in other scripts without spaces (Thai, say) waits for the
+  end of the phrase. Endpoint detection sends
   `<end>` after a pause in speech, which ends the phrase, so a number held
   back ("twenty" may become "twenty two") is written then. Numbers,
   replacements and the vocabulary apply as with the other engines.
@@ -1982,7 +1988,9 @@ transcription:
   last one only once a space or a sentence mark ends it), the final text
   writes only its words after them. Typed words are never corrected; a
   contradicting final is aligned, nothing is lost, and the recording is
-  kept for the retry key.
+  kept for the retry key, as it is when a phrase ends without confirming
+  typed words. Words are told by spaces, so text without them is not
+  typed ahead.
 - **Retry.** Soniox's file API (`stt-async-v6`) takes an upload, a job
   and polling, not the one request TalkType sends, so it is not built:
   the retry goes to local Whisper (`final_engine: whisper`, the `local`

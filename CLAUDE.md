@@ -689,16 +689,21 @@ loads neither pynput, sounddevice nor X11
   `start` (the first, text message: `model`, `pcm_s16le` at 16 kHz mono,
   `enable_endpoint_detection`, `language_hints` from `language`, the
   language part, and `context.terms` within `terms_that_fit`,
-  `TERM_CHARS` of Soniox's 8000 context tokens; **never the key**: it goes
+  `TERM_BYTES` of UTF-8 (each term plus a separator) of Soniox's 8000
+  context tokens; **never the key**: it goes
   as `Authorization: Bearer`, `realtime.connect`'s default, since the start
   request's `api_key` is deprecated and refused from 2027-01-15),
   `chunks` (binary, at most a second, none for no audio), `end` (an empty
   **text** frame; `realtime.Connection.send` sends a str as it is, an
   empty binary frame would be an empty audio chunk), `is_interim`,
   `scrub` and `Transcript`: tokens are subwords and spaces, joined as
-  sent; final ones (never repeated) are written whole words at a time
-  (`held`: a word whose tokens are final may still grow, so it waits for
-  a space in the final or provisional text, a marker or `finished`);
+  sent; final ones (never repeated) are written whole words at a time,
+  with their own separators (`_spaced` adds a space only where a phrase
+  starts, `gap`, never next to a `_wide` CJK character) (`held`: a word
+  whose tokens are final may still grow, so it waits for a space in the
+  final or provisional text, a wide character, `_cut`, a marker or
+  `finished`); typed-ahead words a marker or `finished` leaves
+  unconfirmed set `uncertain` and carry nothing (`_unconfirmed`);
   `<end>` / `<fin>` (`MARKERS`) end a turn (the `("", True)` marker);
   `interim` is `held` plus the provisional tokens (the Emacs tail);
   `finished` answers only after `committing()`; an error response

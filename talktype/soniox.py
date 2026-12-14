@@ -33,6 +33,7 @@ duration is billed, not only the audio)
 """
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 from talktype.interim import Segment
@@ -44,9 +45,10 @@ RATE = 16000  # pcm_s16le at the rate TalkType records at: no resampling
 # One second per message: a backlog after a slow connect goes out in
 # pieces, far below the 2,097,144 bytes a message may carry.
 CHUNK_BYTES = RATE * 2
-# The context may hold 8000 tokens; a token is at least one character, so
-# terms of at most this many characters always fit, with room to spare.
-TERM_CHARS = 6000
+# The context may hold 8000 tokens. A token of a byte-level tokenizer covers
+# at least one byte, so terms within this many UTF-8 bytes (each with one
+# for its separator) normally fit, with room for the rest of the context.
+TERM_BYTES = 6000
 # Final tokens that mark an end, not words: an endpoint, a finalize.
 MARKERS = ("<end>", "<fin>")
 # The error codes that mean the key: read it again next time.
@@ -66,11 +68,11 @@ def language(code: str | None) -> str | None:
 
 
 def terms_that_fit(terms: list[str] | None) -> list[str]:
-    """Whole terms in their order within TERM_CHARS: the first listed are kept."""
-    kept, chars = [], 0
+    """Whole terms in their order within TERM_BYTES: the first listed are kept."""
+    kept, size = [], 0
     for term in terms or []:
-        chars += len(term)
-        if chars > TERM_CHARS:
+        size += len(term.encode("utf-8")) + 1
+        if size > TERM_BYTES:
             break
         kept.append(term)
     return kept
@@ -105,6 +107,20 @@ def end() -> str:
     """The end of the stream: an empty text frame, answered by the
     remaining final tokens and the finished response."""
     return ""
+
+
+def _wide(char: str) -> bool:
+    """A character of a script written without spaces (CJK, full-width
+    marks): a word, or a word's end, by itself."""
+    return bool(char) and unicodedata.east_asian_width(char) in ("W", "F")
+
+
+def _cut(text: str) -> int:
+    """Where the text that may still grow starts: at the last whitespace,
+    or after the last wide character; 0 if neither."""
+    space = max(text.rfind(" "), text.rfind("\n"), text.rfind("\t"))
+    wide = max((i + 1 for i, c in enumerate(text) if _wide(c)), default=0)
+    return max(space, wide, 0)
 
 
 def is_interim(event: dict) -> bool:
@@ -167,6 +183,10 @@ class Transcript:
     uncertain: bool = False  # a final contradicted typed words
     log: object = None  # (text) -> None; counts only
     segment: Segment = field(default_factory=lambda: Segment(name="soniox"))
+    # A space goes before the next text unless it brings one: at the start
+    # and after an endpoint; within a phrase the tokens' own separators.
+    gap: bool = True
+    last: str = ""  # the last character written
 
     def feed(self, event: dict) -> list[tuple[str, bool]]:
         if self.final_commit == "answered" or not isinstance(event, dict):
@@ -183,23 +203,57 @@ class Transcript:
         if marker or finished or provisional[:1].isspace():
             whole, self.held = text, ""
         else:
-            cut = max(text.rfind(" "), text.rfind("\n"), text.rfind("\t"))
-            whole, self.held = (text[:cut], text[cut:]) if cut >= 0 else ("", text)
-        if whole.strip():
-            written = self.segment.final(whole.strip())
-            self.uncertain = self.uncertain or self.segment.uncertain
+            cut = _cut(text)
+            whole, self.held = text[:cut], text[cut:]
+        if not whole.strip():
+            self.held = whole + self.held  # a separator waits for its word
+        else:
+            written = self._final(whole)
             if written:
-                out.append((" " + written, False))
+                out.append((written, False))
+        if (marker or finished) and self.segment.typed_ahead:
+            self._unconfirmed()
         self.interim = (self.held + provisional).strip()
         if marker:
+            self.gap = True
             out.append(("", True))
         elif provisional.strip():
             typed = self.segment.interim(" ".join(self._typable(self.held + provisional)))
             if typed:
-                out.append((" " + typed, False))
+                out.append((self._spaced(" " + typed), False))
         if finished and self.final_commit == "sent":
             self.final_commit = "answered"
         return out
+
+    def _final(self, raw: str) -> str:
+        """Final text to write: as sent, or after typed-ahead words only
+        the words after them."""
+        if self.segment.typed_ahead:
+            rest = self.segment.final(raw.strip())
+            self.uncertain = self.uncertain or self.segment.uncertain
+            return self._spaced(" " + rest) if rest else ""
+        self.segment.final(raw.strip())  # ends the stretch: nothing typed ahead
+        return self._spaced(raw)
+
+    def _spaced(self, raw: str) -> str:
+        """`raw` with a space before it where a phrase starts, unless it
+        brings one or either side is written without spaces."""
+        if self.gap and not raw[:1].isspace() and not _wide(raw[:1]) and not _wide(self.last):
+            raw = " " + raw
+        self.gap = False
+        self.last = raw.rstrip()[-1:] or self.last
+        return raw
+
+    def _unconfirmed(self) -> None:
+        """A phrase ended with typed-ahead words its final didn't confirm:
+        they stay on screen, the dictation is uncertain (the recording is
+        kept), and none carries into the next phrase."""
+        count = len(self.segment.carry) + len(self.segment.words)
+        self.uncertain = True
+        self.segment = Segment(name="soniox")
+        self._sync()
+        if self.log:
+            self.log(f"soniox: the phrase ended with {count} typed words unconfirmed")
 
     def _typable(self, raw: str) -> list[str]:
         """The provisional words that may be typed: the last one only once
@@ -217,7 +271,7 @@ class Transcript:
         """The agreed provisional words not written yet, once typing is decided."""
         self._sync()
         typed = self.segment.catch_up()
-        return [(" " + typed, False)] if typed else []
+        return [(self._spaced(" " + typed), False)] if typed else []
 
     def _sync(self) -> None:
         self.segment.on, self.segment.log = self.type_interim, self.log
@@ -232,12 +286,11 @@ class Transcript:
 
     def flush(self) -> str:
         """After a failure or a timeout: the final words still held."""
-        held, self.held = self.held.strip(), ""
-        if not held:
+        held, self.held = self.held, ""
+        if not held.strip():
             return ""
         self._sync()
-        written = self.segment.final(held)
-        return " " + written if written else ""
+        return self._final(held)
 
 
 def scrub(text: str, secret: str = "") -> str:
