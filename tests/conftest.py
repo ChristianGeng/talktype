@@ -31,6 +31,15 @@ def usage_file_of_the_test(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def balance_caches_of_the_test(monkeypatch, tmp_path):
+    """The balance caches (#226) live in the test's directory, never in the
+    real ~/.cache/talktype."""
+    from talktype import balance
+
+    monkeypatch.setattr(balance, "cache_dir", lambda: tmp_path / "balance-cache")
+
+
+@pytest.fixture(autouse=True)
 def clipboard_restores_finish(monkeypatch):
     """A session's clipboard restore ends within its test (#108).
 

@@ -326,6 +326,13 @@ loads neither pynput, sounddevice nor X11
   query `talktype/balance.py` (Deepgram's projects and balances with a
   `billing:read` key, ElevenLabs' subscription; OpenAI and Mistral are
   console only), `warn_at_start` in a thread of its own;
+  `balances` and `low_balances` ask the providers in parallel
+  (`_in_parallel`, key command included; output order fixed), the
+  queries share one `requests.Session` each, `balance.ProjectCache` keeps
+  Deepgram's project ids (listed again on 403/404), and `balances.json`
+  (`read_balance_cache`, `remember_balances`, `usage.balance_cache_s`,
+  `--refresh`; #226) shows young balances with their age;
+  `tests/conftest.py` points `balance.cache_dir` at a temporary directory;
   `unused_providers` (#159) names the providers the profiles use
   (`profile_cli.available`, each merged over config.yaml without the
   active profile or language file) with no usage in the listed days and

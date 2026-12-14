@@ -12,13 +12,18 @@ whose message never contains the key. Requests only, no audio or X11, so
 it is tested with a fake `get`.
 """
 
+import json
 import math
+import os
+import threading
 from collections.abc import Callable
+from pathlib import Path
 from typing import NamedTuple
 
 import requests
 
 TIMEOUT_S = 10
+PROJECTS_CACHE_NAME = "deepgram_projects.json"
 DEEPGRAM_URL = "https://api.deepgram.com/v1"
 ELEVENLABS_URL = "https://api.elevenlabs.io/v1"
 # Providers whose balance only their web console shows.
@@ -29,7 +34,75 @@ CONSOLE_ONLY = {
 
 
 class BalanceError(Exception):
-    """The balance could not be read; the message never contains the key."""
+    """The balance could not be read; the message never contains the key.
+
+    `status` is the HTTP status of the answer, if there was one."""
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
+
+def cache_dir() -> Path:
+    """Where the caches go (usage's file is there too); tests replace it."""
+    return Path.home() / ".cache" / "talktype"
+
+
+def read_json(path: Path):
+    """A cache file's JSON, None if it is missing or broken."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def write_private(path: Path, data) -> None:
+    """Write `data` as JSON, 0600 in a 0700 directory, replacing the file
+    whole. OSError if it can't."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _project_entries(data) -> list[dict]:
+    """The usable `{project_id, name}` entries of a cache file's content."""
+    found = data.get("projects") if isinstance(data, dict) else None
+    entries = []
+    for entry in found if isinstance(found, list) else []:
+        pid = entry.get("project_id") if isinstance(entry, dict) else None
+        if isinstance(pid, str) and pid and "/" not in pid:
+            name = entry.get("name")
+            entries.append(
+                {"project_id": pid, "name": name if isinstance(name, str) else ""}
+            )
+    return entries
+
+
+class ProjectCache:
+    """Deepgram's project ids (and names), so a balance skips `GET /projects`.
+    Never a key; a failed write is silent (the cache is an optimisation)."""
+
+    def __init__(self, path: Path | None = None):
+        self.path = path
+
+    def _file(self) -> Path:
+        return self.path or cache_dir() / PROJECTS_CACHE_NAME
+
+    def read(self) -> list[dict]:
+        return _project_entries(read_json(self._file()))
+
+    def write(self, projects: list[dict]) -> None:
+        try:
+            write_private(self._file(), {"projects": _project_entries({"projects": projects})})
+        except OSError:
+            pass
 
 
 class Credit(NamedTuple):
@@ -62,9 +135,11 @@ def _json(get: Get, url: str, headers: dict, timeout: float, what: str):
     except requests.RequestException as e:
         raise BalanceError(f"{what}: request failed ({type(e).__name__})") from None
     if resp.status_code in (401, 403):
-        raise BalanceError(f"{what}: the key was refused (HTTP {resp.status_code})")
+        raise BalanceError(
+            f"{what}: the key was refused (HTTP {resp.status_code})", resp.status_code
+        )
     if resp.status_code >= 300:
-        raise BalanceError(f"{what}: HTTP {resp.status_code}")
+        raise BalanceError(f"{what}: HTTP {resp.status_code}", resp.status_code)
     try:
         return resp.json()
     except ValueError:
@@ -81,24 +156,45 @@ def _number(value) -> float | None:
 def deepgram(
     key: str,
     project: str | None = None,
-    get: Get = requests.get,
+    get: Get | None = None,
     timeout: float = TIMEOUT_S,
+    projects: ProjectCache | None = None,
 ) -> Credit:
     """The USD balance of the key's Deepgram projects (or of `project`).
 
     The key needs the `billing:read` scope. Balances in other units are
     left out; more than one project is summed, each named in the detail.
+    Without `get`, both requests share one connection (a `requests.Session`).
+    The project ids are cached (`projects`, by default in the cache
+    directory) so the listing is skipped; a cached id that Deepgram answers
+    with 403 or 404 makes it list the projects again.
     """
+    if get is None:
+        with requests.Session() as session:
+            return deepgram(key, project, session.get, timeout, projects)
     headers = {"Authorization": f"Token {key}"}
     if project:
-        projects = [{"project_id": project, "name": project}]
-    else:
-        data = _json(
-            get, f"{DEEPGRAM_URL}/projects", headers, timeout, "Deepgram projects"
+        return _deepgram_total(
+            get, headers, timeout, [{"project_id": project, "name": project}]
         )
-        projects = data.get("projects") if isinstance(data, dict) else None
-        if not isinstance(projects, list) or not projects:
-            raise BalanceError("Deepgram projects: the key sees no project")
+    cache = projects or ProjectCache()
+    cached = cache.read()
+    if cached:
+        try:
+            return _deepgram_total(get, headers, timeout, cached)
+        except BalanceError as e:
+            if e.status not in (403, 404):
+                raise
+    data = _json(get, f"{DEEPGRAM_URL}/projects", headers, timeout, "Deepgram projects")
+    listed = data.get("projects") if isinstance(data, dict) else None
+    if not isinstance(listed, list) or not listed:
+        raise BalanceError("Deepgram projects: the key sees no project")
+    credit = _deepgram_total(get, headers, timeout, listed)
+    cache.write(listed)
+    return credit
+
+
+def _deepgram_total(get: Get, headers: dict, timeout: float, projects: list) -> Credit:
     total, named = 0.0, []
     for entry in projects:
         pid = entry.get("project_id") if isinstance(entry, dict) else None
@@ -133,8 +229,11 @@ def deepgram(
     return Credit(total, "USD", "; ".join(named) if len(named) > 1 else "")
 
 
-def elevenlabs(key: str, get: Get = requests.get, timeout: float = TIMEOUT_S) -> Credit:
+def elevenlabs(key: str, get: Get | None = None, timeout: float = TIMEOUT_S) -> Credit:
     """The credits left in the ElevenLabs plan: its limit less what is used."""
+    if get is None:
+        with requests.Session() as session:
+            return elevenlabs(key, session.get, timeout)
     data = _json(
         get,
         f"{ELEVENLABS_URL}/user/subscription",
