@@ -66,6 +66,7 @@ from talktype import profiles
 from talktype import providers as provider_settings
 from talktype import realtime
 from talktype import replacements
+from talktype import speechmatics
 from talktype import streaming
 from talktype import undo
 from talktype import usage
@@ -589,12 +590,13 @@ Examples:
         choices=engines.ENGINES,
         default=trans.get("stream_engine", "whisper"),
         help="Engine for streaming (default: whisper). parakeet, nemotron, openai-realtime, "
-             "mistral-realtime, deepgram-realtime, elevenlabs-realtime and gemini-realtime "
-             "need their extras; "
+             "mistral-realtime, deepgram-realtime, elevenlabs-realtime, gemini-realtime and "
+             "speechmatics-realtime need their extras; "
              "nemotron streams natively, each chunk decoded once; openai-realtime, "
-             "mistral-realtime, deepgram-realtime, elevenlabs-realtime and gemini-realtime "
-             "send the audio to OpenAI's Realtime API, Mistral's Voxtral Realtime, Deepgram, "
-             "ElevenLabs Scribe Realtime or Gemini Transcribe Live while you speak"
+             "mistral-realtime, deepgram-realtime, elevenlabs-realtime, gemini-realtime and "
+             "speechmatics-realtime send the audio to OpenAI's Realtime API, Mistral's Voxtral "
+             "Realtime, Deepgram, ElevenLabs Scribe Realtime, Gemini Transcribe Live or "
+             "Speechmatics while you speak"
     )
     parser.add_argument(
         "--stream-output",
@@ -613,7 +615,7 @@ Examples:
         default=trans.get("stream_tail", True),
         help="In Emacs, show the words a whisper or parakeet pass has not settled "
              "on yet, or deepgram-realtime's interim result or elevenlabs-realtime's "
-             "partial transcript, dimmed after the settled "
+             "or speechmatics-realtime's partial transcript, dimmed after the settled "
              "text, rewritten every pass (default: on)"
     )
     parser.add_argument(
@@ -786,6 +788,35 @@ Examples:
              f"(default: {elevenlabs.DEFAULT_URL})"
     )
     parser.add_argument(
+        "--speechmatics-realtime-model",
+        default=(
+            speechmatics.DEFAULT_MODEL
+            if trans.get("speechmatics_realtime_model") is None
+            else trans.get("speechmatics_realtime_model")
+        ),
+        help="Model for --stream-engine speechmatics-realtime: enhanced, standard, or "
+             "melia-1 / oak-1, which detect the language "
+             f"(default: {speechmatics.DEFAULT_MODEL})"
+    )
+    parser.add_argument(
+        "--speechmatics-realtime-url",
+        default=(
+            speechmatics.DEFAULT_URL
+            if trans.get("speechmatics_realtime_url") is None
+            else trans.get("speechmatics_realtime_url")
+        ),
+        help="WebSocket URL for --stream-engine speechmatics-realtime: the region "
+             f"(default: {speechmatics.DEFAULT_URL}, EU)"
+    )
+    parser.add_argument(
+        "--speechmatics-max-delay",
+        type=float,
+        default=trans.get("speechmatics_max_delay", speechmatics.DEFAULT_MAX_DELAY),
+        help="For --stream-engine speechmatics-realtime: seconds a final transcript may "
+             "lag the speech, 0.7 to 4; lower types sooner, higher is more accurate "
+             f"(default: {speechmatics.DEFAULT_MAX_DELAY:g})"
+    )
+    parser.add_argument(
         "--gemini-realtime-model",
         default=(
             gemini.DEFAULT_MODEL
@@ -817,7 +848,7 @@ Examples:
         action=argparse.BooleanOptionalAction,
         default=trans.get("type_interim"),
         help="For the cloud stream engines with interim results (deepgram-realtime, "
-             "elevenlabs-realtime, gemini-realtime) outside Emacs: type the interim words "
+             "elevenlabs-realtime, gemini-realtime, speechmatics-realtime) outside Emacs: type the interim words "
              "that two interim results agree on before the final text arrives; typed words "
              "are never corrected (default: off; for gemini-realtime "
              "--gemini-type-interim when unset)"
@@ -916,6 +947,7 @@ Examples:
         "deepgram_realtime_model", "deepgram_realtime_url",
         "elevenlabs_realtime_model", "elevenlabs_realtime_url",
         "gemini_realtime_model", "gemini_realtime_url",
+        "speechmatics_realtime_model", "speechmatics_realtime_url",
     ):
         value = getattr(args, key)
         if not (isinstance(value, str) and value.strip()):
@@ -933,6 +965,7 @@ Examples:
         "deepgram-realtime": "deepgram_realtime_url",
         "elevenlabs-realtime": "elevenlabs_realtime_url",
         "gemini-realtime": "gemini_realtime_url",
+        "speechmatics-realtime": "speechmatics_realtime_url",
     }
     if args.stream_engine in url_key:
         key = url_key[args.stream_engine]
@@ -954,6 +987,21 @@ Examples:
             "transcription.mistral_realtime_delay_ms must be 80 to 1200 in steps of 80, "
             f"or 2400, got {args.mistral_realtime_delay_ms!r}"
         )
+    if args.stream and not args.api and args.stream_engine == "speechmatics-realtime":
+        if not speechmatics.valid_max_delay(args.speechmatics_max_delay):
+            parser.error(
+                "transcription.speechmatics_max_delay must be 0.7 to 4 seconds, "
+                f"got {args.speechmatics_max_delay!r}"
+            )
+        if speechmatics.needs_language(args.speechmatics_realtime_model) and not (
+            isinstance(args.language, str) and args.language.strip()
+        ):
+            # Real-time has no language identification for these models.
+            parser.error(
+                "speechmatics-realtime needs transcription.language with the "
+                f"{args.speechmatics_realtime_model} model; or set "
+                "transcription.speechmatics_realtime_model: melia-1, which detects it"
+            )
     if (
         args.stream
         and not args.api
@@ -1766,6 +1814,7 @@ def start_recording():
             "deepgram-realtime": DeepgramRealtimeSession,
             "elevenlabs-realtime": ElevenLabsRealtimeSession,
             "gemini-realtime": GeminiRealtimeSession,
+            "speechmatics-realtime": SpeechmaticsRealtimeSession,
         }.get(config.stream_engine, StreamingSession)()
     beep_start()
     set_terminal_title("🎤 RECORDING...")
@@ -1891,6 +1940,8 @@ def transcribe_api(wav_buffer: io.BytesIO, kind: str = "final") -> str:
         return transcribe_deepgram(url, wav_buffer, kind)
     if elevenlabs.is_elevenlabs(url):
         return transcribe_elevenlabs(url, wav_buffer, kind)
+    if speechmatics.is_speechmatics(url):
+        return transcribe_speechmatics(url, wav_buffer, kind)
 
     if is_openai_api(url):
         # OpenAI-compatible API format
@@ -2005,6 +2056,63 @@ def transcribe_elevenlabs(url: str, wav_buffer: io.BytesIO, kind: str = "final")
         raise RuntimeError(f"API at {redacted(url)}: {e}") from None
 
 
+# The job request waits up to speechmatics.BATCH_WAIT_S for the text.
+SPEECHMATICS_BATCH_TIMEOUT_S = speechmatics.BATCH_WAIT_S + 30
+SPEECHMATICS_DELETE_TIMEOUT_S = 5
+
+
+def transcribe_speechmatics(url: str, wav_buffer: io.BytesIO, kind: str = "final") -> str:
+    """Transcribe with Speechmatics' batch jobs API (#201): the WAV as
+    `data_file` and the settings as `config`, the request waiting for the
+    text (`wait`, `format=txt`), the key as Bearer. The job is deleted
+    once its text is in: Speechmatics would keep the recording otherwise."""
+    if not api_key:
+        raise RuntimeError("Speechmatics needs an API key (transcription.api_key_env or api_key_command)")
+    if not safe_for_key(url):
+        raise RuntimeError(f"refusing to send the API key over plain http to {redacted(url)}; use https")
+    try:
+        auth = api_key.auth()
+        key = api_key.get()  # for redacting the answer, below
+    except apikey.ApiKeyError as e:
+        raise RuntimeError(f"API key: {e}") from None
+    files = {"data_file": ("audio.wav", wav_buffer, "audio/wav")}
+    data = {
+        "config": speechmatics.job_config(
+            config.api_model, config.language, api_vocabulary_terms(), verbatim()
+        )
+    }
+    try:
+        # No redirects: the key goes to the host named, nowhere else.
+        resp = requests.post(
+            speechmatics.batch_url(url), files=files, data=data, auth=auth,
+            timeout=SPEECHMATICS_BATCH_TIMEOUT_S, allow_redirects=False,
+        )
+    except requests.RequestException as e:
+        raise RuntimeError(f"API request to {redacted(url)} failed: {type(e).__name__}") from None
+    if resp.status_code in (401, 403):
+        api_key.forget()  # read it again next time
+        raise RuntimeError(f"API refused the key (HTTP {resp.status_code}) from {api_key.describe()}")
+    if resp.status_code >= 300:
+        reason = speechmatics.error_message(resp.text.replace(key, "[redacted]") if key else resp.text)
+        raise RuntimeError(
+            f"API at {redacted(url)} answered HTTP {resp.status_code}" + (f": {reason}" if reason else "")
+        )
+    record_usage(kind, capabilities.for_api(url), wav_seconds(wav_buffer))
+    try:
+        job, text = speechmatics.batch_text(resp.text)
+    except ValueError as e:
+        raise RuntimeError(f"API at {redacted(url)}: {e}") from None
+    if job:
+        try:
+            requests.delete(
+                speechmatics.job_url(url, job), auth=auth,
+                timeout=SPEECHMATICS_DELETE_TIMEOUT_S, allow_redirects=False,
+            )
+        except requests.RequestException as e:
+            log_stream_safely(f"speechmatics: the job was not deleted: {type(e).__name__}")
+    return text
+
+
 def verbatim() -> bool:
     """text.verbatim (#188): false asks the providers that have a switch
     for it (capabilities' verbatim_switch) to leave fillers out."""
@@ -2084,6 +2192,8 @@ def api_vocabulary_line(url: str, terms: list[str]) -> str:
         return deepgram_vocabulary_line("API vocabulary", terms)
     if elevenlabs.is_elevenlabs(url):
         return elevenlabs_vocabulary_line("API vocabulary", terms, elevenlabs.batch_keyterms(terms))
+    if speechmatics.is_speechmatics(url):
+        return speechmatics_vocabulary_line("API vocabulary", terms, getattr(config, "api_model", None))
     if not is_openai_api(url):
         return "API vocabulary: none sent, the custom server takes no hint"
     sent, fit = apiprompt.fields(url, terms, api_prompt())
@@ -2149,6 +2259,20 @@ def elevenlabs_vocabulary_line(label: str, terms: list[str], sent: list[str]) ->
     return f"{label}: {len(sent)} terms as keyterms{rest}"
 
 
+def speechmatics_vocabulary_line(label: str, terms: list[str], model: str | None) -> str:
+    """The start-up line for text.api_vocabulary with Speechmatics: the terms
+    sent as additional_vocab, live or to the batch API."""
+    if speechmatics.multilingual(model):
+        return f"{label}: none sent, {model} takes no custom dictionary"
+    if not terms:
+        return f"{label}: none sent, text.vocabulary is empty"
+    fit = len(speechmatics.vocab_that_fit(terms))
+    if not fit:
+        return f"{label}: none sent, no term has at most {speechmatics.VOCAB_WORDS} words"
+    rest = f"; the other {len(terms) - fit} don't fit" if fit < len(terms) else ""
+    return f"{label}: {fit} terms as additional_vocab{rest}"
+
+
 def gemini_vocabulary_line(terms: list[str]) -> str:
     """The start-up line for text.api_vocabulary with Gemini: the terms
     sent as customVocabulary."""
@@ -2188,6 +2312,8 @@ def stream_entry() -> capabilities.Capability:
         "elevenlabs_realtime_url",
         "gemini_realtime_url",
         "gemini_realtime_model",
+        "speechmatics_realtime_url",
+        "speechmatics_realtime_model",
     )
     settings = {key: getattr(config, key, None) for key in keys}
     return capabilities.entry(config.stream_engine, settings)
@@ -4745,6 +4871,103 @@ class GeminiRealtimeSession(ElevenLabsRealtimeSession):
                 timer.start()
 
 
+SPEECHMATICS_SETUP_S = 10.0  # from StartRecognition to RecognitionStarted
+
+
+class SpeechmaticsRealtimeSession(DeepgramRealtimeSession):
+    """Types what Speechmatics transcribes while you speak (#201).
+
+    DeepgramRealtimeSession (the partial transcript as the Emacs tail, or
+    with `type_interim` its agreed words typed ahead) with Speechmatics'
+    protocol: the key as Bearer, StartRecognition first (model, language,
+    vocabulary, max_delay), answered by RecognitionStarted before any
+    audio goes out; 16 kHz PCM16 as binary messages, counted, and
+    EndOfStream with the last count at the stop, answered by
+    EndOfTranscript. Final transcripts are typed and never revised;
+    EndOfUtterance (a second of silence) releases a held number.
+    """
+
+    ENGINE = "speechmatics-realtime"
+    SETUP_ANSWER = "setup"  # RecognitionStarted
+    RATE = speechmatics.RATE
+
+    def __init__(self):
+        self._seq = 0  # audio messages made, the server's seq_no of the last
+        super().__init__()
+
+    def _url(self) -> str:
+        return config.speechmatics_realtime_url
+
+    _secret = ""
+
+    def _connect(self, url: str, key: str):
+        self._secret = key  # cut from every failure text, whatever its form
+        return realtime.connect(url, key)  # Authorization: Bearer
+
+    def _fail(self, reason: str):
+        # A server error may quote the request; the key never reaches the
+        # log, the status line or the failure text.
+        if self._secret:
+            reason = reason.replace(self._secret, "[redacted]")
+        super()._fail(reason)
+
+    def _new_transcript(self):
+        return speechmatics.Transcript(log=log_stream_safely)
+
+    def _is_interim(self, event: dict) -> bool:
+        return event.get("message") == "AddPartialTranscript"
+
+    def _prompt(self) -> list[str]:
+        """The vocabulary as additional_vocab, with text.api_vocabulary."""
+        return speechmatics.vocab_that_fit(api_vocabulary_terms())
+
+    def _setup(self) -> None:
+        """Send StartRecognition and wait for RecognitionStarted (audio
+        waits for it); returns None: it is sent here, before the receiver
+        thread starts."""
+        self._conn.send(
+            speechmatics.start_recognition(
+                config.speechmatics_realtime_model,
+                config.language,
+                self._prompt(),
+                verbatim(),
+                getattr(config, "speechmatics_max_delay", speechmatics.DEFAULT_MAX_DELAY),
+            )
+        )
+        deadline = time.monotonic() + SPEECHMATICS_SETUP_S
+        message = f"no RecognitionStarted from the server within {SPEECHMATICS_SETUP_S:g} s"
+        while True:
+            if time.monotonic() >= deadline:
+                raise realtime.RealtimeError(message)
+            try:
+                event = self._conn.recv(timeout=max(0.0, deadline - time.monotonic()))
+            except realtime.RealtimeError as e:
+                if not e.timeout:
+                    raise
+                raise realtime.RealtimeError(message) from None
+            if event is None:
+                raise realtime.RealtimeError("the server closed the connection")
+            if event.get("message") == "RecognitionStarted":
+                return None
+            self._handle(event)  # Info, or an Error
+            if self.failure is not None:
+                raise realtime.RealtimeError(self.failure)
+
+    def _appends(self, pcm: bytes) -> list[bytes]:
+        messages = speechmatics.chunks(pcm)
+        self._seq += len(messages)
+        return messages
+
+    def _last(self) -> dict:
+        return speechmatics.end_of_stream(self._seq)
+
+    def _handle(self, event: dict):
+        with self._changed:
+            super()._handle(event)
+            if self._transcript.refused:
+                api_key.forget()  # not_authorised: read the key again next time
+
+
 # === Main Logic ===
 def report_done(live, text: str):
     """Tell the user the dictation is in, or that it went to the history only.
@@ -5688,6 +5911,8 @@ def print_banner(engine_warning: str | None = None):
             model = f"{getattr(config, 'api_model', None) or deepgram.DEFAULT_MODEL} "
         if elevenlabs.is_elevenlabs(url):
             model = f"{getattr(config, 'api_model', None) or elevenlabs.BATCH_MODEL} "
+        if speechmatics.is_speechmatics(url):
+            model = f"{getattr(config, 'api_model', None) or speechmatics.DEFAULT_MODEL} "
         where = f"API {model}({redacted(url)})"
         if config.stream and config.stream_engine == "nemotron":
             # Nemotron's finish stays the final pass; the API doesn't correct it.
@@ -5711,6 +5936,12 @@ def print_banner(engine_warning: str | None = None):
             print(elevenlabs_vocabulary_line("Realtime vocabulary", terms, elevenlabs.keyterms_that_fit(terms)))
         elif realtime_streams and config.stream_engine == "gemini-realtime":
             print(gemini_vocabulary_line(api_vocabulary_terms()))
+        elif realtime_streams and config.stream_engine == "speechmatics-realtime":
+            print(
+                speechmatics_vocabulary_line(
+                    "Realtime vocabulary", api_vocabulary_terms(), config.speechmatics_realtime_model
+                )
+            )
         elif realtime_streams:
             print(realtime_vocabulary_line(api_vocabulary_terms()))
         if uses_api_after_stop():
@@ -5751,6 +5982,17 @@ def print_banner(engine_warning: str | None = None):
                 f"set recording.max_s to at most {gemini.SESSION_LIMIT_S - gemini.SESSION_MARGIN_S} (now "
                 f"{'0, no limit' if not config.max_s else f'{config.max_s:g}'})"
             )
+    elif config.stream and config.stream_engine == "speechmatics-realtime":
+        model = config.speechmatics_realtime_model
+        delay = (
+            "multilingual, no max_delay"
+            if speechmatics.multilingual(model)
+            else f"max_delay {config.speechmatics_max_delay:g} s"
+        )
+        print(
+            f"Streaming: types while you speak (speechmatics-realtime, {model} "
+            f"at {redacted(config.speechmatics_realtime_url)}, {delay})"
+        )
     elif config.stream:
         print(f"Streaming: types while you speak, every {config.stream_interval:g} s ({config.stream_engine})")
     warn_engines(engine_warning)

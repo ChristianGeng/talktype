@@ -1,11 +1,13 @@
 """text.verbatim (#188): the providers' own switches for filler words and
 disfluencies, in the request modules. No pynput, no X: pure functions."""
 
+import json
 import urllib.parse
 
 from talktype import capabilities, comparison
 from talktype import deepgram as d
 from talktype import elevenlabs as el
+from talktype import speechmatics as sm
 
 
 def query(url):
@@ -83,11 +85,14 @@ def test_capabilities_name_the_switch_each_provider_has():
     switch = {name: e.verbatim_switch for name, e in capabilities.ENTRIES.items()}
     assert switch["elevenlabs-realtime"] == switch["elevenlabs-api"] == "no_verbatim"
     assert switch["deepgram-realtime"] == switch["deepgram-api"] == "filler_words"
+    assert switch["speechmatics-realtime"] == switch["speechmatics-api"] == "remove_disfluencies"
     others = set(switch) - {
         "elevenlabs-realtime",
         "elevenlabs-api",
         "deepgram-realtime",
         "deepgram-api",
+        "speechmatics-realtime",
+        "speechmatics-api",
     }
     assert {switch[name] for name in others} == {None}
     for entry in capabilities.ENTRIES.values():
@@ -113,6 +118,12 @@ def test_the_switch_named_is_the_one_the_modules_send():
     }
     for name, params in sent.items():
         assert capabilities.ENTRIES[name].verbatim_switch in params
+    # Speechmatics: a field of transcription_config, the same in both.
+    live = sm.start_recognition("enhanced", "en", [], verbatim=False)["transcription_config"]
+    batch = json.loads(sm.job_config(None, "en", [], verbatim=False))["transcription_config"]
+    for name, settings in (("speechmatics-realtime", live), ("speechmatics-api", batch)):
+        switch = capabilities.ENTRIES[name].verbatim_switch
+        assert settings["transcript_filtering_config"] == {switch: True}
 
 
 def test_the_comparison_table_has_a_verbatim_column():
@@ -121,4 +132,5 @@ def test_the_comparison_table_has_a_verbatim_column():
     i = comparison.COLUMNS.index("`verbatim: false`")
     assert rows["elevenlabs-realtime"][i] == "`no_verbatim`"
     assert rows["deepgram-realtime"][i] == "`filler_words=false`"
+    assert rows["speechmatics-realtime"][i] == "`remove_disfluencies`"
     assert rows["gemini-realtime"][i] == "none"

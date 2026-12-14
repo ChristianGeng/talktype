@@ -205,6 +205,44 @@ recording is kept for the retry key, which goes to the same account.
 Keyterms cost extra (about $0.05 an hour). A regional language code goes
 as its language part (`en` for `en-GB`).
 
+### Speechmatics Realtime (`speechmatics-realtime`)
+
+Speechmatics' real-time API in the EU (`wss://eu.rt.speechmatics.com/v2`),
+`enhanced` by default (`standard` is cheaper and less accurate). It
+answers with partial transcripts, which it revises, and final ones,
+which it never does, each within `max_delay` (TalkType sends 1 s; 0.7 to
+4, `speechmatics_max_delay`). The key goes as `Authorization: Bearer`.
+
+```yaml
+# ~/.config/talktype/profiles/api/speechmatics-live.yaml: Speechmatics
+# while you speak, no local model (see Speechmatics Realtime)
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: speechmatics-realtime
+  language: de
+  final_engine: api
+  api_url: https://eu1.asr.api.speechmatics.com/v2/jobs
+  api_model: enhanced
+  api_key_command: gopass show -o api/speechmatics
+```
+
+Caveats: **a language is required** with `enhanced` and `standard`:
+Speechmatics' real-time API detects none, so a start without
+`language` is a config error and `talktype-profile language auto` is
+refused. `melia-1` (and the medical `oak-1`) detects the language,
+also mid-sentence, but takes no `max_delay`, vocabulary or disfluency
+removal, and its finals come about every 1.5 s. Measured live in
+2026-12 with a sample voice: finals about 0.3-0.5 s after the words,
+the last one 0.3 s after the stop; in one of seven runs the server
+sent no `EndOfTranscript`, which fails the stream after 15 s and keeps
+the recording for the retry key. The retry goes to the batch jobs API
+in the same region, which waits for the text in one request (1.5-5.5 s
+for a few seconds of audio) and is then deleted. $0.54 an hour
+real-time with `enhanced`, $0.30 `standard`, $0.27 `melia-1`, billed
+per second; no balance API. Accounts made before August 2026 got a
+one-time $25 credit, new ones $100.
+
 ### Gemini Transcribe Live (`gemini-realtime`)
 
 Google's Gemini Transcribe Live, `gemini-transcribe-live-1` by default
@@ -317,6 +355,16 @@ with `scribe_v2` by default (`scribe_v3` at the same price): the WAV as
 above uses it for the retry; for mode api, set `mode: api` and
 `streaming: false` with the same `api_url`.
 
+### Speechmatics
+
+`https://eu1.asr.api.speechmatics.com/v2/jobs`, Speechmatics' batch jobs
+API, synchronous: the WAV as `data_file` and the settings as `config`
+(`enhanced` by default, the language or `auto`, the vocabulary as
+`additional_vocab`), `wait` for the text in the same request, the key as
+`Authorization: Bearer`; TalkType deletes the job once the text is in.
+The `api/speechmatics-live` profile above uses it for the retry; for mode
+api, set `mode: api` and `streaming: false` with the same `api_url`.
+
 ### OpenRouter
 
 `https://openrouter.ai/api/v1/audio/transcriptions` routes to many
@@ -343,8 +391,6 @@ Checked in 2026-12; prices and plans change, so check the linked pages.
 - **Vercel AI Gateway** ([docs](https://vercel.com/docs/ai-gateway)):
   realtime transcription is in beta and goes through OpenAI's
   phrase-based models, so it would add nothing over `openai-realtime`.
-- **Speechmatics** ([pricing](https://www.speechmatics.com/pricing)):
-  not tested; the trial credit had expired before an evaluation.
 
 ## What a month costs
 
