@@ -2455,20 +2455,20 @@ your choice (`p` profile, `l` language, `t` toggle language, `u` usage,
 lighter: regexps and their replacements, applied in order to the last
 part of the profile's path, each to what the rules before it left. By
 default `-live` is dropped, `-after-stop` becomes `·stop`, and the
-vendors and engines become `11L`, `DG`, `Gem`, `Mis`, `OAI`, `SM`,
-`Snx`, `Nem` and `Pk`, also inside other names (`my-openai-proxy` shows as
-`my-OAI-proxy`): `api/elevenlabs-live` is ` TT:11L/de`,
-`mixed/nemotron-openai` ` TT:Nem-OAI/de`. A replacement may be an
-icon. A name the rules leave empty, or a rule that isn't a valid
-regexp, shows the full name; without a profile the lighter says
-`none`. nil shows the full names:
+vendors and engines become `11L`, `DG`, `Gem`, `Mis`, `OAI`, `Nem`,
+`Pk`, `SM` and `Snx`, also inside other names (`my-openai-proxy` shows
+as `my-OAI-proxy`): `api/elevenlabs-live` is ` TT:11L/de`,
+`mixed/nemotron-openai` ` TT:Nem-OAI/de`. A replacement may be an icon.
+A name the rules leave empty, or a rule that isn't a valid regexp, shows
+the full name; without a profile the lighter says `none`. nil shows the
+full names:
 
 ```elisp
 (setq talktype-status-abbreviations nil)
 ```
 
 In a graphical frame the lighter can show the providers' logos instead
-of `11L`, `DG`, `Gem`, `Mis`, `OAI`, `SM`, `Snx`, `Nem` and `Pk`. The
+of `11L`, `DG`, `Gem`, `Mis`, `OAI`, `Nem`, `Pk`, `SM` and `Snx`. The
 logos are the vendors' marks, so TalkType ships none: `M-x
 talktype-fetch-icons` downloads them once, from each vendor's own site
 (`talktype-status-icon-urls`, over https only, each URL once, a whole
