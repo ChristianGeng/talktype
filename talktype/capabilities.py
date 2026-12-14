@@ -341,7 +341,7 @@ ENTRIES: dict[str, Capability] = {
             "Gladia Real-time",
             "phrase",
             "cloud",
-            None,
+            gladia.LANGUAGES,
             True,
             None,
             0.00717,

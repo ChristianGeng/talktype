@@ -1282,7 +1282,7 @@ before it is merged.
 | Gemini Transcribe Live | `stream_engine: gemini-realtime` | phrase | cloud; local at localhost | any code; detects without one | `customVocabulary` | none | no | $0.0064 (`gemini-transcribe-live-1`); free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
 | Speechmatics Realtime | `stream_engine: speechmatics-realtime` | phrase | cloud; local at localhost | any code; `multi` without one | `additional_vocab` | `remove_disfluencies` | no | $0.0133 (`enhanced`), $0.00667 with `multi`; `standard` $0.0075, `melia-1` $0.00667, `oak-1` $0.00767; free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
 | Soniox Real-time | `stream_engine: soniox-realtime` | phrase | cloud; local at localhost | any code; detects without one | `context` terms | none | no | $0.002 (`stt-rt-v6`); free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
-| Gladia Real-time | `stream_engine: gladia-realtime` | phrase | cloud; local at localhost | any code; detects without one | `custom_vocabulary` | none | no | $0.00717 (`solaria-1`); `solaria-3` $0.00583; free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
+| Gladia Real-time | `stream_engine: gladia-realtime` | phrase | cloud; local at localhost | 98 codes; detects without one | `custom_vocabulary` | none | no | $0.00717 (`solaria-1`); `solaria-3` $0.00583; free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
 | OpenAI API | `api_url` at api.openai.com | after stop | cloud | any code; detects without one | `prompt` | none | yes | $0.006 (`whisper-1`); `gpt-4o-transcribe` $0.006, `gpt-4o-mini-transcribe` $0.003 | no | none |
 | Mistral API | `api_url` at api.mistral.ai | after stop | cloud | any code; detects without one | `context_bias` | none | no | by model: `voxtral-mini-transcribe-3` $0.0035, `voxtral-small-transcribe-3` $0.004 | no | none |
 | Deepgram API | `api_url` at api.deepgram.com | after stop | cloud | any code; `multi` without one | `keyterm` | `filler_words=false` | no | $0.0043 (`nova-3`), $0.0052 with `multi` | yes | none |
@@ -2228,9 +2228,11 @@ transcription:
   close Gladia ends post-processing with.
 - **Language.** `transcription.language` goes as one language in
   `language_config.languages`, its language part (`de` for `de-AT`); the
-  list of codes is Gladia's (German, `de`, is on it). Without one, or with
-  `multi` or `auto`, the list is empty and Gladia detects the language
-  (`code_switching` stays off).
+  list of codes is Gladia's (German, `de`, is on it), and
+  `talktype-profile language` refuses a code that isn't on it. Without
+  one, with `multi` or `auto`, or with a code Gladia doesn't list (set
+  in a profile for another engine, say: `yue`), the list is empty and
+  Gladia detects the language (`code_switching` stays off).
 - **Vocabulary.** With `text.api_vocabulary` the terms go as
   `realtime_processing.custom_vocabulary` (plain strings). The reference
   names no limit, so TalkType sends at most 100 terms of 100 characters;

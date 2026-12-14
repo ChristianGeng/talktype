@@ -4875,7 +4875,12 @@ class GladiaRealtimeSession(DeepgramRealtimeSession):
         body = gladia.init_body(config.gladia_realtime_model, config.language, self._prompt())
         try:
             response = requests.post(
-                url, json=body, headers=gladia.headers(key), timeout=GLADIA_INIT_S, allow_redirects=False
+                url,
+                json=body,
+                headers=gladia.headers(key),
+                timeout=GLADIA_INIT_S,
+                allow_redirects=False,
+                proxies=gladia.proxies(url),
             )
         except requests.RequestException as e:
             raise realtime.RealtimeError(

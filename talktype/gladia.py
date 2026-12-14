@@ -55,6 +55,14 @@ ENDPOINTING_S = 0.3
 # The reference lists no limit for the vocabulary: stay modest.
 MAX_TERMS = 100
 MAX_TERM_CHARS = 100
+# The codes `language_config.languages` takes (the init request's
+# reference); any other code is refused with HTTP 400 at every start.
+LANGUAGES = tuple(
+    "af am ar as az ba be bg bn bo br bs ca cs cy da de el en es et eu fa fi fo fr "
+    "gl gu ha haw he hi hr ht hu hy id is it ja jw ka kk km kn ko la lb ln lo lt lv "
+    "mg mi mk ml mn mr ms mt my ne nl nn no oc pa pl ps pt ro ru sa sd si sk sl sn so "
+    "sq sr su sv sw ta te tg tk tl tr tt uk ur uz vi yi yo zh".split()
+)
 # Statuses that mean the key: read it again next time.
 REFUSED = (401, 403)
 # Anything as long as a key that looks like one is cut from error texts.
@@ -65,11 +73,12 @@ _TOKEN = re.compile(r"([?&](?:token|key|api_key)=)[^&\s'\"]+", re.I)
 
 def language(code: str | None) -> str | None:
     """The language: the language part of a code (`de` for `de-AT`), lower
-    case; None without one, for `multi` and for `auto` (Gladia detects)."""
+    case; None without one, for `multi`, `auto` and a code the API doesn't
+    list (LANGUAGES): Gladia detects the language then."""
     if not isinstance(code, str) or not code.strip():
         return None
     part = re.split(r"[-_]", code.strip(), maxsplit=1)[0].lower()
-    return None if part in ("multi", "auto") else part
+    return part if part in LANGUAGES else None
 
 
 def terms_that_fit(terms: list[str] | None) -> list[str]:
@@ -121,6 +130,21 @@ def headers(key: str) -> dict:
     return {"x-gladia-key": key, "Content-Type": "application/json"}
 
 
+LOOPBACK = ("localhost", "127.0.0.1", "::1")
+
+
+def proxies(url: str) -> dict:
+    """`requests`' proxies argument for the init request: a URL on this
+    machine (a test server) never goes through the environment's proxy,
+    which would see the key in the clear; any other URL is https, which a
+    proxy only tunnels."""
+    try:
+        host = urllib.parse.urlsplit(url).hostname
+    except ValueError:
+        return {}
+    return {"no_proxy": host} if host in LOOPBACK else {}
+
+
 def websocket_url(answer) -> str:
     """The WebSocket URL of the init answer. ValueError if there is none, or
     it is not wss (ws only to this machine): the token goes with it."""
@@ -132,7 +156,7 @@ def websocket_url(answer) -> str:
         host = parts.hostname
     except ValueError:
         raise ValueError("the answer's WebSocket URL is not a URL") from None
-    local = parts.scheme == "ws" and host in ("localhost", "127.0.0.1", "::1")
+    local = parts.scheme == "ws" and host in LOOPBACK
     if not (parts.scheme == "wss" and host) and not local:
         raise ValueError("the answer's WebSocket URL is not wss")
     return url

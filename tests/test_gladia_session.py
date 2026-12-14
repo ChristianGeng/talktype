@@ -109,6 +109,14 @@ def api(realtime_api, monkeypatch):  # noqa: F811
     return realtime_api
 
 
+def test_a_local_init_never_goes_through_a_proxy(api):
+    session = t.GladiaRealtimeSession()
+    api.posts.clear()
+    session._init("http://127.0.0.1:9/v2/live", KEY)
+    session._init("https://api.gladia.io/v2/live", KEY)
+    assert [kw["proxies"] for _, kw in api.posts] == [{"no_proxy": "127.0.0.1"}, {}]
+
+
 def test_final_utterances_are_written_while_you_speak(api):
     session = t.GladiaRealtimeSession()
     add_audio()
@@ -545,7 +553,7 @@ def test_gladia_is_a_cloud_stream_engine():
 def test_the_capabilities_entry():
     entry = capabilities.ENTRIES["gladia-realtime"]
     assert (entry.output, entry.location, entry.vocabulary_hint) == ("phrase", "cloud", "custom_vocabulary")
-    assert entry.detects_language and entry.languages is None
+    assert entry.detects_language and entry.languages == gl.LANGUAGES
     assert entry.cost_per_min == pytest.approx(0.43 / 60, abs=1e-5)  # EUR 0.43 an hour
     assert entry.model_prices["solaria-3"] == pytest.approx(0.35 / 60, abs=1e-5)
     assert entry.default_model == gl.DEFAULT_MODEL

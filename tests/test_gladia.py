@@ -29,6 +29,39 @@ def test_language_is_the_language_part_or_none(code, want):
     assert gladia.language(code) == want
 
 
+def test_a_language_the_api_does_not_list_is_detected_not_sent():
+    # `yue` is not in the init request's enum: HTTP 400 at every start.
+    assert gladia.init_body("solaria-1", "yue")["language_config"]["languages"] == []
+    assert gladia.init_body("solaria-1", "zh-TW")["language_config"]["languages"] == ["zh"]
+
+
+def test_every_listed_language_is_a_lower_case_code_once():
+    assert len(set(gladia.LANGUAGES)) == len(gladia.LANGUAGES)
+    assert all(c == c.lower() and c.isalpha() for c in gladia.LANGUAGES)
+
+
+def test_the_profile_command_refuses_a_language_gladia_lacks():
+    from talktype import capabilities, language
+
+    entry = capabilities.ENTRIES["gladia-realtime"]
+    setup = capabilities.Setup(stream=entry, final=None, retry=entry, language=None)
+    language.check(setup, "de-AT")
+    with pytest.raises(language.LanguageError):
+        language.check(setup, "yue")
+
+
+@pytest.mark.parametrize(
+    "url, want",
+    [
+        ("https://api.gladia.io/v2/live", {}),
+        ("http://127.0.0.1:9000/v2/live", {"no_proxy": "127.0.0.1"}),
+        ("http://localhost:9000/v2/live", {"no_proxy": "localhost"}),
+    ],
+)
+def test_a_local_init_url_bypasses_the_proxy(url, want):
+    assert gladia.proxies(url) == want
+
+
 # --- the init request ---
 
 
