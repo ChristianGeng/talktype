@@ -319,9 +319,10 @@ class Connection:
         self._socket = socket
         self._key = key  # cut out of a close reason, whatever its form
 
-    def send(self, event: dict | bytes):
-        """A JSON event as a text message; bytes as a binary one."""
-        message = event if isinstance(event, bytes) else json.dumps(event)
+    def send(self, event: dict | bytes | str):
+        """A JSON event as a text message; bytes as a binary one; a str as
+        a text message as it is (Soniox's end of stream is an empty one)."""
+        message = event if isinstance(event, (bytes, str)) else json.dumps(event)
         try:
             self._socket.send(message)
         except Exception as e:

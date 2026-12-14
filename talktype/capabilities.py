@@ -44,6 +44,7 @@ from talktype import (
     nemotron,
     realtime,
     speechmatics,
+    soniox,
 )
 
 # How text arrives:
@@ -58,7 +59,8 @@ LOCATIONS = ("local", "cloud")
 # The vocabulary as a hint (text.hotwords for Whisper, text.api_vocabulary
 # for the rest): Whisper's hotwords, OpenAI's prompt, Mistral's
 # context_bias, Deepgram's keyterm, ElevenLabs' keyterms, Gemini's
-# customVocabulary, Speechmatics' additional_vocab; None: no hint.
+# customVocabulary, Speechmatics' additional_vocab, Soniox's context
+# terms; None: no hint.
 HINTS = (
     "hotwords",
     "prompt",
@@ -67,6 +69,7 @@ HINTS = (
     "keyterms",
     "customVocabulary",
     "additional_vocab",
+    "context",
 )
 # The provider's own switch for filler words and disfluencies, which
 # text.verbatim false turns on (#188): ElevenLabs' no_verbatim, Deepgram's
@@ -146,7 +149,9 @@ OPENAI_FORM_MODEL = "whisper-1"
 # keyterms cost extra, which these prices leave out),
 # https://www.speechmatics.com/pricing (self-serve rates per hour, billed
 # per second: real-time Enhanced $0.54, Standard $0.30, Melia 1 $0.27,
-# Oak 1 $0.31; pre-recorded $0.50, $0.30, $0.16, $0.20).
+# Oak 1 $0.31; pre-recorded $0.50, $0.30, $0.16, $0.20),
+# https://soniox.com/pricing (real-time $0.12 an hour, billed for the
+# stream's whole duration).
 ENTRIES: dict[str, Capability] = {
     c.name: c
     for c in (
@@ -269,6 +274,22 @@ ENTRIES: dict[str, Capability] = {
             model_key="speechmatics_realtime_model",
             vocabulary_hint="additional_vocab",
             verbatim_switch="remove_disfluencies",
+        ),
+        # Final tokens typed as whole words, an endpoint after a pause ends
+        # a turn; provisional tokens only to the Emacs tail.
+        Capability(
+            "soniox-realtime",
+            "Soniox Real-time",
+            "phrase",
+            "cloud",
+            None,
+            True,
+            None,
+            0.002,
+            model_prices={"stt-rt-v6": 0.002},
+            default_model=soniox.DEFAULT_MODEL,
+            model_key="soniox_realtime_model",
+            vocabulary_hint="context",
         ),
         Capability(
             "openai-api",
@@ -419,6 +440,7 @@ STREAM_URLS = {
     "elevenlabs-realtime": ("elevenlabs_realtime_url", elevenlabs.DEFAULT_URL),
     "gemini-realtime": ("gemini_realtime_url", gemini.DEFAULT_URL),
     "speechmatics-realtime": ("speechmatics_realtime_url", speechmatics.DEFAULT_URL),
+    "soniox-realtime": ("soniox_realtime_url", soniox.DEFAULT_URL),
 }
 # Hosts besides the default's that belong to an engine's vendor (its regions).
 STREAM_HOSTS = {"speechmatics-realtime": speechmatics.REGION_HOSTS}
