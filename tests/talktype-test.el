@@ -1609,6 +1609,7 @@ batch Emacs shows none; `created' counts `create-image' calls."
           (talktype-status-icons t)
           (talktype-status-icon-height 16)
           (talktype--status-icons (make-hash-table :test #'equal))
+          (talktype--status-matrices (make-hash-table :test #'equal))
           (created 0))
      (ignore created)
      (unwind-protect
@@ -2120,34 +2121,87 @@ under a mode line of BACKGROUND and FOREGROUND."
     (should-not (memq #'talktype--status-theme-changed enable-theme-functions))
     (should-not (memq #'talktype--status-theme-changed disable-theme-functions))))
 
-(ert-deftest talktype-test-logo-wrapper-is-valid-svg ()
-  (skip-unless (image-type-available-p 'svg))
+(defun talktype-test--logo-svg ()
+  "The SVG data the lighter makes for OAI under a dark mode line."
   (talktype-test--mode-line "#161a1d" "#bbc2cf"
-    (let* ((data (plist-get (cdr (talktype-test--logo "api/openai-live")) :file))
-           (image (create-image data 'svg t :height 16 :ascent 'center)))
-      (should (eq (car image) 'image))
-      (when (fboundp 'libxml-parse-xml-region)
-        (with-temp-buffer
-          (insert data)
-          (let ((root (libxml-parse-xml-region (point-min) (point-max))))
-            (should (eq (car root) 'svg))
-            (should (equal (cdr (assq 'width (nth 1 root))) "1")))))
-      (let ((rsvg (executable-find "rsvg-convert")))
-        (when rsvg
-          (let ((in (make-temp-file "talktype-logo" nil ".svg"))
-                (out (make-temp-file "talktype-logo" nil ".png")))
-            (unwind-protect
-                (progn
-                  (with-temp-file in (insert data))
-                  (should (eq 0 (call-process rsvg nil nil nil "-o" out in)))
-                  (should (eq (talktype--icon-type
-                               (with-temp-buffer
-                                 (set-buffer-multibyte nil)
-                                 (insert-file-contents-literally out)
-                                 (buffer-string)))
-                              'png)))
-              (delete-file in)
-              (delete-file out))))))))
+    (plist-get (cdr (talktype-test--logo "api/openai-live")) :file)))
+
+(ert-deftest talktype-test-logo-wrapper-is-valid-svg ()
+  (let ((data (talktype-test--logo-svg)))
+    (should (string-prefix-p "<svg " data))
+    (when (fboundp 'libxml-parse-xml-region)
+      (with-temp-buffer
+        (insert data)
+        (let ((root (libxml-parse-xml-region (point-min) (point-max))))
+          (should (eq (car root) 'svg))
+          (should (equal (cdr (assq 'width (nth 1 root))) "1")))))
+    (when (image-type-available-p 'svg)
+      (should (eq (car (create-image data 'svg t :height 16 :ascent 'center))
+                  'image)))))
+
+(ert-deftest talktype-test-logo-wrapper-renders ()
+  "librsvg draws the wrapper; CI (TALKTYPE_REQUIRE_E2E) has rsvg-convert."
+  (let ((rsvg (executable-find "rsvg-convert")))
+    (if (getenv "TALKTYPE_REQUIRE_E2E")
+        (should rsvg)
+      (skip-unless rsvg))
+    (let ((in (make-temp-file "talktype-logo" nil ".svg"))
+          (out (make-temp-file "talktype-logo" nil ".png")))
+      (unwind-protect
+          (progn
+            (with-temp-file in (insert (talktype-test--logo-svg)))
+            (should (eq 0 (call-process rsvg nil nil nil "-o" out in)))
+            (should (eq (talktype--icon-type
+                         (with-temp-buffer
+                           (set-buffer-multibyte nil)
+                           (insert-file-contents-literally out)
+                           (buffer-string)))
+                        'png)))
+        (delete-file in)
+        (delete-file out)))))
+
+(ert-deftest talktype-test-logo-not-wrapped-from-a-cut-off-png ()
+  (talktype-test--mode-line "#161a1d" "#ffffff"
+    (let ((coding-system-for-write 'no-conversion))
+      (write-region (substring talktype-test--real-png 0 -4) nil
+                    (expand-file-name "OAI.png" talktype-icon-directory) nil 'silent))
+    (should (eq (plist-get (cdr (talktype-test--logo "api/openai-live")) :type)
+                'png))))
+
+(ert-deftest talktype-test-logo-colours-of-the-drawn-mode-line ()
+  (skip-unless (facep 'mode-line-active))
+  (let ((asked nil))
+    (cl-letf (((symbol-function 'face-background)
+               (lambda (face &rest _) (push face asked) "#000000"))
+              ((symbol-function 'face-foreground)
+               (lambda (face &rest _) (push face asked) "#ffffff")))
+      (let ((talktype--status-matrices (make-hash-table :test #'equal))
+            (talktype-status-icon-style 'adapt)
+            (talktype-status-icon-light-background '("OAI")))
+        (cl-letf (((symbol-function 'mode-line-window-selected-p) (lambda () t)))
+          (talktype--status-icon-matrix "OAI"))
+        (should (equal (delete-dups asked) '(mode-line-active)))
+        (setq asked nil)
+        (cl-letf (((symbol-function 'mode-line-window-selected-p) (lambda () nil)))
+          (talktype--status-icon-matrix "OAI"))
+        (should (equal (delete-dups asked) '(mode-line-inactive)))))))
+
+(ert-deftest talktype-test-logo-matrix-worked-out-once-per-colours ()
+  (talktype-test--mode-line "#161a1d" "#ffffff"
+    (let ((worked 0)
+          (real (symbol-function 'talktype--icon-matrix)))
+      (cl-letf (((symbol-function 'talktype--icon-matrix)
+                 (lambda (&rest args) (setq worked (1+ worked)) (apply real args))))
+        (dotimes (_ 5) (talktype-test--logo "api/openai-live"))
+        (should (= worked 1))
+        (talktype-reload-icons)
+        (talktype-test--logo "api/openai-live")
+        (should (= worked 2))))))
+
+(ert-deftest talktype-test-logo-dark-and-light-at-the-middle ()
+  ;; Luminance of the sRGB values: #808080 is 0.502, light; #7f7f7f dark.
+  (should (string-prefix-p "1 0 0 0 0" (talktype--icon-matrix "#808080" "#000000")))
+  (should (string-prefix-p "0.7874" (talktype--icon-matrix "#7f7f7f" "#ffffff"))))
 
 (ert-deftest talktype-test-light-background-logos-have-default-urls ()
   (dolist (abbreviation (default-value 'talktype-status-icon-light-background))

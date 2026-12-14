@@ -940,55 +940,80 @@ to its own colours; other names through the drawn window's frame."
                      '(1 2 3))
            (ignore-errors (color-name-to-rgb color (window-frame)))))))
 
+(defvar talktype--status-matrices (make-hash-table :test #'equal)
+  "Filter values by the mode line's (BACKGROUND FOREGROUND) colour names.
+Values are a string or `none'; redisplay then only looks up the faces.
+Emptied with `talktype--status-icons'.")
+
+(defun talktype--status-mode-line-face ()
+  "The face the drawn window's mode line uses.
+`mode-line-active' or `mode-line-inactive' (Emacs 29 and later), else
+`mode-line'."
+  (cond ((not (facep 'mode-line-active)) 'mode-line)
+        ((and (fboundp 'mode-line-window-selected-p)
+              (not (mode-line-window-selected-p)))
+         'mode-line-inactive)
+        (t 'mode-line-active)))
+
+(defun talktype--icon-matrix (background foreground)
+  "The feColorMatrix values under a mode line of BACKGROUND and FOREGROUND.
+Colour names; nil for a BACKGROUND Emacs can't name.  The alpha row,
+-r-g-b+3a, makes white transparent, and so any near-white inside a logo
+and part of its light edges.  On a dark mode line (luminance below 0.5)
+each colour row is c - F*(l.rgb) + F, F the foreground's component
+\(white without one): black becomes the foreground, white stays white,
+hues stay; on a light one the colours stay."
+  (let ((background (talktype--color-rgb background)))
+    (when background
+      (let ((rows
+             (if (< (apply #'+ (cl-mapcar #'* talktype--luminance-weights
+                                          background))
+                    0.5)
+                 (cl-loop
+                  for f in (or (talktype--color-rgb foreground) '(1.0 1.0 1.0))
+                  for i from 0
+                  collect (append
+                           (cl-loop for l in talktype--luminance-weights
+                                    for j from 0
+                                    collect (- (if (= i j) 1 0) (* f l)))
+                           (list 0 f)))
+               '((1 0 0 0 0) (0 1 0 0 0) (0 0 1 0 0)))))
+        (mapconcat (lambda (value) (format "%.5g" value))
+                   (apply #'append (append rows '((-1 -1 -1 3 0))))
+                   " ")))))
+
 (defun talktype--status-icon-matrix (abbreviation)
   "The feColorMatrix values for ABBREVIATION's logo, or nil for none.
 Only for a logo of `talktype-status-icon-light-background' with the
-style `adapt', under a mode line whose background Emacs can name.  The
-alpha row, -r-g-b+3a, makes white transparent.  On a dark mode line
-\(luminance below 0.5) each colour row is c - F*(l.rgb) + F, F the
-foreground's component (white without one): black becomes the
-foreground, white stays white, hues stay; on a light one the colours
-stay.  The face is the one the drawn window's mode line uses."
+style `adapt', by `talktype--icon-matrix' for the colours of the drawn
+window's mode line, in that window's frame."
   (when (and (eq talktype-status-icon-style 'adapt)
              (member abbreviation talktype-status-icon-light-background))
     (let* ((frame (window-frame))
-           (face (cond ((not (facep 'mode-line-active)) 'mode-line)
-                       ((and (fboundp 'mode-line-window-selected-p)
-                             (not (mode-line-window-selected-p)))
-                        'mode-line-inactive)
-                       (t 'mode-line-active)))
-           (background (talktype--color-rgb (face-background face frame t))))
-      (when background
-        (let* ((dark (< (apply #'+ (cl-mapcar #'* talktype--luminance-weights
-                                              background))
-                        0.5))
-               (rows
-                (if dark
-                    (let ((foreground
-                           (or (talktype--color-rgb (face-foreground face frame t))
-                               '(1.0 1.0 1.0))))
-                      (cl-loop
-                       for f in foreground for i from 0
-                       collect (append
-                                (cl-loop for l in talktype--luminance-weights
-                                         for j from 0
-                                         collect (- (if (= i j) 1 0) (* f l)))
-                                (list 0 f))))
-                  '((1 0 0 0 0) (0 1 0 0 0) (0 0 1 0 0)))))
-          (mapconcat (lambda (value) (format "%.5g" value))
-                     (apply #'append (append rows '((-1 -1 -1 3 0))))
-                     " "))))))
+           (face (talktype--status-mode-line-face))
+           (key (list (face-background face frame t)
+                      (face-foreground face frame t)))
+           (matrix (gethash key talktype--status-matrices)))
+      (unless matrix
+        (setq matrix (or (apply #'talktype--icon-matrix key) 'none))
+        (puthash key matrix talktype--status-matrices))
+      (and (not (eq matrix 'none)) matrix))))
+
+(defun talktype--png-number (data offset)
+  "The big-endian 32-bit number at OFFSET of the unibyte string DATA."
+  (cl-loop for i from offset below (+ offset 4)
+           for number = (aref data i) then (+ (* number 256) (aref data i))
+           finally return number))
 
 (defun talktype--icon-filtered (file matrix)
   "SVG data drawing the PNG FILE through feColorMatrix MATRIX, or nil.
-nil for a FILE that is no PNG with a size in its header."
+nil for a FILE that is no whole PNG, as `talktype--icon-type' checks
+it, with a size in its header."
   (let ((data (with-temp-buffer
                 (set-buffer-multibyte nil)
                 (insert-file-contents-literally file)
                 (buffer-string))))
-    (when (and (> (length data) 24)
-               (string-prefix-p "\211PNG\r\n\032\n" data)
-               (string= (substring data 12 16) "IHDR"))
+    (when (eq (talktype--icon-type data) 'png)
       (let ((width (talktype--png-number data 16))
             (height (talktype--png-number data 20)))
         (when (and (> width 0) (> height 0))
@@ -1004,11 +1029,6 @@ nil for a FILE that is no PNG with a size in its header."
            (base64-encode-string data t)
            "\"/></svg>"))))))
 
-(defun talktype--png-number (data offset)
-  "The big-endian 32-bit number at OFFSET of the unibyte string DATA."
-  (cl-loop for i from offset below (+ offset 4)
-           for number = (aref data i) then (+ (* number 256) (aref data i))
-           finally return number))
 
 (defun talktype--icon-slug (abbreviation)
   "The file name, without extension, of ABBREVIATION's logo.
@@ -1194,6 +1214,7 @@ name would still show the old picture."
                (ignore-errors (image-flush image t))))
            talktype--status-icons)
   (clrhash talktype--status-icons)
+  (clrhash talktype--status-matrices)
   (force-mode-line-update t))
 
 (defun talktype--status-theme-changed (&rest _theme)

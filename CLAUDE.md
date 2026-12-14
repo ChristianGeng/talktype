@@ -21,10 +21,11 @@ The fork uses [uv](https://docs.astral.sh/uv/) only.
 ```bash
 # System packages (Linux): xdotool and xclip type and paste (terminal-paste
 # needs both), xprop (x11-utils) tells which window is focused, libportaudio2
-# records; xvfb, emacs-nox, sakura and shellcheck run the tests. CI installs the same
+# records; xvfb, emacs-nox, sakura, shellcheck and librsvg2-bin run the
+# tests. CI installs the same
 # packages; tests/test_docs.py checks that this line lists them all. CI also
 # installs pulseaudio, for the sound server a desktop already runs (CI_ONLY there).
-sudo apt install xdotool xclip x11-utils libportaudio2 xvfb emacs-nox sakura shellcheck
+sudo apt install xdotool xclip x11-utils libportaudio2 xvfb emacs-nox sakura shellcheck librsvg2-bin
 
 uv sync                       # project and the dev group (pytest)
 uv sync --extra local         # plus faster-whisper for local transcription
@@ -821,7 +822,8 @@ In the repository root:
   drops the white and, on a dark mode line, lightens toward its foreground
   (`talktype-status-icon-style` `original`: never); the cache key holds
   the matrix, and `talktype--status-theme-changed`, on the theme hooks
-  while the mode is on, empties it;
+  while the mode is on, empties it and the per-colour matrices;
+  `talktype-test-logo-wrapper-renders` draws it with `rsvg-convert`;
   `talktype--status-run` runs
   `talktype-profile --json` and `talktype-service-command` asynchronously,
   one each at a time (asked again while running: once more after it),
