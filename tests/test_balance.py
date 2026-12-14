@@ -155,7 +155,7 @@ def test_elevenlabs_without_the_counts_is_an_error():
 
 
 def test_openai_and_mistral_have_no_query_but_a_console():
-    assert set(balance.QUERIES) == {"deepgram", "elevenlabs"}
+    assert set(balance.QUERIES) == {"deepgram", "elevenlabs", "soniox"}
     assert set(balance.CONSOLE_ONLY) == {"openai", "mistral"}
     assert all(url.startswith("https://") for url in balance.CONSOLE_ONLY.values())
 
@@ -177,3 +177,89 @@ def test_the_real_requests_call_takes_auth_and_no_redirects(monkeypatch):
     balance.elevenlabs(KEY, get=balance.requests.get)
     assert set(seen) == {"auth", "timeout", "allow_redirects"}
     assert seen["allow_redirects"] is False
+
+
+# === Soniox (#221) ===
+
+SONIOX = f"{balance.SONIOX_URL}/organization/balance"
+
+
+def soniox_answer(**changes):
+    data = {
+        "available_balance_usd": "42.50",
+        "free_balance_usd": "10.00",
+        "used_balance_usd": "57.50",
+        "invoice_billing_enabled": False,
+        "balance_exhausted": False,
+        "autopay_enabled": False,
+    }
+    return {SONIOX: Response({**data, **changes})}
+
+
+def test_soniox_reads_the_available_balance_with_a_bearer_key():
+    get = fake(soniox_answer())
+    credit = balance.soniox(KEY, get=get, timeout=3)
+    assert credit == Credit(42.5, "USD", "$10.00 of it free")
+    assert str(credit) == "$42.50 ($10.00 of it free)"
+    url, headers, timeout = get.calls[0]
+    assert (url, headers, timeout) == (SONIOX, {"Authorization": f"Bearer {KEY}"}, 3)
+
+
+def test_soniox_without_free_credit_has_no_detail():
+    credit = balance.soniox(KEY, get=fake(soniox_answer(free_balance_usd="0")))
+    assert credit == Credit(42.5, "USD", "")
+
+
+def test_soniox_says_when_the_balance_is_exhausted():
+    credit = balance.soniox(
+        KEY,
+        get=fake(soniox_answer(available_balance_usd="0.00", balance_exhausted=True)),
+    )
+    assert credit.amount == 0
+    assert "balance exhausted" in str(credit)
+
+
+def test_soniox_with_autopay_says_so_when_exhausted():
+    credit = balance.soniox(
+        KEY,
+        get=fake(
+            soniox_answer(
+                available_balance_usd="0", balance_exhausted=True, autopay_enabled=True
+            )
+        ),
+    )
+    assert "autopay is on" in str(credit)
+
+
+def test_soniox_invoice_billing_has_no_prepaid_balance():
+    with pytest.raises(BalanceError, match="invoice billing"):
+        balance.soniox(KEY, get=fake(soniox_answer(invoice_billing_enabled=True)))
+
+
+def test_a_key_without_the_organization_permission_is_named_so():
+    with pytest.raises(BalanceError) as e:
+        balance.soniox(KEY, get=fake({SONIOX: Response({"error": KEY}, 403)}))
+    assert "organization permission" in str(e.value)
+    assert balance.SONIOX_CONSOLE in str(e.value)
+    assert KEY not in str(e.value)
+
+
+@pytest.mark.parametrize(
+    "answers, message",
+    [
+        ({SONIOX: Response({}, 401)}, "refused (HTTP 401)"),
+        ({SONIOX: Response({}, 500)}, "HTTP 500"),
+        ({SONIOX: Response({}, 307)}, "HTTP 307"),
+        ({SONIOX: requests.ConnectionError(f"to {KEY}")}, "request failed (ConnectionError)"),
+        ({SONIOX: Response(ValueError("x"))}, "not JSON"),
+        ({SONIOX: Response([])}, "available_balance_usd"),
+        (soniox_answer(available_balance_usd="lots"), "available_balance_usd"),
+        (soniox_answer(available_balance_usd="nan"), "available_balance_usd"),
+        (soniox_answer(available_balance_usd=None), "available_balance_usd"),
+    ],
+)
+def test_soniox_errors_say_what_failed_and_never_carry_the_key(answers, message):
+    with pytest.raises(BalanceError) as e:
+        balance.soniox(KEY, get=fake(answers))
+    assert message in str(e.value)
+    assert KEY not in str(e.value)

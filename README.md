@@ -783,9 +783,16 @@ Balances
     # ElevenLabs: the credits left in the plan
     # elevenlabs_key_command: gopass show -o api/elevenlabs/key
     # elevenlabs_key_env: ELEVENLABS_API_KEY
+    # Soniox: the prepaid USD left. The key needs the organization
+    # permission (Soniox console, API keys); a key with only speech-to-text
+    # gets a line saying so. Without these two, the key of
+    # `stream_engine: soniox-realtime` (`api_key_*`) is tried.
+    # soniox_key_command: gopass show -o api/soniox/org
+    # soniox_key_env: SONIOX_ORG_API_KEY
     low_balance:               # warn at start below these; off by default
       deepgram: 20             # USD
       # elevenlabs: 10000      # credits
+      # soniox: 5              # USD
   ```
 
   OpenAI and Mistral have no such query (OpenAI's needs an organisation
@@ -1267,7 +1274,7 @@ before it is merged.
 | ElevenLabs Scribe Realtime | `stream_engine: elevenlabs-realtime` | phrase | cloud; local at localhost | any code; detects without one | `keyterms` | `no_verbatim` | no | $0.00367 (`scribe_v2_realtime`); `scribe_v3_live` $0.00367; free at localhost | yes | `realtime` (`local` too without `final_engine: api`) |
 | Gemini Transcribe Live | `stream_engine: gemini-realtime` | phrase | cloud; local at localhost | any code; detects without one | `customVocabulary` | none | no | $0.0064 (`gemini-transcribe-live-1`); free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
 | Speechmatics Realtime | `stream_engine: speechmatics-realtime` | phrase | cloud; local at localhost | any code; `multi` without one | `additional_vocab` | `remove_disfluencies` | no | $0.0133 (`enhanced`), $0.00667 with `multi`; `standard` $0.0075, `melia-1` $0.00667, `oak-1` $0.00767; free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
-| Soniox Real-time | `stream_engine: soniox-realtime` | phrase | cloud; local at localhost | any code; detects without one | `context` terms | none | no | $0.002 (`stt-rt-v6`); free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
+| Soniox Real-time | `stream_engine: soniox-realtime` | phrase | cloud; local at localhost | any code; detects without one | `context` terms | none | no | $0.002 (`stt-rt-v6`); free at localhost | yes | `realtime` (`local` too without `final_engine: api`) |
 | OpenAI API | `api_url` at api.openai.com | after stop | cloud | any code; detects without one | `prompt` | none | yes | $0.006 (`whisper-1`); `gpt-4o-transcribe` $0.006, `gpt-4o-mini-transcribe` $0.003 | no | none |
 | Mistral API | `api_url` at api.mistral.ai | after stop | cloud | any code; detects without one | `context_bias` | none | no | by model: `voxtral-mini-transcribe-3` $0.0035, `voxtral-small-transcribe-3` $0.004 | no | none |
 | Deepgram API | `api_url` at api.deepgram.com | after stop | cloud | any code; `multi` without one | `keyterm` | `filler_words=false` | no | $0.0043 (`nova-3`), $0.0052 with `multi` | yes | none |
@@ -2149,9 +2156,19 @@ transcription:
 - **Price.** $0.12 an hour, about $0.002 a minute (as of 2026-12);
   Soniox bills the whole time the connection is open, so TalkType closes
   it as soon as the answer is there. `talktype-usage` counts the audio
-  sent. There is no balance query. Without credit Soniox answers the
-  start request with `organization_balance_exhausted` (402), which fails
-  the stream like any other error.
+  sent. Without credit Soniox answers the start request with
+  `organization_balance_exhausted` (402), which fails the stream like any
+  other error.
+- **Balance** (#221). `talktype-usage` reads the prepaid USD left
+  (`GET /v1/organization/balance`) and `usage.low_balance.soniox` warns at
+  start, see [Usage and cost](#usage-and-cost). The key needs Soniox's
+  organization permission: set `usage.soniox_key_command` or
+  `soniox_key_env` to such a key, else the stream's `api_key_*` is tried.
+  A speech-to-text-only key gets HTTP 403, shown as a balance line that
+  names the missing permission and the console
+  (`https://console.soniox.com`), never an error. An exhausted balance is
+  shown as such (with autopay, if on); with invoice billing there is no
+  prepaid balance and the line says so.
 
 A failed stream (no network, the key refused, an error response, the
 connection closed before `finished`, or the rest not through within 15 s

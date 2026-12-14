@@ -326,6 +326,7 @@ ENTRIES: dict[str, Capability] = {
             vocabulary_hint="context",
             price_url=SONIOX_PRICES,
             api_docs_url=SONIOX_CHANGES,
+            balance=balance.soniox,
         ),
         Capability(
             "openai-api",

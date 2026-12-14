@@ -4,6 +4,8 @@
   for each project (or the one configured), with a key that has the
   `billing:read` scope: a read-only key of its own, not the streaming one.
 - ElevenLabs: `GET /v1/user/subscription`, the credits of the plan.
+- Soniox: `GET /v1/organization/balance`, the prepaid USD left, with a key
+  that has the organization permission (#221).
 - OpenAI and Mistral have no such query (OpenAI's needs an organisation
   admin key); their consoles show it.
 
@@ -21,6 +23,8 @@ import requests
 TIMEOUT_S = 10
 DEEPGRAM_URL = "https://api.deepgram.com/v1"
 ELEVENLABS_URL = "https://api.elevenlabs.io/v1"
+SONIOX_URL = "https://api.soniox.com/v1"
+SONIOX_CONSOLE = "https://console.soniox.com"  # API keys and their permissions
 # Providers whose balance only their web console shows.
 CONSOLE_ONLY = {
     "openai": "https://platform.openai.com/settings/organization/billing",
@@ -49,7 +53,14 @@ class Credit(NamedTuple):
 Get = Callable[..., requests.Response]
 
 
-def _json(get: Get, url: str, headers: dict, timeout: float, what: str):
+def _json(
+    get: Get,
+    url: str,
+    headers: dict,
+    timeout: float,
+    what: str,
+    forbidden: str | None = None,
+):
     # The key as auth, not a header: requests would replace an Authorization
     # header with matching ~/.netrc credentials. No redirects: requests
     # would carry a custom header such as xi-api-key to any host.
@@ -61,6 +72,8 @@ def _json(get: Get, url: str, headers: dict, timeout: float, what: str):
         resp = get(url, auth=auth, timeout=timeout, allow_redirects=False)
     except requests.RequestException as e:
         raise BalanceError(f"{what}: request failed ({type(e).__name__})") from None
+    if resp.status_code == 403 and forbidden:
+        raise BalanceError(f"{what}: {forbidden}")
     if resp.status_code in (401, 403):
         raise BalanceError(f"{what}: the key was refused (HTTP {resp.status_code})")
     if resp.status_code >= 300:
@@ -151,11 +164,62 @@ def elevenlabs(key: str, get: Get = requests.get, timeout: float = TIMEOUT_S) ->
     return Credit(limit - used, "credits", f"of {limit:,.0f}")
 
 
+def _usd(value) -> float | None:
+    """Soniox's amounts are decimal strings ("42.50")."""
+    if isinstance(value, str):
+        try:
+            value = float(value)
+        except ValueError:
+            return None
+    return _number(value)
+
+
+def soniox(key: str, get: Get = requests.get, timeout: float = TIMEOUT_S) -> Credit:
+    """The prepaid USD balance of the Soniox organization (#221).
+
+    The key needs the organization permission; a key with only the
+    speech-to-text one is answered 403, which is named as such. With
+    invoice billing there is no prepaid balance to show.
+    """
+    data = _json(
+        get,
+        f"{SONIOX_URL}/organization/balance",
+        {"Authorization": f"Bearer {key}"},
+        timeout,
+        "Soniox balance",
+        forbidden=(
+            "the key lacks the organization permission (HTTP 403); "
+            f"give usage.soniox_key_command an organization key from {SONIOX_CONSOLE}"
+        ),
+    )
+    available = (
+        _usd(data.get("available_balance_usd")) if isinstance(data, dict) else None
+    )
+    if available is None:
+        raise BalanceError("Soniox balance: no available_balance_usd in the answer")
+    if data.get("invoice_billing_enabled") is True:
+        raise BalanceError(
+            "Soniox balance: invoice billing, there is no prepaid balance"
+        )
+    notes = []
+    if data.get("balance_exhausted") is True:
+        notes.append(
+            "balance exhausted, autopay is on"
+            if data.get("autopay_enabled") is True
+            else "balance exhausted"
+        )
+    free = _usd(data.get("free_balance_usd"))
+    if free:
+        notes.append(f"${free:,.2f} of it free")
+    return Credit(available, "USD", "; ".join(notes))
+
+
 # The queries by provider, as the config's `usage:` names them.
-QUERIES = {"deepgram": deepgram, "elevenlabs": elevenlabs}
+QUERIES = {"deepgram": deepgram, "elevenlabs": elevenlabs, "soniox": soniox}
 LABELS = {
     "deepgram": "Deepgram",
     "elevenlabs": "ElevenLabs",
+    "soniox": "Soniox",
     "openai": "OpenAI",
     "mistral": "Mistral",
 }
