@@ -1382,8 +1382,11 @@ not started again but once more after it has ended."
 
 (defun talktype--status-refresh (&optional service-only)
   "Read the status again in the background, if `talktype-mode' is on.
-With SERVICE-ONLY, only the service state."
+With SERVICE-ONLY, only the service state.  Also repairs
+`global-mode-string' (`talktype--global-guard'), in case a package
+put a symbol in front since."
   (when talktype-mode
+    (talktype--global-guard)
     (unless service-only
       (talktype--status-run 'profile (list talktype-profile-command "--json")
                             #'talktype--status-take-listing))
@@ -1410,11 +1413,7 @@ Nil when it does not exist or cannot be watched."
 
 (defun talktype--status-tick ()
   "The timer's check: the service; the profile too when no watch tells.
-A directory made since, or a watch that died, is watched again.
-Also puts back the empty string `talktype--global-guard' keeps in
-front of `global-mode-string', in case a package put a symbol there
-since."
-  (talktype--global-guard)
+A directory made since, or a watch that died, is watched again."
   (talktype--status-refresh (and (talktype--status-watch-start) t)))
 
 (defun talktype--status-file-changed (event)
@@ -1427,19 +1426,23 @@ since."
     (talktype--status-refresh)))
 
 (defun talktype--global-guard ()
-  "Keep the default `global-mode-string' a plain list of elements.
+  "Keep TalkType's elements visible in the default `global-mode-string'.
 A mode-line list whose first element is a symbol is a conditional,
-\(SYMBOL THEN ELSE): it shows one branch and drops everything after
-it.  A package that puts its variable first (EMMS's
-`emms-mode-line-string' after a reload) thus hides TalkType's
-elements.  An empty string in front keeps the list a list and shows
-nothing.  A keyword in front (`:eval', `:propertize') is a construct
-someone set on purpose and is left alone."
-  (let ((global (default-value 'global-mode-string)))
-    (when (and (consp global)
-               (symbolp (car global))
-               (not (keywordp (car global))))
-      (set-default 'global-mode-string (cons "" global)))))
+\(SYMBOL THEN ELSE), and one starting with a keyword is a construct
+such as (:eval FORM): either drops the elements after it.  A package
+that puts its variable first (EMMS's `emms-mode-line-string' after a
+reload) thus hid TalkType's elements.  Then the other elements are
+wrapped, unchanged, as one element behind an empty string, and
+TalkType's follow: they render exactly as before, conditional or not,
+and TalkType's show too.  Removing TalkType's elements later leaves
+the wrapper, which renders the same."
+  (let ((global (default-value 'global-mode-string))
+        (ours (list talktype--status-element talktype--mode-line-indicator)))
+    (when (and (consp global) (symbolp (car global)))
+      (let ((own (seq-filter (lambda (e) (member e ours)) global))
+            (rest (seq-remove (lambda (e) (member e ours)) global)))
+        (set-default 'global-mode-string (append (list "" rest) own))
+        (force-mode-line-update t)))))
 
 (defun talktype--global-add (element)
   "Add ELEMENT to the default `global-mode-string', once."
