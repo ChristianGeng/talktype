@@ -524,7 +524,7 @@ Examples:
         "--api-key-env",
         default=trans.get("api_key_env"),
         help="Environment variable with the API key, sent as 'Authorization: Bearer' "
-             "('Token' to Deepgram, 'xi-api-key' to ElevenLabs) (e.g. MISTRAL_API_KEY)"
+             "('Token' to Deepgram, 'xi-api-key' to ElevenLabs, 'x-gladia-key' to Gladia) (e.g. MISTRAL_API_KEY)"
     )
     parser.add_argument(
         "--api-key-command",
@@ -4236,7 +4236,10 @@ class RealtimeSession:
                     self._conn.send(event)
                     # Counted per message: what went out before a failure
                     # was heard, and is billed (#138).
-                    self.seconds_sent += len(audio) / self.RATE / len(events)
+                    if isinstance(event, bytes):  # PCM16: the message's own length
+                        self.seconds_sent += len(event) / 2 / self.RATE
+                    else:
+                        self.seconds_sent += len(audio) / self.RATE / len(events)
                 if "first audio sent" not in self._times:
                     self._backlog = len(audio) / self.RATE
                     self._mark("first audio sent")

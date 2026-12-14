@@ -243,8 +243,8 @@ class Transcript:
     segment: Segment = field(default_factory=lambda: Segment(name="gladia"))
 
     def feed(self, event: dict) -> list[tuple[str, bool]]:
-        if self.final_commit == "answered" or not isinstance(event, dict):
-            return []
+        if self.final_commit == "answered" or self.error or not isinstance(event, dict):
+            return []  # nothing is accepted after an error: the stream failed
         error = event.get("error")
         if isinstance(error, dict):
             self.error = self.error or self._reason(error)
@@ -276,6 +276,10 @@ class Transcript:
         return [(" " + written if written else "", True)]
 
     def _answer(self) -> None:
+        if self.interim:  # a partial utterance no final confirmed
+            self.uncertain = True
+            if self.log:
+                self.log("gladia: the stream ended with an unconfirmed partial utterance")
         if self.segment.typed_ahead:
             count = len(self.segment.carry) + len(self.segment.words)
             self.uncertain = True

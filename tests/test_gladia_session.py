@@ -338,6 +338,13 @@ def test_the_partial_utterance_is_the_emacs_tail(api):
     session.finish()
 
 
+def test_seconds_sent_follows_each_chunks_own_length(api):
+    add_audio(1.5)
+    session = t.GladiaRealtimeSession()
+    session.finish()
+    assert session.seconds_sent == pytest.approx(1.5)
+
+
 # --- the key and the token never reach a message, output, status or usage ---
 
 

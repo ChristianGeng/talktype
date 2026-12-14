@@ -74,7 +74,7 @@ def test_init_body_has_the_audio_format_and_partials():
     assert body["messages_config"]["receive_partial_transcripts"] is True
     assert body["messages_config"]["receive_final_transcripts"] is True
     assert body["messages_config"]["receive_errors"] is True
-    assert body["endpointing"] == gladia.ENDPOINTING_S
+    assert body["endpointing"] == 0.3
     assert "realtime_processing" not in body
     json.dumps(body)
 
@@ -291,3 +291,27 @@ def test_typed_words_never_confirmed_at_the_end_are_uncertain():
 
 def test_flush_writes_nothing():
     assert gladia.Transcript().flush() == ""
+
+
+def test_a_partial_utterance_no_final_confirmed_is_uncertain_at_the_end():
+    tr = gladia.Transcript()
+    tr.feed(utt("Halb gesagt", final=False))
+    tr.committing()
+    tr.feed(POST_FINAL)
+    assert tr.done() and tr.uncertain
+
+
+def test_a_confirmed_stream_is_not_uncertain_at_the_end():
+    tr = gladia.Transcript()
+    tr.feed(utt("Halb", final=False))
+    tr.feed(utt("Halb gesagt."))
+    tr.committing()
+    tr.feed(POST_FINAL)
+    assert tr.done() and not tr.uncertain
+
+
+def test_nothing_is_written_after_an_error():
+    tr = gladia.Transcript()
+    tr.feed({"type": "error", "error": {"status_code": 500, "message": "boom"}})
+    assert tr.feed(utt("Spaet.")) == []
+    assert tr.error.startswith("boom")
