@@ -11,8 +11,9 @@ openai-realtime (#126) streams through OpenAI's Realtime API,
 mistral-realtime (#132) through Mistral's Voxtral Realtime,
 deepgram-realtime (#135) through Deepgram and elevenlabs-realtime (#134)
 through ElevenLabs Scribe v2 Realtime and gemini-realtime (#171) through
-Google's Gemini Transcribe Live and speechmatics-realtime (#201) through
-Speechmatics: the CLOUD engines. They need the `realtime` extra and an API key, and like nemotron
+Google's Gemini Transcribe Live, speechmatics-realtime (#201) through
+Speechmatics and soniox-realtime (#200) through Soniox: the CLOUD engines.
+They need the `realtime` extra and an API key, and like nemotron
 their session finishes without a final pass. With final_engine api they
 are the setups that need no local model, so no faster-whisper either.
 """
@@ -41,6 +42,7 @@ ENGINE_EXTRA = {
     "elevenlabs-realtime": "realtime",
     "gemini-realtime": "realtime",
     "speechmatics-realtime": "realtime",
+    "soniox-realtime": "realtime",
 }
 LOCAL_ENGINES = ("whisper", "parakeet", "nemotron")
 ENGINES = tuple(ENGINE_EXTRA)  # stream_engine
@@ -55,6 +57,7 @@ NATIVE = (
     "elevenlabs-realtime",
     "gemini-realtime",
     "speechmatics-realtime",
+    "soniox-realtime",
 )
 # Streaming from an API over a WebSocket: an API key, no local model.
 CLOUD = (
@@ -64,6 +67,7 @@ CLOUD = (
     "elevenlabs-realtime",
     "gemini-realtime",
     "speechmatics-realtime",
+    "soniox-realtime",
 )
 STREAM_FALLBACK = ("nemotron", "parakeet", "whisper")
 

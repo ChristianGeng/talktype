@@ -91,6 +91,7 @@ SAMPLE_PROFILES = {
     "api/elevenlabs-live": ("elevenlabs-realtime", None, "elevenlabs-api"),
     "api/gemini-live": ("gemini-realtime", None, "whisper"),
     "api/speechmatics-live": ("speechmatics-realtime", None, "speechmatics-api"),
+    "api/soniox-live": ("soniox-realtime", None, "whisper"),
     "local/nemotron": ("nemotron", None, "whisper"),
     "local/parakeet": ("parakeet", "parakeet", "whisper"),
     "mixed/nemotron-openai": ("nemotron", None, "openai-api"),

@@ -277,6 +277,38 @@ for the audio in plus $0.0026 for the text out, about $0.0064 (as of
 been measured live yet. A bare language code goes as a BCP-47 one (`en`
 as `en-US`).
 
+### Soniox (`soniox-realtime`)
+
+Soniox's real-time API, `stt-rt-v6` by default. It answers with tokens,
+provisional (replaced by the next answer) or final (never changed);
+TalkType types the final ones a word at a time, and endpoint detection
+ends a phrase after a pause.
+
+```yaml
+# ~/.config/talktype/profiles/api/soniox-live.yaml: Soniox while you
+# speak, retry by local Whisper (see Soniox)
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: soniox-realtime
+  final_engine: whisper
+  api_key_command: gopass show -o api/soniox
+```
+
+Caveats: **billed for the whole time the connection is open**, not only
+the audio, so TalkType closes it as soon as the last words are there.
+The key goes as `Authorization: Bearer`, never in a message (Soniox
+refuses a key sent only in the start request from 15 January 2027). The
+retry goes to local Whisper (this profile needs the `local` extra) or to
+an `api_url` you set: Soniox's file API needs an upload, a job and
+polling, which TalkType does not build. No filler-word switch, so
+`text.verbatim` changes nothing. $0.12 an hour, about $0.002 a minute (as
+of 2026-12). The connection and the error answer were checked live
+(2026-12; the account had no credit, so Soniox answered
+`organization_balance_exhausted`); the transcript has not been measured
+yet. A regional language code goes as its language part (`de` for
+`de-AT`), as a hint.
+
 ## APIs after you stop
 
 The whole recording goes to the API once you stop, in mode api (no
