@@ -716,13 +716,17 @@ In the repository root:
   process; `talktype--status-short` shortens the name by
   `talktype-status-abbreviations` (#196; the full name if the rules
   leave nothing or fail), and the tooltip, `talktype--status-help`,
-  names the whole path; in a graphical frame (`talktype--status-icons-wanted`,
-  the window drawn is selected) `talktype--status-iconify` puts each
-  abbreviation's logo over its text as a `display` image (#198), made
-  once per height in `talktype--status-icons` from the files
-  `talktype-fetch-icons` alone downloads (`talktype--icon-download`, PNG
-  or SVG by `talktype--icon-type`; `talktype--icon-write` renames into
-  place) and the only network access, never at redisplay;
+  names the whole path; in a graphical frame (`talktype--status-icons-wanted`:
+  the drawn window is selected, so `(window-frame)`) `talktype--status-iconify`
+  puts each abbreviation's logo over its text where it is a whole part
+  of the name (`talktype--abbreviation-regexp`) as a `display` image
+  (#198), made once per height in `talktype--status-icons` (files changed
+  by hand: `talktype-reload-icons`, which also `image-flush`es) from the
+  files `talktype-fetch-icons` alone downloads, the only network access,
+  never at redisplay (`talktype--icon-download`: https only, each URL
+  once, a whole PNG or SVG by `talktype--icon-type`;
+  `talktype--icon-write` renames into place, file names by
+  `talktype--icon-slug`);
   `talktype--status-run` runs
   `talktype-profile --json` and `talktype-service-command` asynchronously,
   one each at a time (asked again while running: once more after it),
