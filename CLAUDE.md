@@ -156,7 +156,7 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
   Keep logic that can be tested without audio or X11 in its own module in
   `talktype/`, as
   `apikey.py`, `engines.py`, `capabilities.py`, `comparison.py`, `balance.py`, `usage.py`, `profiles.py`, `profile_cli.py`, `providers.py`, `language.py`, `streaming.py`, `numerals.py`,
-  `replacements.py`, `interim.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py`, `elevenlabs.py`, `gemini.py`, `soniox.py`, `emacssocket.py`, `emacstext.py`,
+  `replacements.py`, `interim.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py`, `elevenlabs.py`, `gemini.py`, `speechmatics.py`, `soniox.py`, `emacssocket.py`, `emacstext.py`,
   `modifiers.py` and `wizard_config.py` do.
 - `requirements.txt` is the older all-in-one list: the core dependencies
   from `[project] dependencies` (platform markers included) plus the
@@ -264,7 +264,8 @@ loads neither pynput, sounddevice nor X11
   `Language:` start-up line (`language_line()` in the app). The app's
   global `language_override` holds what the file said. `stale` names the
   engines that lack the language (the listing JSON, the switch output);
-  `whisper_code` is a code as faster-whisper takes it (`en` for `en-GB`),
+  `whisper_code` is a code as faster-whisper takes it (`en` for `en-GB`;
+  None for `multi`, Deepgram's and Speechmatics' detection, #205),
   used by `whisper_language()` in the app and by `whisper_server.py`.
 - **`talktype/engines.py`** — which engines run (`choose`): a configured
   `stream_engine` or `final_engine` whose extra is missing falls back to
@@ -683,6 +684,57 @@ loads neither pynput, sounddevice nor X11
   `_last_sent` wakes `finish()` at both delays. The start-up
   line warns when `max_s` is 0 or above `SESSION_LIMIT_S` less
   `SESSION_MARGIN_S`.
+- **`talktype/speechmatics.py`** — Speechmatics real-time for
+  `stream_engine: speechmatics-realtime` (#201, same extra) and its batch
+  jobs API for the retry: `start_recognition` (the first message: 16 kHz
+  `pcm_s16le`, `model`, not the deprecated `operating_point`; the
+  language part of the code; `enable_partials`, `max_delay`
+  (`DEFAULT_MAX_DELAY` 1 s, `valid_max_delay` 0.7-4), an
+  `end_of_utterance_silence_trigger` of `END_OF_UTTERANCE_S`,
+  `additional_vocab` within `vocab_that_fit` (1000 terms of at most six
+  words) and, not `verbatim`, `transcript_filtering_config.remove_disfluencies`,
+  #188); `MULTI_MODELS` (melia-1, oak-1) get `language: multi` and none of
+  max_delay, vocabulary, disfluency removal or end of utterance, which
+  they refuse (melia-1 closes with 1003 on max_delay, live 2026-12);
+  enhanced and standard take one language (real-time detects none), so
+  `effective_model` runs `AUTO_MODEL` (melia-1) without one or with
+  `multi`: a language override `auto` never stops the service (#205
+  review); capabilities' entry has `auto_language: multi` at melia-1's
+  price, and `_entry` drops hint and switch for the effective multi model.
+  `_language` keeps a bilingual pack (`BILINGUAL_PACKS`, `cmn_en`) and
+  sends a locale's language (`de` for `de_DE`); `job_config` sends `auto`
+  for `multi` with enhanced or standard; `REGION_HOSTS` are the
+  vendor hosts `capabilities.vendor_hosts` gives `providers.stream_url`. `chunks` (binary, at most a
+  second; the server counts them as seq_no), `end_of_stream(last_seq_no)`,
+  `Transcript` (`AddTranscript` is written, a space before it unless it
+  starts with punctuation; an empty one writes nothing and ends no
+  `interim.Segment` stretch; `AddPartialTranscript` is `interim`;
+  `EndOfUtterance` ends a turn; `EndOfTranscript` after `committing()`
+  answers, and, as it sometimes never comes, once `end_sent` and a final
+  arrived `done()` also answers `covered_grace` after a final whose
+  `end_time` reaches the audio sent (`END_MARGIN_S`) or `grace` after the
+  last final, setting `uncertain` and logging one line of counts; without
+  a final only EndOfTranscript or the deadline ends it; `AudioAdded` sets `acked`; `Error` sets `error` (reason and
+  type, key-like runs cut) and, for `not_authorised`, `refused`;
+  `Warning` is logged by its type only). Batch: `is_speechmatics`,
+  `batch_url` (`/v2/jobs/?wait=BATCH_WAIT_S&format=txt`, the synchronous
+  form), `job_config` (`auto` without a language: batch detects it),
+  `job_id`, `batch_text` (`done` gives id and text; `created` after the wait,
+  `rejected`, `deleted` are errors), `job_url` and `error_message`.
+  `SpeechmaticsRealtimeSession` in `talktype/app.py` is
+  `DeepgramRealtimeSession` with these hooks: `_connect` (Bearer),
+  `_setup` (sends StartRecognition, waits for `RecognitionStarted`,
+  `SPEECHMATICS_SETUP_S`; `SETUP_ANSWER = "setup"`), `_appends` (counts
+  `_seq`), `_last` (EndOfStream with it), `_last_sent` (`end_sent` with
+  `seconds_sent`; timers wake `finish()` at `SPEECHMATICS_COVERED_GRACE_S`
+  and `SPEECHMATICS_FINAL_GRACE_S`, again after each final after the end)
+  and `_fail`, which cuts the
+  session's own key from any failure text. `transcribe_speechmatics`
+  posts the multipart job with `allow_redirects=False` (`wait` capped at
+  `BATCH_WAIT_S`), then deletes the job in a `finally`, also one not
+  done or rejected (`requests.delete`, a failure only logged).
+  `EndOfTranscript` with typed partial words no final confirmed
+  (`Segment.typed_ahead`) sets `uncertain`.
 - **`talktype/soniox.py`** — Soniox real-time for
   `stream_engine: soniox-realtime` (#200, same extra; behaviour in the
   README's [Soniox section](README.md#soniox-final-words-while-you-speak-a-live-tail-in-emacs)):

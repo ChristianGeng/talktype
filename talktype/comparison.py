@@ -25,6 +25,7 @@ API_URLS = {
     "mistral-api": "https://api.mistral.ai/v1/audio/transcriptions",
     "deepgram-api": "https://api.deepgram.com/v1/listen",
     "elevenlabs-api": "https://api.elevenlabs.io/v1/speech-to-text",
+    "speechmatics-api": "https://eu1.asr.api.speechmatics.com/v2/jobs",
     "openrouter-api": "https://openrouter.ai/api/v1/audio/transcriptions",
     "compatible-api": "https://api.groq.com/openai/v1/audio/transcriptions",
     "server-api": "http://localhost:8002/transcribe",
@@ -47,12 +48,14 @@ HINT = {
     "keyterm": "`keyterm`",
     "keyterms": "`keyterms`",
     "customVocabulary": "`customVocabulary`",
+    "additional_vocab": "`additional_vocab`",
     "context": "`context` terms",
     None: "none",
 }
 VERBATIM = {
     "no_verbatim": "`no_verbatim`",
     "filler_words": "`filler_words=false`",
+    "remove_disfluencies": "`remove_disfluencies`",
     None: "none",
 }
 COLUMNS = (
