@@ -984,3 +984,28 @@ def test_an_error_before_recognition_started_never_shows_the_key(api, capsys):
     out = capsys.readouterr()
     assert "[redacted]" in session.failure
     assert KEY not in out.out + out.err + repr(api.shown) + session.failure
+
+
+def test_the_local_retry_gives_whisper_no_multi(api, monkeypatch):
+    # Devin review on #205: `language: multi` (Speechmatics' and Deepgram's
+    # detection) reached faster-whisper, which refuses it.
+    seen = []
+
+    class Whisper:
+        def transcribe(self, audio, **kw):
+            seen.append(kw["language"])
+            return [types.SimpleNamespace(text="hallo")], None
+
+    monkeypatch.setattr(t, "whisper_model", Whisper())
+    monkeypatch.setattr(t, "history", None)
+    for name, value in (("api", None), ("final_engine", "whisper"), ("stream", False)):
+        setattr(api.env.config, name, value)
+    api.env.config.language = "multi"
+    assert t.transcribe(LOUD).text == "hallo"
+    assert seen == [None]  # detection
+
+
+def test_the_batch_retry_with_multi_sends_auto(rest):
+    t.config.language = "multi"
+    t.transcribe_api(io.BytesIO(b"RIFF"))
+    assert json.loads(rest.calls[0][2]["config"])["transcription_config"]["language"] == "auto"

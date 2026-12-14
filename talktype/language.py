@@ -202,10 +202,17 @@ def stale(setup: capabilities.Setup, value: str | None) -> list[str]:
     return [e.label for e in used(setup) if e.languages and base(value) not in e.languages]
 
 
+# Codes that ask a provider to detect the language (Deepgram's and
+# Speechmatics' `multi`): to faster-whisper, no language.
+DETECT = ("multi", AUTO)
+
+
 def whisper_code(code: str | None) -> str | None:
     """`code` as faster-whisper takes it: `en` for `en-GB`, which it
-    refuses; None for no language (detection)."""
-    return base(code) if isinstance(code, str) and code.strip() else None
+    refuses; None for no language or `multi` (detection)."""
+    if not (isinstance(code, str) and code.strip()) or base(code) in DETECT:
+        return None
+    return base(code)
 
 
 def notes(

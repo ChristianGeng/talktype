@@ -1833,7 +1833,8 @@ transcription:
   16 kHz `pcm_s16le` (as recorded, sent as binary messages of at most a
   second, which the server counts), the model
   (`speechmatics_realtime_model`), the language (its language part: `de`
-  for `de-AT`; a bilingual pack such as `cmn_en` as it is), partial transcripts, `max_delay`
+  for `de-AT` or `de_DE`; a bilingual pack such as `cmn_en` as it is),
+  partial transcripts, `max_delay`
   (`speechmatics_max_delay`) and an end of utterance after a second of
   silence. Audio goes out once the server answers `RecognitionStarted`.
   When you stop, TalkType sends `EndOfStream` with the number of the last

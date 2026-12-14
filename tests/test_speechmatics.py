@@ -652,3 +652,22 @@ def test_a_provider_may_name_another_region(region):
     # A Speechmatics region is no other vendor's: Deepgram is refused.
     with pytest.raises(providers.ProviderError):
         providers.stream_url(resolved, "deepgram-realtime")
+
+
+def test_an_underscore_locale_is_its_language_a_pack_is_kept():
+    # Devin review on #205: de_DE became de_de.
+    def sent(code):
+        return s.start_recognition("enhanced", code, [])["transcription_config"]["language"]
+
+    assert sent("de_DE") == "de" and sent("pt_BR") == "pt" and sent("en-GB") == "en"
+    for pack in s.BILINGUAL_PACKS:
+        assert sent(pack) == pack and sent(pack.upper()) == pack
+    assert set(s.BILINGUAL_PACKS) == {"ar_en", "cmn_en", "en_ms", "en_ta"}
+
+
+def test_the_batch_retry_with_multi_detects_the_language():
+    # The same profile's `language: multi`: enhanced takes `auto` in batch.
+    config = json.loads(s.job_config("enhanced", "multi", []))["transcription_config"]
+    assert config["language"] == "auto"
+    config = json.loads(s.job_config("enhanced", "de_DE", []))["transcription_config"]
+    assert config["language"] == "de"

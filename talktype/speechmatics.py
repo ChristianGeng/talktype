@@ -53,6 +53,9 @@ DEFAULT_MODEL = "enhanced"  # the most accurate single-language model
 # the custom dictionary and disfluency removal.
 MULTI_MODELS = ("melia-1", "oak-1")
 MULTI = "multi"
+# The bilingual packs of enhanced and standard: sent as they are, while
+# another `xx_YY` is a locale whose language part is sent.
+BILINGUAL_PACKS = ("ar_en", "cmn_en", "en_ms", "en_ta")
 AUTO_MODEL = "melia-1"  # what detects the language when none is set
 RATE = 16000  # pcm_s16le at the rate TalkType records: no resampling
 AUDIO_BYTES = RATE * 2  # at most a second per message
@@ -90,9 +93,14 @@ def effective_model(model: str | None, code: str | None) -> str:
 
 
 def _language(code: str | None) -> str | None:
-    """A code as Speechmatics takes it: the language part (`en` for `en-GB`);
-    a bilingual pack (`cmn_en`) as it is."""
-    return code.split("-")[0].lower() if code else None
+    """A code as Speechmatics takes it: the language part (`en` for `en-GB`
+    or `de_DE`); a bilingual pack (`cmn_en`) as it is."""
+    if not code:
+        return None
+    code = code.lower()
+    if code in BILINGUAL_PACKS:
+        return code
+    return code.replace("_", "-").split("-")[0]
 
 
 def valid_max_delay(value) -> bool:
@@ -377,7 +385,8 @@ def job_config(
     (`auto`), which real-time cannot."""
     model = model or DEFAULT_MODEL
     config = _options(model, code, vocab, verbatim)
-    if config["language"] is None:
+    if not multilingual(model) and config["language"] in (None, MULTI):
+        # Enhanced and standard detect it in batch; melia-1 and oak-1 take multi.
         config["language"] = "auto"
     return json.dumps({"type": "transcription", "transcription_config": config})
 

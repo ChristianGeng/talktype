@@ -264,7 +264,8 @@ loads neither pynput, sounddevice nor X11
   `Language:` start-up line (`language_line()` in the app). The app's
   global `language_override` holds what the file said. `stale` names the
   engines that lack the language (the listing JSON, the switch output);
-  `whisper_code` is a code as faster-whisper takes it (`en` for `en-GB`),
+  `whisper_code` is a code as faster-whisper takes it (`en` for `en-GB`;
+  None for `multi`, Deepgram's and Speechmatics' detection, #205),
   used by `whisper_language()` in the app and by `whisper_server.py`.
 - **`talktype/engines.py`** — which engines run (`choose`): a configured
   `stream_engine` or `final_engine` whose extra is missing falls back to
@@ -700,7 +701,9 @@ loads neither pynput, sounddevice nor X11
   `multi`: a language override `auto` never stops the service (#205
   review); capabilities' entry has `auto_language: multi` at melia-1's
   price, and `_entry` drops hint and switch for the effective multi model.
-  `_language` keeps a bilingual pack (`cmn_en`); `REGION_HOSTS` are the
+  `_language` keeps a bilingual pack (`BILINGUAL_PACKS`, `cmn_en`) and
+  sends a locale's language (`de` for `de_DE`); `job_config` sends `auto`
+  for `multi` with enhanced or standard; `REGION_HOSTS` are the
   vendor hosts `capabilities.vendor_hosts` gives `providers.stream_url`. `chunks` (binary, at most a
   second; the server counts them as seq_no), `end_of_stream(last_seq_no)`,
   `Transcript` (`AddTranscript` is written, a space before it unless it
