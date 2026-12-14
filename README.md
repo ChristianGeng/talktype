@@ -1239,7 +1239,7 @@ the code does; a test fails when the two differ.
 | Deepgram Nova-3 | `stream_engine: deepgram-realtime` | phrase | cloud; local at localhost | any code; `multi` without one | `keyterm` | `filler_words=false` | no | $0.0048 (`nova-3`), $0.0058 with `multi`; free at localhost | yes | `realtime` (`local` too without `final_engine: api`) |
 | ElevenLabs Scribe Realtime | `stream_engine: elevenlabs-realtime` | phrase | cloud; local at localhost | any code; detects without one | `keyterms` | `no_verbatim` | no | $0.00367 (`scribe_v2_realtime`); `scribe_v3_live` $0.00367; free at localhost | yes | `realtime` (`local` too without `final_engine: api`) |
 | Gemini Transcribe Live | `stream_engine: gemini-realtime` | phrase | cloud; local at localhost | any code; detects without one | `customVocabulary` | none | no | $0.0064 (`gemini-transcribe-live-1`); free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
-| Speechmatics Realtime | `stream_engine: speechmatics-realtime` | phrase | cloud; local at localhost | any code | `additional_vocab` | `remove_disfluencies` | no | $0.009 (`enhanced`); `standard` $0.005, `melia-1` $0.0045, `oak-1` $0.00517; free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
+| Speechmatics Realtime | `stream_engine: speechmatics-realtime` | phrase | cloud; local at localhost | any code; `multi` without one | `additional_vocab` | `remove_disfluencies` | no | $0.009 (`enhanced`), $0.0045 with `multi`; `standard` $0.005, `melia-1` $0.0045, `oak-1` $0.00517; free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
 | OpenAI API | `api_url` at api.openai.com | after stop | cloud | any code; detects without one | `prompt` | none | yes | $0.006 (`whisper-1`); `gpt-4o-transcribe` $0.006, `gpt-4o-mini-transcribe` $0.003 | no | none |
 | Mistral API | `api_url` at api.mistral.ai | after stop | cloud | any code; detects without one | `context_bias` | none | no | by model: `voxtral-mini-transcribe-3` $0.0035, `voxtral-small-transcribe-3` $0.004 | no | none |
 | Deepgram API | `api_url` at api.deepgram.com | after stop | cloud | any code; `multi` without one | `keyterm` | `filler_words=false` | no | $0.0043 (`nova-3`), $0.0052 with `multi` | yes | none |
@@ -1813,7 +1813,7 @@ transcription:
   stream_engine: speechmatics-realtime
   speechmatics_realtime_model: enhanced   # the default; or standard, melia-1, oak-1
   speechmatics_max_delay: 1.0    # the default; 0.7 to 4 seconds
-  language: de                   # required, except with melia-1 or oak-1
+  language: de                   # without one (or auto), melia-1 runs
   final_engine: api              # retry by Speechmatics; without it, local Whisper
   api_url: https://eu1.asr.api.speechmatics.com/v2/jobs
   api_model: enhanced
@@ -1833,21 +1833,29 @@ transcription:
   16 kHz `pcm_s16le` (as recorded, sent as binary messages of at most a
   second, which the server counts), the model
   (`speechmatics_realtime_model`), the language (its language part: `de`
-  for `de-AT`), partial transcripts, `max_delay`
+  for `de-AT`; a bilingual pack such as `cmn_en` as it is), partial transcripts, `max_delay`
   (`speechmatics_max_delay`) and an end of utterance after a second of
   silence. Audio goes out once the server answers `RecognitionStarted`.
   When you stop, TalkType sends `EndOfStream` with the number of the last
-  audio message and waits for `EndOfTranscript`. A
+  audio message and waits for `EndOfTranscript`. That answer sometimes
+  doesn't come (one of seven live runs): once a final has arrived,
+  TalkType then ends 0.3 s after a final that reaches the end of the
+  audio sent, or 1.5 s after the last final, with what was written; the
+  recording is kept for the retry key in case words were missing, and
+  the log says so in one line of counts. Without any final the 15 s
+  below still apply. A
   [provider](#providers-defined-once) for Speechmatics needs a
-  `realtime_url`: the batch `api_url`'s host is not the real-time one.
-- **Language.** Enhanced and standard need `language`: Speechmatics'
-  real-time API has no language detection, so TalkType stops at start
-  with a config error without one, and `talktype-profile language auto`
-  is refused. `melia-1` and `oak-1` (Oak is for medical speech) detect
-  the language, also when it changes within a sentence: TalkType then
-  sends `language: multi` and none of what these models refuse
+  `realtime_url` (any of the four regions' hosts): the batch `api_url`'s
+  host is not the real-time one.
+- **Language.** Enhanced and standard take one language: Speechmatics'
+  real-time API can't detect it with them. Without `language` (or with
+  `auto`, `talktype-profile language auto`, or `multi`) TalkType runs
+  `melia-1` instead, which detects it, also when it changes within a
+  sentence; the start-up line says so. `melia-1` and `oak-1` (Oak is
+  for medical speech) get `language: multi` and none of what they refuse
   (`max_delay`, the vocabulary, removing disfluencies, the end of
-  utterance), and ignores `language`.
+  utterance), and ignore `language`. `talktype-usage` prices a dictation
+  without a language at `melia-1`'s rate.
 - **Text.** A final transcript comes within `max_delay` of the words:
   with the default 1 s, word by word or a few words at a time, about
   0.3-0.5 s after the words in a live test with a sample voice (2026-12);
@@ -1886,8 +1894,8 @@ transcription:
   `talktype-usage` counts the minutes and prices them only.
 
 A failed stream (no network, the key refused, an `Error` message such as
-`quota_exceeded`, the connection closed before `EndOfTranscript`, or the
-rest not through within 15 s after you stop) is handled as for
+`quota_exceeded`, the connection closed before `EndOfTranscript`, or no
+final and no `EndOfTranscript` within 15 s after you stop) is handled as for
 [openai-realtime](#openai-realtime-streaming-from-the-cloud): the error
 beep and `STREAM FAILED` at once, the words typed so far stay, and the
 whole recording is kept for the retry key, or goes to the API right

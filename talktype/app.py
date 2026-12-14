@@ -993,15 +993,6 @@ Examples:
                 "transcription.speechmatics_max_delay must be 0.7 to 4 seconds, "
                 f"got {args.speechmatics_max_delay!r}"
             )
-        if speechmatics.needs_language(args.speechmatics_realtime_model) and not (
-            isinstance(args.language, str) and args.language.strip()
-        ):
-            # Real-time has no language identification for these models.
-            parser.error(
-                "speechmatics-realtime needs transcription.language with the "
-                f"{args.speechmatics_realtime_model} model; or set "
-                "transcription.speechmatics_realtime_model: melia-1, which detects it"
-            )
     if (
         args.stream
         and not args.api
@@ -2098,18 +2089,21 @@ def transcribe_speechmatics(url: str, wav_buffer: io.BytesIO, kind: str = "final
             f"API at {redacted(url)} answered HTTP {resp.status_code}" + (f": {reason}" if reason else "")
         )
     record_usage(kind, capabilities.for_api(url), wav_seconds(wav_buffer))
+    job = speechmatics.job_id(resp.text)
     try:
-        job, text = speechmatics.batch_text(resp.text)
+        _, text = speechmatics.batch_text(resp.text)
     except ValueError as e:
         raise RuntimeError(f"API at {redacted(url)}: {e}") from None
-    if job:
-        try:
-            requests.delete(
-                speechmatics.job_url(url, job), auth=auth,
-                timeout=SPEECHMATICS_DELETE_TIMEOUT_S, allow_redirects=False,
-            )
-        except requests.RequestException as e:
-            log_stream_safely(f"speechmatics: the job was not deleted: {type(e).__name__}")
+    finally:
+        # Also a job not done in time or rejected: it holds the recording.
+        if job:
+            try:
+                requests.delete(
+                    speechmatics.job_url(url, job), auth=auth,
+                    timeout=SPEECHMATICS_DELETE_TIMEOUT_S, allow_redirects=False,
+                )
+            except requests.RequestException as e:
+                log_stream_safely(f"speechmatics: the job was not deleted: {type(e).__name__}")
     return text
 
 
@@ -4872,6 +4866,11 @@ class GeminiRealtimeSession(ElevenLabsRealtimeSession):
 
 
 SPEECHMATICS_SETUP_S = 10.0  # from StartRecognition to RecognitionStarted
+# EndOfTranscript sometimes never comes (1 in 7 live runs): after EndOfStream
+# and a final, the stream ends this long after the last final, or after one
+# reaching the end of the audio sent (speechmatics.Transcript.done).
+SPEECHMATICS_FINAL_GRACE_S = 1.5
+SPEECHMATICS_COVERED_GRACE_S = 0.3
 
 
 class SpeechmaticsRealtimeSession(DeepgramRealtimeSession):
@@ -4912,7 +4911,29 @@ class SpeechmaticsRealtimeSession(DeepgramRealtimeSession):
         super()._fail(reason)
 
     def _new_transcript(self):
-        return speechmatics.Transcript(log=log_stream_safely)
+        return speechmatics.Transcript(
+            grace=SPEECHMATICS_FINAL_GRACE_S,
+            covered_grace=SPEECHMATICS_COVERED_GRACE_S,
+            now=time.monotonic,
+            log=log_stream_safely,
+        )
+
+    def _last_sent(self):
+        # Without EndOfTranscript the graces end the wait: they count from
+        # now or from the last final; wake finish() when they are over.
+        with self._changed:
+            self._transcript.end_sent(self.seconds_sent)
+        self._wake_after()
+
+    def _wake_after(self):
+        for delay in (SPEECHMATICS_COVERED_GRACE_S, SPEECHMATICS_FINAL_GRACE_S):
+            timer = threading.Timer(delay, self._wake)
+            timer.daemon = True
+            timer.start()
+
+    def _wake(self):
+        with self._changed:
+            self._changed.notify_all()
 
     def _is_interim(self, event: dict) -> bool:
         return event.get("message") == "AddPartialTranscript"
@@ -4927,7 +4948,7 @@ class SpeechmaticsRealtimeSession(DeepgramRealtimeSession):
         thread starts."""
         self._conn.send(
             speechmatics.start_recognition(
-                config.speechmatics_realtime_model,
+                speechmatics.effective_model(config.speechmatics_realtime_model, config.language),
                 config.language,
                 self._prompt(),
                 verbatim(),
@@ -4966,6 +4987,8 @@ class SpeechmaticsRealtimeSession(DeepgramRealtimeSession):
             super()._handle(event)
             if self._transcript.refused:
                 api_key.forget()  # not_authorised: read the key again next time
+            if self._transcript.final_commit == "sent" and event.get("message") == "AddTranscript":
+                self._wake_after()  # the graces count from this final
 
 
 # === Main Logic ===
@@ -5939,7 +5962,9 @@ def print_banner(engine_warning: str | None = None):
         elif realtime_streams and config.stream_engine == "speechmatics-realtime":
             print(
                 speechmatics_vocabulary_line(
-                    "Realtime vocabulary", api_vocabulary_terms(), config.speechmatics_realtime_model
+                    "Realtime vocabulary",
+                    api_vocabulary_terms(),
+                    speechmatics.effective_model(config.speechmatics_realtime_model, config.language),
                 )
             )
         elif realtime_streams:
@@ -5983,10 +6008,13 @@ def print_banner(engine_warning: str | None = None):
                 f"{'0, no limit' if not config.max_s else f'{config.max_s:g}'})"
             )
     elif config.stream and config.stream_engine == "speechmatics-realtime":
-        model = config.speechmatics_realtime_model
+        running = speechmatics.effective_model(config.speechmatics_realtime_model, config.language)
+        model = running
+        if running != config.speechmatics_realtime_model:
+            model += f" (not {config.speechmatics_realtime_model}: no language set)"
         delay = (
             "multilingual, no max_delay"
-            if speechmatics.multilingual(model)
+            if speechmatics.multilingual(running)
             else f"max_delay {config.speechmatics_max_delay:g} s"
         )
         print(

@@ -103,6 +103,8 @@ def api(realtime_api, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr(t.realtime, "connect", connect)
     monkeypatch.setattr(t, "SPEECHMATICS_SETUP_S", 0.5)
+    monkeypatch.setattr(t, "SPEECHMATICS_FINAL_GRACE_S", 0.2)
+    monkeypatch.setattr(t, "SPEECHMATICS_COVERED_GRACE_S", 0.05)
     return realtime_api
 
 
@@ -192,6 +194,16 @@ def test_no_vocabulary_without_api_vocabulary(api):
     assert "additional_vocab" not in api.conn.sent[0]["transcription_config"]
 
 
+def test_without_a_language_melia_runs(api):
+    api.env.config.language = None
+    t.SpeechmaticsRealtimeSession().finish()
+    assert api.conn.sent[0]["transcription_config"] == {
+        "model": "melia-1",
+        "language": "multi",
+        "enable_partials": True,
+    }
+
+
 def test_melia_gets_multi_and_no_language_is_needed(api):
     api.env.config.speechmatics_realtime_model = "melia-1"
     api.env.config.language = None
@@ -233,7 +245,10 @@ def test_end_of_utterance_releases_a_held_number(api, monkeypatch):
 
 
 def test_no_answer_after_the_stop_keeps_the_recording(api, monkeypatch):
+    # The deadline after the stop still bounds the wait, whatever the graces.
     monkeypatch.setattr(t, "REALTIME_FINISH_S", 0.2)
+    monkeypatch.setattr(t, "SPEECHMATICS_FINAL_GRACE_S", 5)
+    monkeypatch.setattr(t, "SPEECHMATICS_COVERED_GRACE_S", 5)
     session = t.SpeechmaticsRealtimeSession()
     api.conn.push(final("Half. "))
     api.conn.at_commit = []
@@ -242,6 +257,53 @@ def test_no_answer_after_the_stop_keeps_the_recording(api, monkeypatch):
     assert typed(api) == " Half."
     assert api.history.pending is not None  # for the retry key
     assert api.beeps == ["error"]
+
+
+def timed(text, end):
+    event = final(text)
+    event["metadata"].update(start_time=0.0, end_time=end)
+    return event
+
+
+def test_no_end_of_transcript_after_finals_ends_by_the_grace(api, monkeypatch, capsys):
+    # 1 in 7 live runs: the finals arrived, EndOfTranscript never did.
+    monkeypatch.setattr(t, "REALTIME_FINISH_S", 5)
+    session = t.SpeechmaticsRealtimeSession()
+    add_audio(0.5)
+    api.conn.push(timed("Das ist ", 0.1))
+    wait_for(lambda: typed(api) == " Das ist")
+    api.conn.at_commit = [timed("gut. ", 0.2)]  # short of the 0.5 s sent
+    started = time.monotonic()
+    t.transcribe_and_paste(LOUD, session)
+    took = time.monotonic() - started
+    assert typed(api) == " Das ist gut."
+    assert session.failure is None and api.beeps == []
+    assert session.uncertain_end and api.history.pending is not None  # for the retry key
+    assert took < 2  # the grace (0.2 s in tests), not REALTIME_FINISH_S
+    out = capsys.readouterr().out
+    assert "no EndOfTranscript 0.2 s after the last final; ended with 2 finals" in out
+    assert "gut" not in out.split("ended with")[0].split("no EndOfTranscript")[-1]
+
+
+def test_a_final_reaching_the_audios_end_ends_by_the_short_grace(api, capsys):
+    session = t.SpeechmaticsRealtimeSession()
+    add_audio(0.5)
+    api.conn.at_commit = [timed("Fertig. ", 0.45)]
+    t.transcribe_and_paste(LOUD, session)
+    assert typed(api) == " Fertig."
+    assert session.failure is None and session.uncertain_end
+    assert "0.05 s after the last final, which reaches the audio's end" in capsys.readouterr().out
+
+
+def test_without_any_final_the_deadline_still_fails(api, monkeypatch):
+    monkeypatch.setattr(t, "REALTIME_FINISH_S", 0.6)
+    session = t.SpeechmaticsRealtimeSession()
+    add_audio(0.5)
+    api.conn.push(partial("Hallo"))
+    api.conn.at_commit = []
+    t.transcribe_and_paste(LOUD, session)
+    assert session.failure == "no transcript within 0.6 s after the stop"
+    assert api.history.pending is not None and api.beeps == ["error"]
 
 
 def test_an_error_ends_the_stream_and_says_so(api, capsys):
@@ -555,12 +617,12 @@ def test_a_redirect_is_not_followed_and_is_an_error(rest):
         t.transcribe_api(io.BytesIO(b"RIFF"))
 
 
-def test_a_job_not_done_in_time_is_an_error(rest):
-    rest.answer = Answer(body={"id": "a", "status": "created"})
-    with pytest.raises(
-        RuntimeError, match=f"the job was not done within {sm.BATCH_WAIT_S} s"
-    ):
+@pytest.mark.parametrize("status", ["created", "rejected"])
+def test_a_job_without_text_is_an_error_and_deleted(rest, status):
+    rest.answer = Answer(body={"id": "a", "status": status})
+    with pytest.raises(RuntimeError, match="the job was"):
         t.transcribe_api(io.BytesIO(b"RIFF"))
+    assert [url for url, _, _ in rest.deleted] == [f"{sm.BATCH_URL}/a"]
 
 
 def test_speechmatics_needs_a_key(rest, monkeypatch):
@@ -672,6 +734,18 @@ def test_the_banner_names_the_vocabulary_sent_as_additional_vocab(cloud, capsys)
     assert "API vocabulary: 2 terms as additional_vocab" in out
 
 
+def test_the_banner_without_a_language(cloud, capsys):
+    cloud.language = None
+    cloud.api_vocabulary, cloud.vocabulary = True, ["ONNX"]
+    t.print_banner()
+    out = capsys.readouterr().out
+    assert (
+        "(speechmatics-realtime, melia-1 (not enhanced: no language set) at "
+        "wss://eu.rt.speechmatics.com/v2, multilingual, no max_delay)" in out
+    )
+    assert "Realtime vocabulary: none sent, melia-1 takes no custom dictionary" in out
+
+
 def test_the_banner_for_melia(cloud, capsys):
     cloud.speechmatics_realtime_model = "melia-1"
     t.print_banner()
@@ -772,15 +846,11 @@ def test_a_speechmatics_url_the_key_may_not_go_to_is_a_config_error(
 STREAMING = {"streaming": True, "stream_engine": "speechmatics-realtime"}
 
 
-def test_streaming_without_a_language_is_a_config_error(monkeypatch, capsys):
-    with pytest.raises(SystemExit):
-        parse(monkeypatch, STREAMING)
-    err = capsys.readouterr().err
-    assert (
-        "speechmatics-realtime needs transcription.language with the enhanced model"
-        in err
-    )
-    assert "speechmatics_realtime_model: melia-1" in err
+def test_streaming_without_a_language_starts(monkeypatch):
+    # A language override `auto` erases a profile's language (#205 review):
+    # TalkType starts and runs melia-1, which detects it.
+    args = parse(monkeypatch, STREAMING)
+    assert args.stream_engine == "speechmatics-realtime" and args.language is None
 
 
 @pytest.mark.parametrize(
@@ -904,3 +974,13 @@ def test_a_server_error_quoting_the_key_never_shows_it(api, capsys):
     assert (
         path.exists() and KEY not in path.read_text()
     )  # the seconds sent were recorded
+
+
+def test_an_error_before_recognition_started_never_shows_the_key(api, capsys):
+    api.conn.at_start = [error("invalid_config", f"bad config {KEY}"), None]
+    session = t.SpeechmaticsRealtimeSession()
+    wait_for(lambda: session.failure is not None)
+    t.transcribe_and_paste(LOUD, session)
+    out = capsys.readouterr()
+    assert "[redacted]" in session.failure
+    assert KEY not in out.out + out.err + repr(api.shown) + session.failure

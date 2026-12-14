@@ -40,12 +40,20 @@ from talktype.interim import Segment
 from talktype.realtime import clean
 
 DEFAULT_URL = "wss://eu.rt.speechmatics.com/v2"  # EU1: the audio stays in the EU
+# The real-time regions' hosts: a provider may name any of them.
+REGION_HOSTS = (
+    "eu.rt.speechmatics.com",
+    "us.rt.speechmatics.com",
+    "au.rt.speechmatics.com",
+    "global.rt.speechmatics.com",
+)
 BATCH_URL = "https://eu1.asr.api.speechmatics.com/v2/jobs"
 DEFAULT_MODEL = "enhanced"  # the most accurate single-language model
 # Multilingual: they take `multi` as the language and refuse max_delay,
 # the custom dictionary and disfluency removal.
 MULTI_MODELS = ("melia-1", "oak-1")
 MULTI = "multi"
+AUTO_MODEL = "melia-1"  # what detects the language when none is set
 RATE = 16000  # pcm_s16le at the rate TalkType records: no resampling
 AUDIO_BYTES = RATE * 2  # at most a second per message
 # How late a final may come (0.7 to 4 s, the API's default 4): low, so
@@ -59,6 +67,8 @@ END_OF_UTTERANCE_S = 1.0
 VOCAB_TERMS = 1000  # "no more than 1000 words or phrases" for performance
 VOCAB_WORDS = 6  # a longer entry is dropped by the server
 BATCH_WAIT_S = 60  # seconds the job request waits for the text
+# A final whose end_time is within this of the audio sent covers it all.
+END_MARGIN_S = 0.25
 # Punctuation that belongs to the word before it.
 _ATTACHED = ".,;:!?…)]}»”"
 # Speechmatics keys are 32 characters; anything as long that looks like one is cut.
@@ -69,15 +79,20 @@ def multilingual(model: str | None) -> bool:
     return model in MULTI_MODELS
 
 
-def needs_language(model: str | None) -> bool:
-    """Whether real-time needs transcription.language: enhanced and standard
-    take one language; real-time has no language identification."""
-    return not multilingual(model)
+def effective_model(model: str | None, code: str | None) -> str:
+    """The model real-time runs: without a language (or with `multi`) an
+    enhanced or standard one becomes AUTO_MODEL, which detects it, so a
+    language override `auto` never stops TalkType at start."""
+    model = model or DEFAULT_MODEL
+    if multilingual(model) or (code and code != MULTI):
+        return model
+    return AUTO_MODEL
 
 
 def _language(code: str | None) -> str | None:
-    """A code as Speechmatics takes it: the language part (`en` for `en-GB`)."""
-    return code.split("-")[0].split("_")[0].lower() if code else None
+    """A code as Speechmatics takes it: the language part (`en` for `en-GB`);
+    a bilingual pack (`cmn_en`) as it is."""
+    return code.split("-")[0].lower() if code else None
 
 
 def valid_max_delay(value) -> bool:
@@ -167,6 +182,13 @@ class Transcript:
     second of silence) ends a turn; EndOfTranscript, after EndOfStream,
     ends the transcript. Same interface as `deepgram.Transcript`.
 
+    EndOfTranscript may not come (1 in 7 live runs, 2026-12): once
+    EndOfStream is sent (`end_sent`) and some final arrived, `done()` also
+    answers `covered_grace` after a final whose end_time reaches the audio
+    sent, else `grace` after the last final (or EndOfStream). Such an end
+    sets `uncertain` (the recording stays for the retry key) and logs one
+    line of counts. Without any final only EndOfTranscript answers.
+
     With `type_interim` (#186, outside Emacs) the words two partials agree
     on are written before their final (`interim.Segment`), and a final
     writes only its words after them; one that contradicts them sets
@@ -182,7 +204,16 @@ class Transcript:
     type_interim: bool = False
     uncertain: bool = False
     log: object = None  # (text) -> None; never the text
+    grace: float = 1.5  # seconds after the last final without EndOfTranscript
+    covered_grace: float = 0.3  # the same after a final reaching the audio's end
+    now: object = None  # the clock; None: only EndOfTranscript answers
+    finals: int = 0  # non-empty finals
+    final_end: float = 0.0  # the latest final's end_time
+    final_at: float | None = None  # when the latest final arrived
+    end_at: float | None = None  # when EndOfStream went out
+    audio_s: float = 0.0  # seconds of audio sent
     segment: Segment = field(default_factory=lambda: Segment(name="speechmatics"))
+    _metadata: object = None
 
     def feed(self, event: dict) -> list[tuple[str, bool]]:
         if self.final_commit == "answered":
@@ -194,6 +225,7 @@ class Transcript:
             typed = self.segment.interim(self.interim)
             return [(" " + typed, False)] if typed else []
         if kind == "AddTranscript":
+            self._metadata = event.get("metadata")
             return self._final(_text(event))
         if kind == "EndOfUtterance":
             return [("", True)]
@@ -205,6 +237,9 @@ class Transcript:
             # Before EndOfStream it ends nothing: a server that stops early
             # closes the connection, which fails the stream.
             self.final_commit = "answered"
+            # Words typed from a partial that no final confirmed stay on
+            # screen: the recording is kept for the retry key.
+            self.uncertain = self.uncertain or self.segment.typed_ahead
         elif kind == "Error":
             self.refused = self.refused or event.get("type") == "not_authorised"
             self.error = self.error or _reason(event)
@@ -218,10 +253,19 @@ class Transcript:
     def _final(self, text: str) -> list[tuple[str, bool]]:
         if not text:
             # Nothing settled in this stretch of audio: words typed from a
-            # partial are still pending, not unheard.
+            # partial are still pending, not unheard; the partial after it
+            # shows what is open.
+            self.interim = ""
             return []
         self._sync()
         self.interim = ""
+        self.finals += 1
+        if self.now is not None:
+            self.final_at = self.now()
+        metadata = self._metadata
+        end = metadata.get("end_time") if isinstance(metadata, dict) else None
+        if isinstance(end, (int, float)) and not isinstance(end, bool):
+            self.final_end = max(self.final_end, float(end))
         attached = text[: len(text) - len(text.lstrip(_ATTACHED))]
         rest = text[len(attached) :].strip()
         out = attached
@@ -249,8 +293,31 @@ class Transcript:
         if self.final_commit != "answered":
             self.final_commit = "sent"
 
+    def end_sent(self, audio_s: float) -> None:
+        """EndOfStream went out after `audio_s` seconds of audio."""
+        self.audio_s = audio_s
+        if self.now is not None:
+            self.end_at = self.now()
+
     def done(self) -> bool:
-        return self.final_commit == "answered"
+        if self.final_commit == "answered":
+            return True
+        if self.final_commit != "sent" or self.end_at is None or not self.finals:
+            return False
+        since = max(self.end_at, self.final_at or self.end_at)
+        covered = self.final_end >= self.audio_s - END_MARGIN_S
+        wait = self.covered_grace if covered else self.grace
+        if self.now() - since < wait:
+            return False
+        self.final_commit = "answered"
+        self.uncertain = True
+        if self.log:
+            reach = ", which reaches the audio's end" if covered else ""
+            self.log(
+                f"speechmatics: no EndOfTranscript {wait:g} s after the last final{reach}; "
+                f"ended with {self.finals} finals"
+            )
+        return True
 
     def flush(self) -> str:
         """Nothing waits: finals were written as they arrived, and a
@@ -283,8 +350,12 @@ def batch_url(base: str) -> str:
         for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
         if k != "format"
     ]
-    if "wait" not in {k for k, _ in query}:
-        query.insert(0, ("wait", str(BATCH_WAIT_S)))
+    # At most BATCH_WAIT_S: the request's timeout is counted from it.
+    waits = [v for k, v in query if k == "wait"]
+    query = [(k, v) for k, v in query if k != "wait"]
+    wait = waits[-1] if waits else ""
+    wait = wait if wait.isdigit() and int(wait) <= BATCH_WAIT_S else str(BATCH_WAIT_S)
+    query.insert(0, ("wait", wait))
     query.append(("format", "txt"))
     path = parts.path if parts.path.endswith("/") else parts.path + "/"
     return urllib.parse.urlunsplit(
@@ -309,6 +380,16 @@ def job_config(
     if config["language"] is None:
         config["language"] = "auto"
     return json.dumps({"type": "transcription", "transcription_config": config})
+
+
+def job_id(body: str) -> str:
+    """The job id of a job request's answer, whatever its status; "" if none."""
+    try:
+        answer = json.loads(body)
+    except (TypeError, ValueError):
+        return ""
+    job = answer.get("id") if isinstance(answer, dict) else None
+    return job if isinstance(job, str) else ""
 
 
 def batch_text(body: str) -> tuple[str, str]:

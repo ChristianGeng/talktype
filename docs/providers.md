@@ -227,15 +227,16 @@ transcription:
   api_key_command: gopass show -o api/speechmatics
 ```
 
-Caveats: **a language is required** with `enhanced` and `standard`:
-Speechmatics' real-time API detects none, so a start without
-`language` is a config error and `talktype-profile language auto` is
-refused. `melia-1` (and the medical `oak-1`) detects the language,
+Caveats: **`enhanced` and `standard` take one language**: Speechmatics'
+real-time API can't detect it with them, so without `language` (or with
+`talktype-profile language auto`) TalkType runs `melia-1`, which does.
+`melia-1` (and the medical `oak-1`) detects the language,
 also mid-sentence, but takes no `max_delay`, vocabulary or disfluency
 removal, and its finals come about every 1.5 s. Measured live in
 2026-12 with a sample voice: finals about 0.3-0.5 s after the words,
 the last one 0.3 s after the stop; in one of seven runs the server
-sent no `EndOfTranscript`, which fails the stream after 15 s and keeps
+sent no `EndOfTranscript`. TalkType then ends 0.3 s after a final that
+reaches the end of the audio, or 1.5 s after the last final, and keeps
 the recording for the retry key. The retry goes to the batch jobs API
 in the same region, which waits for the text in one request (1.5-5.5 s
 for a few seconds of audio) and is then deleted. $0.54 an hour

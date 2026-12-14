@@ -110,11 +110,6 @@ def test_valid_max_delay_is_the_documented_range():
         assert not s.valid_max_delay(bad)
 
 
-def test_language_needed_only_by_the_single_language_models():
-    assert s.needs_language("enhanced") and s.needs_language("standard")
-    assert not s.needs_language("melia-1") and not s.needs_language("oak-1")
-
-
 # --- the vocabulary ---
 
 
@@ -419,14 +414,17 @@ def test_speechmatics_realtime_is_a_cloud_engine_of_the_realtime_extra():
     )
 
 
-def test_the_realtime_entry_needs_a_language_unless_melia_or_oak():
-    entry = capabilities.entry("speechmatics-realtime", {})
-    assert not entry.detects_language and entry.vocabulary_hint == "additional_vocab"
+def test_the_realtime_entry_and_its_multilingual_models():
+    entry = capabilities.entry("speechmatics-realtime", {"language": "de"})
+    assert entry.detects_language and entry.auto_language == "multi"
+    assert entry.vocabulary_hint == "additional_vocab"
     assert entry.verbatim_switch == "remove_disfluencies" and not entry.takes_prompt
-    for model in s.MULTI_MODELS:
-        multi = capabilities.entry("speechmatics-realtime", {"speechmatics_realtime_model": model})
-        assert multi.detects_language and multi.vocabulary_hint is None
-        assert multi.verbatim_switch is None
+    multi = [
+        capabilities.entry("speechmatics-realtime", {"speechmatics_realtime_model": m, "language": "de"})
+        for m in s.MULTI_MODELS
+    ] + [capabilities.entry("speechmatics-realtime", {})]  # no language: melia-1
+    for entry in multi:
+        assert entry.vocabulary_hint is None and entry.verbatim_switch is None
 
 
 def test_the_prices_by_model():
@@ -436,6 +434,7 @@ def test_the_prices_by_model():
     assert price(entry, config) == 0.009
     assert price(entry, config, model="standard") == 0.005
     assert price(entry, config, model="melia-1") == 0.0045
+    assert price(entry, {"transcription": {}}) == 0.0045  # no language: melia-1
     api = capabilities.for_api(s.BATCH_URL)
     assert api.name == "speechmatics-api" and price(api, config) == 0.00833
 
@@ -444,7 +443,7 @@ def test_the_api_is_a_hosted_provider_not_whisper():
     assert capabilities.hosted_provider(s.BATCH_URL)
 
 
-def test_auto_is_refused_for_the_enhanced_stream_and_not_for_melia():
+def test_auto_is_accepted_melia_detects_the_language():
     config = {
         "transcription": {
             "streaming": True,
@@ -456,11 +455,9 @@ def test_auto_is_refused_for_the_enhanced_stream_and_not_for_melia():
     }
     setup = capabilities.capabilities_for(config)
     assert setup.stream.name == "speechmatics-realtime" and setup.final is None
-    with pytest.raises(language.LanguageError, match="Speechmatics Realtime can't detect"):
-        language.check(setup, language.AUTO)
+    language.check(setup, language.AUTO)
     language.check(setup, "de")
-    config["transcription"]["speechmatics_realtime_model"] = "melia-1"
-    language.check(capabilities.capabilities_for(config), language.AUTO)
+    assert "Speechmatics Realtime gets multi" in language.notes(setup, None)
 
 
 def test_a_provider_names_the_realtime_host_for_the_stream():
@@ -480,3 +477,178 @@ def test_a_provider_names_the_realtime_host_for_the_stream():
     del config["providers"]["speechmatics"]["realtime_url"]
     with pytest.raises(providers.ProviderError):
         providers.stream_url(providers.resolve(config, {}), "speechmatics-realtime")
+
+
+# --- the end without EndOfTranscript (1 in 7 live runs sent none) ---
+
+
+class Clock:
+    def __init__(self):
+        self.now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+def timed(text, end):
+    event = final(text)
+    event["metadata"].update(start_time=0.0, end_time=end)
+    return event
+
+
+def ending(clock, lines=None):
+    transcript = s.Transcript(grace=1.5, covered_grace=0.3, now=clock, log=None if lines is None else lines.append)
+    transcript.handle(timed("Hello ", 1.0))
+    transcript.committing()
+    transcript.end_sent(4.0)  # 4 s of audio went out
+    return transcript
+
+
+def test_end_of_transcript_answers_at_once_and_certain():
+    clock = Clock()
+    transcript = ending(clock)
+    transcript.handle(timed("world. ", 3.9))
+    transcript.handle(EOT)
+    assert transcript.done() and not transcript.uncertain
+
+
+def test_a_final_covering_the_audio_answers_after_the_short_grace():
+    clock, lines = Clock(), []
+    transcript = ending(clock, lines)
+    transcript.handle(timed("world. ", 3.85))  # within END_MARGIN_S of 4.0
+    clock.now += 0.29
+    assert not transcript.done()
+    clock.now += 0.02
+    assert transcript.done() and transcript.uncertain
+    assert lines == [
+        "speechmatics: no EndOfTranscript 0.3 s after the last final, "
+        "which reaches the audio's end; ended with 2 finals"
+    ]
+    assert "world" not in lines[0]
+    assert transcript.handle(timed("late ", 4.0)) == ""  # nothing after the end
+
+
+def test_without_a_covering_final_the_grace_counts_from_the_last_final():
+    clock = Clock()
+    transcript = ending(clock)
+    clock.now += 1.0
+    transcript.handle(timed("there ", 2.0))  # the audio's end is 4.0
+    clock.now += 1.4
+    assert not transcript.done()  # 1.4 s since that final
+    clock.now += 0.2
+    assert transcript.done() and transcript.uncertain
+
+
+def test_the_grace_counts_from_end_of_stream_when_no_final_followed():
+    clock = Clock()
+    transcript = ending(clock)  # "Hello" came before the stop
+    clock.now += 1.49
+    assert not transcript.done()
+    clock.now += 0.02
+    assert transcript.done() and transcript.uncertain
+
+
+def test_without_any_final_only_end_of_transcript_answers():
+    clock = Clock()
+    transcript = s.Transcript(grace=1.5, covered_grace=0.3, now=clock)
+    transcript.handle(partial("Hello"))
+    transcript.handle(final(" "))  # empty: nothing heard
+    transcript.committing()
+    transcript.end_sent(4.0)
+    clock.now += 60
+    assert not transcript.done()  # the session's deadline fails it
+    transcript.handle(EOT)
+    assert transcript.done() and not transcript.uncertain
+
+
+def test_no_grace_end_before_end_of_stream_or_without_a_clock():
+    clock = Clock()
+    transcript = s.Transcript(grace=1.5, covered_grace=0.3, now=clock)
+    transcript.handle(timed("Hello ", 1.0))
+    clock.now += 60
+    assert not transcript.done()  # still recording
+    transcript.committing()
+    clock.now += 60
+    assert not transcript.done()  # EndOfStream not sent yet
+    assert not s.Transcript().done()
+
+
+# --- review of #205 ---
+
+
+def test_a_bilingual_pack_code_is_kept():
+    for code in ("cmn_en", "en_ms", "ar_en"):
+        assert s.start_recognition("enhanced", code, [])["transcription_config"]["language"] == code
+    assert s.start_recognition("enhanced", "de-AT", [])["transcription_config"]["language"] == "de"
+
+
+def test_an_empty_final_clears_the_tail_but_keeps_the_typed_words():
+    transcript = s.Transcript(type_interim=True)
+    transcript.handle(partial("Hello"))
+    transcript.handle(partial("Hello world"))
+    transcript.handle(final(""))
+    assert transcript.interim == ""
+    assert transcript.handle(final("Hello world. ")) == " world."
+
+
+def test_end_of_transcript_with_typed_words_unconfirmed_is_uncertain():
+    transcript = s.Transcript(type_interim=True)
+    transcript.handle(partial("Send tomorrow"))
+    assert transcript.handle(partial("Send tomorrow now")) == " Send tomorrow"
+    transcript.handle(final("Send "))  # "tomorrow" carries, unconfirmed
+    transcript.committing()
+    transcript.handle(EOT)
+    assert transcript.done() and transcript.uncertain
+
+
+def test_end_of_transcript_after_the_typed_words_were_confirmed_is_certain():
+    transcript = s.Transcript(type_interim=True)
+    transcript.handle(partial("Send tomorrow"))
+    transcript.handle(partial("Send tomorrow now"))
+    transcript.handle(final("Send "))
+    transcript.handle(final("tomorrow. "))
+    transcript.committing()
+    transcript.handle(EOT)
+    assert transcript.done() and not transcript.uncertain
+
+
+def test_without_a_language_the_model_becomes_melia():
+    assert s.effective_model("enhanced", None) == "melia-1"
+    assert s.effective_model("standard", "multi") == "melia-1"
+    assert s.effective_model("enhanced", "de") == "enhanced"
+    assert s.effective_model("oak-1", None) == "oak-1"
+
+
+def test_a_wait_in_the_url_is_capped():
+    def wait(url):
+        return dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(s.batch_url(url)).query))["wait"]
+
+    assert wait(s.BATCH_URL + "?wait=120") == str(s.BATCH_WAIT_S)
+    assert wait(s.BATCH_URL + "?wait=x") == str(s.BATCH_WAIT_S)
+    assert wait(s.BATCH_URL + "?wait=5") == "5"
+
+
+def test_the_job_id_is_read_whatever_the_status():
+    assert s.job_id(json.dumps({"id": "a1", "status": "created"})) == "a1"
+    assert s.job_id(json.dumps({"id": 3})) == ""
+    assert s.job_id("nope") == "" and s.job_id("[]") == ""
+
+
+@pytest.mark.parametrize("region", ["us", "au", "global"])
+def test_a_provider_may_name_another_region(region):
+    url = f"wss://{region}.rt.speechmatics.com/v2"
+    config = {
+        "providers": {
+            "speechmatics": {
+                "api_url": s.BATCH_URL,
+                "realtime_url": url,
+                "api_key_command": "gopass show -o x",
+            }
+        },
+        "transcription": {"provider": "speechmatics"},
+    }
+    resolved = providers.resolve(config, {})
+    assert providers.stream_url(resolved, "speechmatics-realtime") == url
+    # A Speechmatics region is no other vendor's: Deepgram is refused.
+    with pytest.raises(providers.ProviderError):
+        providers.stream_url(resolved, "deepgram-realtime")

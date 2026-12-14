@@ -695,30 +695,43 @@ loads neither pynput, sounddevice nor X11
   #188); `MULTI_MODELS` (melia-1, oak-1) get `language: multi` and none of
   max_delay, vocabulary, disfluency removal or end of utterance, which
   they refuse (melia-1 closes with 1003 on max_delay, live 2026-12);
-  enhanced and standard `needs_language` (real-time detects none: a
-  start-up config error in `parse_args`, and capabilities'
-  `detects_language` false refuses `language auto`, true for the multi
-  models through `capabilities._entry`). `chunks` (binary, at most a
+  enhanced and standard take one language (real-time detects none), so
+  `effective_model` runs `AUTO_MODEL` (melia-1) without one or with
+  `multi`: a language override `auto` never stops the service (#205
+  review); capabilities' entry has `auto_language: multi` at melia-1's
+  price, and `_entry` drops hint and switch for the effective multi model.
+  `_language` keeps a bilingual pack (`cmn_en`); `REGION_HOSTS` are the
+  vendor hosts `capabilities.vendor_hosts` gives `providers.stream_url`. `chunks` (binary, at most a
   second; the server counts them as seq_no), `end_of_stream(last_seq_no)`,
   `Transcript` (`AddTranscript` is written, a space before it unless it
   starts with punctuation; an empty one writes nothing and ends no
   `interim.Segment` stretch; `AddPartialTranscript` is `interim`;
   `EndOfUtterance` ends a turn; `EndOfTranscript` after `committing()`
-  answers; `AudioAdded` sets `acked`; `Error` sets `error` (reason and
+  answers, and, as it sometimes never comes, once `end_sent` and a final
+  arrived `done()` also answers `covered_grace` after a final whose
+  `end_time` reaches the audio sent (`END_MARGIN_S`) or `grace` after the
+  last final, setting `uncertain` and logging one line of counts; without
+  a final only EndOfTranscript or the deadline ends it; `AudioAdded` sets `acked`; `Error` sets `error` (reason and
   type, key-like runs cut) and, for `not_authorised`, `refused`;
   `Warning` is logged by its type only). Batch: `is_speechmatics`,
   `batch_url` (`/v2/jobs/?wait=BATCH_WAIT_S&format=txt`, the synchronous
   form), `job_config` (`auto` without a language: batch detects it),
-  `batch_text` (`done` gives id and text; `created` after the wait,
+  `job_id`, `batch_text` (`done` gives id and text; `created` after the wait,
   `rejected`, `deleted` are errors), `job_url` and `error_message`.
   `SpeechmaticsRealtimeSession` in `talktype/app.py` is
   `DeepgramRealtimeSession` with these hooks: `_connect` (Bearer),
   `_setup` (sends StartRecognition, waits for `RecognitionStarted`,
   `SPEECHMATICS_SETUP_S`; `SETUP_ANSWER = "setup"`), `_appends` (counts
-  `_seq`), `_last` (EndOfStream with it) and `_fail`, which cuts the
+  `_seq`), `_last` (EndOfStream with it), `_last_sent` (`end_sent` with
+  `seconds_sent`; timers wake `finish()` at `SPEECHMATICS_COVERED_GRACE_S`
+  and `SPEECHMATICS_FINAL_GRACE_S`, again after each final after the end)
+  and `_fail`, which cuts the
   session's own key from any failure text. `transcribe_speechmatics`
-  posts the multipart job with `allow_redirects=False`, then deletes the
-  job (`requests.delete`, a failure only logged).
+  posts the multipart job with `allow_redirects=False` (`wait` capped at
+  `BATCH_WAIT_S`), then deletes the job in a `finally`, also one not
+  done or rejected (`requests.delete`, a failure only logged).
+  `EndOfTranscript` with typed partial words no final confirmed
+  (`Segment.typed_ahead`) sets `uncertain`.
 - **`talktype/setup_wizard.py`** — first-run wizard (mode, hotkey by key press,
   model, language, optional systemd user service); writes the config.
   `wizard_config.py` (`updated`, `clashes`, `shown`) is its config logic

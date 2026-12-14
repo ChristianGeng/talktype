@@ -1,6 +1,6 @@
 """What each engine and API provider can do, in one place (#137).
 
-TalkType has eight engine paths: Whisper, Parakeet and Nemotron run
+TalkType has ten engine paths: Whisper, Parakeet and Nemotron run
 locally; openai-realtime, mistral-realtime, deepgram-realtime,
 elevenlabs-realtime, gemini-realtime and speechmatics-realtime stream from the cloud; and an API transcribes after you stop (mode api, or
 final_engine api), its provider told by its URL. They differ in how text
@@ -247,17 +247,18 @@ ENTRIES: dict[str, Capability] = {
             vocabulary_hint="customVocabulary",
         ),
         # Final transcripts within max_delay (1 s by default); partials only
-        # to the Emacs tail. Enhanced and standard need a language: real-time
-        # has no language identification; melia-1 and oak-1 detect it (_entry).
+        # to the Emacs tail. Enhanced and standard take a language; without
+        # one (or with `multi`) melia-1 runs, which detects it (_entry).
         Capability(
             "speechmatics-realtime",
             "Speechmatics Realtime",
             "phrase",
             "cloud",
             None,
-            False,
-            None,
+            True,
+            "multi",
             0.009,
+            auto_cost_per_min=0.0045,
             model_prices={
                 "enhanced": 0.009,
                 "standard": 0.005,
@@ -419,6 +420,13 @@ STREAM_URLS = {
     "gemini-realtime": ("gemini_realtime_url", gemini.DEFAULT_URL),
     "speechmatics-realtime": ("speechmatics_realtime_url", speechmatics.DEFAULT_URL),
 }
+# Hosts besides the default's that belong to an engine's vendor (its regions).
+STREAM_HOSTS = {"speechmatics-realtime": speechmatics.REGION_HOSTS}
+
+
+def vendor_hosts(engine: str) -> set[str]:
+    """The hosts of `engine`'s vendor: its default URL's and its regions'."""
+    return {_host(STREAM_URLS[engine][1]), *STREAM_HOSTS.get(engine, ())}
 
 
 def _scheme(url: str | None) -> str:
@@ -539,10 +547,9 @@ def _entry(engine: str, trans: Mapping, api_url: str | None) -> Capability:
             entry = dataclasses.replace(entry, vocabulary_hint=None, takes_prompt=False)
     if engine == "speechmatics-realtime":
         model = _text(trans.get("speechmatics_realtime_model")) or speechmatics.DEFAULT_MODEL
-        if speechmatics.multilingual(model):  # `multi`: no hint, no switch
-            entry = dataclasses.replace(
-                entry, detects_language=True, vocabulary_hint=None, verbatim_switch=None
-            )
+        # `multi` (melia-1 also without a language): no hint, no switch.
+        if speechmatics.multilingual(speechmatics.effective_model(model, _text(trans.get("language")))):
+            entry = dataclasses.replace(entry, vocabulary_hint=None, verbatim_switch=None)
     if engine in STREAM_URLS:
         key, default = STREAM_URLS[engine]
         url = _text(trans.get(key)) or default
