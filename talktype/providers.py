@@ -189,8 +189,8 @@ def stream_url(resolved: Resolved, engine: str, own_url: str | None = None) -> s
     """The URL the cloud stream `engine` connects to when the provider that
     supplies the endpoint keys it; None when no provider is used or `engine`
     isn't a cloud one. `own_url` is a URL set separately: its host must be
-    one the provider names. Without it, the engine's vendor host (that of
-    its default URL) must be the host of the provider's `realtime_url`, or,
+    one the provider names. Without it, a vendor host of the engine (that of
+    its default URL, or a region's, capabilities.vendor_hosts) must be the host of the provider's `realtime_url`, or,
     when that host is no vendor's, of its `api_url`. ProviderError otherwise:
     the key would go to a host the provider didn't name. The check is by
     host: port and scheme are not compared."""
@@ -201,17 +201,17 @@ def stream_url(resolved: Resolved, engine: str, own_url: str | None = None) -> s
             f"the {engine} URL must be text (provider {resolved.used!r})"
         )
     default = capabilities.STREAM_URLS[engine][1]
-    vendor = _host(default)
-    vendors = {_host(d) for _, d in capabilities.STREAM_URLS.values()}
+    vendor = capabilities.vendor_hosts(engine)
+    vendors = set().union(*(capabilities.vendor_hosts(e) for e in capabilities.STREAM_URLS))
     named = {_host(resolved.api_url), _host(resolved.realtime_url)}
     named.discard("")
     if own_url:
         ok = _host(own_url) in named
     elif resolved.realtime_url:
         rt = _host(resolved.realtime_url)
-        ok = rt == vendor or (rt not in vendors and _host(resolved.api_url) == vendor)
+        ok = rt in vendor or (rt not in vendors and _host(resolved.api_url) in vendor)
     else:
-        ok = _host(resolved.api_url) == vendor
+        ok = _host(resolved.api_url) in vendor
     if not ok:
         raise ProviderError(
             f"provider {resolved.used!r} cannot key {engine}: its key would "

@@ -16,6 +16,7 @@ from talktype import (
     nemotron,
     profiles,
     realtime,
+    speechmatics,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -89,6 +90,7 @@ SAMPLE_PROFILES = {
     "api/deepgram-live": ("deepgram-realtime", None, "deepgram-api"),
     "api/elevenlabs-live": ("elevenlabs-realtime", None, "elevenlabs-api"),
     "api/gemini-live": ("gemini-realtime", None, "whisper"),
+    "api/speechmatics-live": ("speechmatics-realtime", None, "speechmatics-api"),
     "local/nemotron": ("nemotron", None, "whisper"),
     "local/parakeet": ("parakeet", "parakeet", "whisper"),
     "mixed/nemotron-openai": ("nemotron", None, "openai-api"),
@@ -161,6 +163,10 @@ def test_providers_md_states_what_the_code_sets():
         "Without\na language TalkType sends `multi`",
         f"`vad_silence_threshold_secs` (TalkType sends {elevenlabs.DEFAULTS['vad_silence_threshold_secs']})",
         f"with `{elevenlabs.BATCH_MODEL}` by default",
+        f"`{speechmatics.DEFAULT_URL}`",
+        f"`{speechmatics.DEFAULT_MODEL}` by default",
+        f"(TalkType sends {speechmatics.DEFAULT_MAX_DELAY:g} s;",
+        f"`{speechmatics.BATCH_URL}`",
     ]
     for fact in facts:
         assert fact in PROVIDERS, fact

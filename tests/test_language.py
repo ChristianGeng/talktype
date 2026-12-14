@@ -500,6 +500,10 @@ def test_whisper_codes():
     assert language.whisper_code("de") == "de"
     assert language.whisper_code(None) is None
     assert language.whisper_code("") is None
+    # Deepgram's and Speechmatics' `multi` (and `auto`) mean detection, a
+    # code faster-whisper refuses (Devin review on #205).
+    for code in ("multi", "MULTI", "auto"):
+        assert language.whisper_code(code) is None
 
 
 def test_the_bundled_server_hands_faster_whisper_the_base_code():

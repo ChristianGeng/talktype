@@ -481,7 +481,7 @@ that stops with results replaces it, so rename it to keep it.
 ### Verbatim
 
 Some cloud engines write what they hear as said: "uh", "um", "äh",
-"hmm", false starts. Two providers have a switch to leave these out,
+"hmm", false starts. Three providers have a switch to leave these out,
 which `verbatim: false` under `text:` (or `--no-verbatim`) turns on:
 
 ```yaml
@@ -497,6 +497,10 @@ text:
 - **Deepgram** (`deepgram-realtime` and its pre-recorded API):
   `filler_words=false`. That is Deepgram's default already, so this
   changes nothing today; it is sent so a change of default doesn't.
+- **Speechmatics** (`speechmatics-realtime` and its batch API):
+  `transcript_filtering_config.remove_disfluencies`, "removes hesitation
+  sounds and properly adjusts capitalization and spacing". `melia-1` and
+  `oak-1` don't take it, so it isn't sent to them.
 - **Gemini** has a `SMART` mode that removes disfluencies, but its final
   texts then hold the whole dictation so far and replace each other,
   which TalkType's writing doesn't handle yet; `verbatim` doesn't change
@@ -635,10 +639,10 @@ transcription:
   # cpu_threads: 8         # default: min(8, CPU count); local model
 
   streaming: false         # true: type while you speak (mode local)
-  stream_engine: whisper   # whisper | parakeet | nemotron | openai-realtime | mistral-realtime | deepgram-realtime | elevenlabs-realtime | gemini-realtime
+  stream_engine: whisper   # whisper | parakeet | nemotron | openai-realtime | mistral-realtime | deepgram-realtime | elevenlabs-realtime | gemini-realtime | speechmatics-realtime
   # final_engine: whisper  # engine after you stop (or api); default: the streaming engine
   stream_interval: 1.0     # seconds between passes (whisper, parakeet)
-  stream_tail: true        # Emacs: show unsettled words dimmed (whisper, parakeet, deepgram-realtime, elevenlabs-realtime, gemini-realtime)
+  stream_tail: true        # Emacs: show unsettled words dimmed (whisper, parakeet, deepgram-realtime, elevenlabs-realtime, gemini-realtime, speechmatics-realtime)
   parakeet_model: nemo-parakeet-tdt-0.6b-v3
   nemotron_model: onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4
   nemotron_threads: 4
@@ -654,8 +658,11 @@ transcription:
   gemini_realtime_model: gemini-transcribe-live-1   # gemini-realtime; see Gemini Transcribe Live
   gemini_realtime_url: wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent   # without the key
   gemini_silence_ms: 300   # gemini-realtime: silence that ends a turn (high end-of-speech sensitivity); 0 or null: Google's default
+  speechmatics_realtime_model: enhanced   # speechmatics-realtime; standard, or melia-1 / oak-1 (detect the language); see Speechmatics Realtime
+  speechmatics_realtime_url: wss://eu.rt.speechmatics.com/v2   # the region: eu, us, au or global
+  speechmatics_max_delay: 1.0   # speechmatics-realtime: seconds a final may lag, 0.7 to 4
   gemini_type_interim: false   # older name of type_interim, for gemini-realtime only; type_interim wins when set
-  type_interim: false   # deepgram-, elevenlabs-, gemini-realtime outside Emacs: type the interim words two results agree on (never corrected)
+  type_interim: false   # deepgram-, elevenlabs-, gemini-, speechmatics-realtime outside Emacs: type the interim words two results agree on (never corrected)
 
   stream_output: auto      # auto | emacs | kitty | type | paste
   kitty_socket: unix:@kitty   # may contain {kitty_pid}
@@ -750,8 +757,8 @@ Balances
   and the summary says "your cost_per_min". The names are
   `whisper`, `parakeet`, `nemotron`, `openai-realtime`,
   `mistral-realtime`, `deepgram-realtime`, `elevenlabs-realtime`,
-  `gemini-realtime`, `openai-api`, `mistral-api`, `deepgram-api`, `elevenlabs-api`,
-  `openrouter-api`, `compatible-api` and `server-api`
+  `gemini-realtime`, `speechmatics-realtime`, `openai-api`, `mistral-api`, `deepgram-api`,
+  `elevenlabs-api`, `speechmatics-api`, `openrouter-api`, `compatible-api` and `server-api`
   (the API is named by `api_url`'s provider):
 
   ```yaml
@@ -913,6 +920,20 @@ transcription:
 ```
 
 ```yaml
+# ~/.config/talktype/profiles/api/speechmatics-live.yaml: Speechmatics
+# while you speak, no local model (see Speechmatics Realtime)
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: speechmatics-realtime
+  language: de
+  final_engine: api
+  api_url: https://eu1.asr.api.speechmatics.com/v2/jobs
+  api_model: enhanced
+  api_key_command: gopass show -o api/speechmatics
+```
+
+```yaml
 # ~/.config/talktype/profiles/api/gemini-live.yaml: Gemini Transcribe Live
 # while you speak, retry by local Whisper (see Gemini Transcribe Live)
 transcription:
@@ -926,7 +947,7 @@ transcription:
 A profile inherits the keys it doesn't set. If `config.yaml` sets
 `api_key_env` for another provider and that variable holds a value (not
 unset or blank), it wins over the profile's `api_key_command` (see
-[API key](#api-key)), and its key would go to OpenAI (or Mistral, Deepgram or ElevenLabs): set `api_key_env`
+[API key](#api-key)), and its key would go to OpenAI (or Mistral, Deepgram, ElevenLabs or Speechmatics): set `api_key_env`
 to the provider's variable in the profile, or keep the key settings out of
 `config.yaml`.
 
@@ -954,7 +975,8 @@ name is then its path there without `.yaml`; profiles directly in
 │   ├── mistral-after-stop.yaml  → api/mistral-after-stop
 │   ├── mistral-live.yaml        → api/mistral-live
 │   ├── openai-after-stop.yaml   → api/openai-after-stop
-│   └── openai-phrases.yaml      → api/openai-phrases
+│   ├── openai-phrases.yaml      → api/openai-phrases
+│   └── speechmatics-live.yaml   → api/speechmatics-live
 ├── local/
 │   ├── nemotron.yaml            → local/nemotron
 │   └── parakeet.yaml            → local/parakeet
@@ -1041,7 +1063,7 @@ transcription:
 retry key their `api_url`, key (`api_key_env` or `api_key_command`) and
 `api_model`. `realtime_url` is the WebSocket URL of the `stream_engine` in
 the end, also from `--stream-engine` (`realtime_url`, `mistral_realtime_url`,
-`deepgram_realtime_url`, `elevenlabs_realtime_url` or `gemini_realtime_url` as that engine reads
+`deepgram_realtime_url`, `elevenlabs_realtime_url`, `gemini_realtime_url` or `speechmatics_realtime_url` as that engine reads
 it); a local engine ignores it.
 
 **The rule: URL, key and model come from one place, and a provider's key
@@ -1059,7 +1081,8 @@ never reaches a host the provider didn't name.**
 4. A provider keys a cloud stream engine only at a host it names: the host
    of its `realtime_url` (used as the engine's URL unless you set one) or of
    its `api_url` must be the engine's vendor host (`api.openai.com`,
-   `api.mistral.ai`, `api.deepgram.com`, `api.elevenlabs.io`, `generativelanguage.googleapis.com`), whatever the
+   `api.mistral.ai`, `api.deepgram.com`, `api.elevenlabs.io`, `generativelanguage.googleapis.com`,
+   `eu.rt.speechmatics.com`), whatever the
    provider is called. A `realtime_url` on a vendor's host belongs to that
    vendor's engine; on any other host, to the engine of the `api_url`'s
    vendor. Otherwise TalkType stops at start with a config error naming the
@@ -1216,10 +1239,12 @@ the code does; a test fails when the two differ.
 | Deepgram Nova-3 | `stream_engine: deepgram-realtime` | phrase | cloud; local at localhost | any code; `multi` without one | `keyterm` | `filler_words=false` | no | $0.0048 (`nova-3`), $0.0058 with `multi`; free at localhost | yes | `realtime` (`local` too without `final_engine: api`) |
 | ElevenLabs Scribe Realtime | `stream_engine: elevenlabs-realtime` | phrase | cloud; local at localhost | any code; detects without one | `keyterms` | `no_verbatim` | no | $0.00367 (`scribe_v2_realtime`); `scribe_v3_live` $0.00367; free at localhost | yes | `realtime` (`local` too without `final_engine: api`) |
 | Gemini Transcribe Live | `stream_engine: gemini-realtime` | phrase | cloud; local at localhost | any code; detects without one | `customVocabulary` | none | no | $0.0064 (`gemini-transcribe-live-1`); free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
+| Speechmatics Realtime | `stream_engine: speechmatics-realtime` | phrase | cloud; local at localhost | any code; `multi` without one | `additional_vocab` | `remove_disfluencies` | no | $0.009 (`enhanced`), $0.0045 with `multi`; `standard` $0.005, `melia-1` $0.0045, `oak-1` $0.00517; free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
 | OpenAI API | `api_url` at api.openai.com | after stop | cloud | any code; detects without one | `prompt` | none | yes | $0.006 (`whisper-1`); `gpt-4o-transcribe` $0.006, `gpt-4o-mini-transcribe` $0.003 | no | none |
 | Mistral API | `api_url` at api.mistral.ai | after stop | cloud | any code; detects without one | `context_bias` | none | no | by model: `voxtral-mini-transcribe-3` $0.0035, `voxtral-small-transcribe-3` $0.004 | no | none |
 | Deepgram API | `api_url` at api.deepgram.com | after stop | cloud | any code; `multi` without one | `keyterm` | `filler_words=false` | no | $0.0043 (`nova-3`), $0.0052 with `multi` | yes | none |
 | ElevenLabs API | `api_url` at api.elevenlabs.io | after stop | cloud | any code; detects without one | `keyterms` | `no_verbatim` | no | $0.00333 (`scribe_v2`); `scribe_v3` $0.00333 | yes | none |
+| Speechmatics API | `api_url` at eu1.asr.api.speechmatics.com | after stop | cloud | any code; detects without one | `additional_vocab` | `remove_disfluencies` | no | $0.00833 (`enhanced`); `standard` $0.005, `melia-1` $0.00267, `oak-1` $0.00333 | no | none |
 | OpenRouter API | `api_url` at openrouter.ai | after stop | cloud | any code; detects without one | `prompt` | none | yes | unknown | no | none |
 | OpenAI-compatible API | `api_url` of another OpenAI-compatible API | after stop | cloud; local at localhost | any code; detects without one | `prompt` | none | yes | unknown; free at localhost | no | none |
 | Whisper API server | `api_url` of another server (`talktype.whisper_server`) | after stop | cloud; local at localhost | any code; detects without one | none | none | yes | unknown; free at localhost | no | none |
@@ -1284,7 +1309,7 @@ for example
 An engine whose extra is there but fails to load (a dependency missing
 after an interrupted install, or a Nemotron model that fails to download
 or is broken) falls back the same way, and so do openai-realtime,
-mistral-realtime, deepgram-realtime, elevenlabs-realtime and gemini-realtime without an API key. A reinstall
+mistral-realtime, deepgram-realtime, elevenlabs-realtime, gemini-realtime and speechmatics-realtime without an API key. A reinstall
 leaves the Hugging Face cache alone, so for a Nemotron model that can't
 be downloaded or loaded the warning gives no install command. A model
 that fails to load names its cache directory instead (for example
@@ -1765,6 +1790,120 @@ and the whole recording is kept for the retry key, or goes to the API
 right after you stop if nothing was typed yet and `final_engine` is `api`.
 
 Every recording goes to ElevenLabs, live, while you speak.
+
+### Speechmatics Realtime: final text, with a live tail in Emacs
+
+`--stream-engine speechmatics-realtime` sends the recording to
+[Speechmatics' real-time transcription](https://docs.speechmatics.com/api-ref/realtime-transcription-websocket)
+while you speak, in the EU by default. Speechmatics answers with partial
+transcripts, which it may still revise, and final ones, which it never
+does; TalkType types only the final ones, so nothing it typed is ever
+rewritten, and in Emacs it shows the latest partial transcript as the
+dimmed tail. Like the other cloud engines it needs only the `realtime`
+extra, and with `final_engine: api` no local model at all:
+
+```bash
+uv tool install --force 'talktype[realtime] @ git+https://github.com/ChristianGeng/talktype'
+```
+
+```yaml
+transcription:
+  mode: local                    # mode api turns streaming off
+  streaming: true
+  stream_engine: speechmatics-realtime
+  speechmatics_realtime_model: enhanced   # the default; or standard, melia-1, oak-1
+  speechmatics_max_delay: 1.0    # the default; 0.7 to 4 seconds
+  language: de                   # without one (or auto), melia-1 runs
+  final_engine: api              # retry by Speechmatics; without it, local Whisper
+  api_url: https://eu1.asr.api.speechmatics.com/v2/jobs
+  api_model: enhanced
+  api_key_command: gopass show -o api/speechmatics
+```
+
+- **Connection.** Each recording opens `wss://eu.rt.speechmatics.com/v2`
+  (`speechmatics_realtime_url`; `us.rt…`, `au.rt…`, or
+  `global.rt.speechmatics.com`, which routes to the nearest region and so
+  may leave the EU) with the [API key](#api-key) as
+  `Authorization: Bearer`, under the same rules as the other cloud
+  engines: only over `wss` (or `ws` to this machine), never in the URL,
+  never printed (a server message quoting it is cut), read again after a
+  refusal (HTTP 401 or 403, or a `not_authorised` error), and a fallback
+  to a local engine with a warning without a key or the `realtime`
+  extra. The first message, `StartRecognition`, carries the settings:
+  16 kHz `pcm_s16le` (as recorded, sent as binary messages of at most a
+  second, which the server counts), the model
+  (`speechmatics_realtime_model`), the language (its language part: `de`
+  for `de-AT` or `de_DE`; a bilingual pack such as `cmn_en` as it is),
+  partial transcripts, `max_delay`
+  (`speechmatics_max_delay`) and an end of utterance after a second of
+  silence. Audio goes out once the server answers `RecognitionStarted`.
+  When you stop, TalkType sends `EndOfStream` with the number of the last
+  audio message and waits for `EndOfTranscript`. That answer sometimes
+  doesn't come (one of seven live runs): once a final has arrived,
+  TalkType then ends 0.3 s after a final that reaches the end of the
+  audio sent, or 1.5 s after the last final, with what was written; the
+  recording is kept for the retry key in case words were missing, and
+  the log says so in one line of counts. Without any final the 15 s
+  below still apply. A
+  [provider](#providers-defined-once) for Speechmatics needs a
+  `realtime_url` (any of the four regions' hosts): the batch `api_url`'s
+  host is not the real-time one.
+- **Language.** Enhanced and standard take one language: Speechmatics'
+  real-time API can't detect it with them. Without `language` (or with
+  `auto`, `talktype-profile language auto`, or `multi`) TalkType runs
+  `melia-1` instead, which detects it, also when it changes within a
+  sentence; the start-up line says so. `melia-1` and `oak-1` (Oak is
+  for medical speech) get `language: multi` and none of what they refuse
+  (`max_delay`, the vocabulary, removing disfluencies, the end of
+  utterance), and ignore `language`. `talktype-usage` prices a dictation
+  without a language at `melia-1`'s rate.
+- **Text.** A final transcript comes within `max_delay` of the words:
+  with the default 1 s, word by word or a few words at a time, about
+  0.3-0.5 s after the words in a live test with a sample voice (2026-12);
+  a lower value types sooner, a higher one is more accurate. The first
+  partial came 0.4 s after the audio started, and the last final about
+  0.3 s after the stop. `melia-1` gives finals about every 1.5 s. A
+  second without speech ends an utterance, which writes a number held
+  back ("twenty" may become "twenty two"). Numbers, replacements and the
+  vocabulary apply as with the other engines; with `text.api_vocabulary`
+  the vocabulary goes along as `additional_vocab` (the first 1000 terms
+  of at most six words: Speechmatics drops longer ones and recommends no
+  more). With `text.verbatim: false` disfluencies are removed
+  (`remove_disfluencies`, [Verbatim](#verbatim)). Routes, undo, history
+  and the re-paste key work as with Nemotron; line breaks in the answer
+  become spaces.
+- **Tail.** With `stream_tail` (default on) and the emacs route, the
+  latest partial transcript (after any held number or phrase) shows as
+  the dictation's dimmed tail, which the next final replaces. Other
+  routes get only the final text, unless `type_interim` is on: then the
+  words the last two partials agree on are typed while you speak, as for
+  [Deepgram](#deepgram-nova-3-final-text-with-a-live-tail-in-emacs).
+- **Retry.** With `final_engine: api` and an `api_url` at
+  speechmatics.com, the retry key (and a recording the stream wrote
+  nothing for) goes to Speechmatics'
+  [batch jobs API](https://docs.speechmatics.com/speech-to-text/batch/synchronous):
+  the WAV as `data_file` and the settings as `config` (`api_model`,
+  default `enhanced`; the language, or `auto`, which batch can detect;
+  the vocabulary; removing disfluencies), the request waiting up to 60 s
+  for the text (`wait`), about 1.5-5.5 s for a few seconds of audio in a
+  live test. TalkType then deletes the job, which Speechmatics would keep
+  with the recording otherwise. This works in mode api too.
+- **Cost.** Billed per second at an hourly rate
+  ([pricing](https://www.speechmatics.com/pricing), 2026-12): real-time
+  enhanced $0.54 an hour, standard $0.30, `melia-1` $0.27; batch
+  enhanced $0.50. Speechmatics has no API for the balance, so
+  `talktype-usage` counts the minutes and prices them only.
+
+A failed stream (no network, the key refused, an `Error` message such as
+`quota_exceeded`, the connection closed before `EndOfTranscript`, or no
+final and no `EndOfTranscript` within 15 s after you stop) is handled as for
+[openai-realtime](#openai-realtime-streaming-from-the-cloud): the error
+beep and `STREAM FAILED` at once, the words typed so far stay, and the
+whole recording is kept for the retry key, or goes to the API right
+after you stop if nothing was typed yet and `final_engine` is `api`. A
+`Warning` from the server is logged by its type only.
+
+Every recording goes to Speechmatics, live, while you speak.
 
 ### Gemini Transcribe Live: text per phrase, a live tail in Emacs
 
@@ -2720,7 +2859,7 @@ Sound settings.
 
 A dictation with a cloud stream engine (`openai-realtime`,
 `mistral-realtime`, `deepgram-realtime`, `elevenlabs-realtime`,
-`gemini-realtime`) logs one line when it finishes (also after a failure),
+`gemini-realtime`, `speechmatics-realtime`) logs one line when it finishes (also after a failure),
 in milliseconds after the record key:
 
 ```
@@ -2731,7 +2870,8 @@ in milliseconds after the record key:
 memory; the first dictation after a start includes `api_key_command`),
 `connected` the WebSocket open, `setup answered` the server's answer to
 the setup where the engine waits for one (Mistral's `session.created`,
-Gemini's `setupComplete`; `–` for the others), `first audio sent` the
+Gemini's `setupComplete`, Speechmatics' `RecognitionStarted`; `–` for
+the others), `first audio sent` the
 first audio out and how much of it was recorded while connecting
 (`backlog`: nothing is lost, it goes out at once), `first text` the
 first words the server sent (an interim result too), `first written` the

@@ -1,8 +1,8 @@
 """What each engine and API provider can do, in one place (#137).
 
-TalkType has eight engine paths: Whisper, Parakeet and Nemotron run
+TalkType has ten engine paths: Whisper, Parakeet and Nemotron run
 locally; openai-realtime, mistral-realtime, deepgram-realtime,
-elevenlabs-realtime and gemini-realtime stream from the cloud; and an API transcribes after you stop (mode api, or
+elevenlabs-realtime, gemini-realtime and speechmatics-realtime stream from the cloud; and an API transcribes after you stop (mode api, or
 final_engine api), its provider told by its URL. They differ in how text
 arrives, where the audio goes, which languages they take, what they cost
 and whether they take the vocabulary as a hint. Features that depend on
@@ -43,6 +43,7 @@ from talktype import (
     mistral_realtime,
     nemotron,
     realtime,
+    speechmatics,
 )
 
 # How text arrives:
@@ -57,12 +58,21 @@ LOCATIONS = ("local", "cloud")
 # The vocabulary as a hint (text.hotwords for Whisper, text.api_vocabulary
 # for the rest): Whisper's hotwords, OpenAI's prompt, Mistral's
 # context_bias, Deepgram's keyterm, ElevenLabs' keyterms, Gemini's
-# customVocabulary; None: no hint.
-HINTS = ("hotwords", "prompt", "context_bias", "keyterm", "keyterms", "customVocabulary")
+# customVocabulary, Speechmatics' additional_vocab; None: no hint.
+HINTS = (
+    "hotwords",
+    "prompt",
+    "context_bias",
+    "keyterm",
+    "keyterms",
+    "customVocabulary",
+    "additional_vocab",
+)
 # The provider's own switch for filler words and disfluencies, which
 # text.verbatim false turns on (#188): ElevenLabs' no_verbatim, Deepgram's
-# filler_words; None: the provider has none TalkType sends.
-VERBATIM_SWITCHES = ("no_verbatim", "filler_words")
+# filler_words, Speechmatics' remove_disfluencies; None: the provider has
+# none TalkType sends.
+VERBATIM_SWITCHES = ("no_verbatim", "filler_words", "remove_disfluencies")
 
 # The list prices below, in USD per minute of audio, as of this month.
 PRICE_DATE = "2026-12"
@@ -133,7 +143,10 @@ OPENAI_FORM_MODEL = "whisper-1"
 # (Nova-3 pay as you go; streaming at a promotional price, monolingual,
 # multilingual for `multi`), https://elevenlabs.io/pricing/api (Scribe v2
 # Realtime and v3 Live $0.22 an hour, Scribe v2 and v3 $0.20 an hour;
-# keyterms cost extra, which these prices leave out).
+# keyterms cost extra, which these prices leave out),
+# https://www.speechmatics.com/pricing (self-serve rates per hour, billed
+# per second: real-time Enhanced $0.54, Standard $0.30, Melia 1 $0.27,
+# Oak 1 $0.31; pre-recorded $0.50, $0.30, $0.16, $0.20).
 ENTRIES: dict[str, Capability] = {
     c.name: c
     for c in (
@@ -233,6 +246,30 @@ ENTRIES: dict[str, Capability] = {
             model_key="gemini_realtime_model",
             vocabulary_hint="customVocabulary",
         ),
+        # Final transcripts within max_delay (1 s by default); partials only
+        # to the Emacs tail. Enhanced and standard take a language; without
+        # one (or with `multi`) melia-1 runs, which detects it (_entry).
+        Capability(
+            "speechmatics-realtime",
+            "Speechmatics Realtime",
+            "phrase",
+            "cloud",
+            None,
+            True,
+            "multi",
+            0.009,
+            auto_cost_per_min=0.0045,
+            model_prices={
+                "enhanced": 0.009,
+                "standard": 0.005,
+                "melia-1": 0.0045,
+                "oak-1": 0.00517,
+            },
+            default_model=speechmatics.DEFAULT_MODEL,
+            model_key="speechmatics_realtime_model",
+            vocabulary_hint="additional_vocab",
+            verbatim_switch="remove_disfluencies",
+        ),
         Capability(
             "openai-api",
             "OpenAI API",
@@ -305,6 +342,27 @@ ENTRIES: dict[str, Capability] = {
             vocabulary_hint="keyterms",
             verbatim_switch="no_verbatim",
         ),
+        # Batch detects the language without one (`auto`).
+        Capability(
+            "speechmatics-api",
+            "Speechmatics API",
+            "after-stop",
+            "cloud",
+            None,
+            True,
+            None,
+            0.00833,
+            model_prices={
+                "enhanced": 0.00833,
+                "standard": 0.005,
+                "melia-1": 0.00267,
+                "oak-1": 0.00333,
+            },
+            default_model=speechmatics.DEFAULT_MODEL,
+            model_key="api_model",
+            vocabulary_hint="additional_vocab",
+            verbatim_switch="remove_disfluencies",
+        ),
         # The price depends on the model routed to.
         Capability(
             "openrouter-api",
@@ -360,7 +418,15 @@ STREAM_URLS = {
     "deepgram-realtime": ("deepgram_realtime_url", deepgram.DEFAULT_URL),
     "elevenlabs-realtime": ("elevenlabs_realtime_url", elevenlabs.DEFAULT_URL),
     "gemini-realtime": ("gemini_realtime_url", gemini.DEFAULT_URL),
+    "speechmatics-realtime": ("speechmatics_realtime_url", speechmatics.DEFAULT_URL),
 }
+# Hosts besides the default's that belong to an engine's vendor (its regions).
+STREAM_HOSTS = {"speechmatics-realtime": speechmatics.REGION_HOSTS}
+
+
+def vendor_hosts(engine: str) -> set[str]:
+    """The hosts of `engine`'s vendor: its default URL's and its regions'."""
+    return {_host(STREAM_URLS[engine][1]), *STREAM_HOSTS.get(engine, ())}
 
 
 def _scheme(url: str | None) -> str:
@@ -390,6 +456,8 @@ def api_provider(url: str | None) -> str:
         return "deepgram-api"
     if elevenlabs.is_elevenlabs(url):
         return "elevenlabs-api"
+    if speechmatics.is_speechmatics(url):
+        return "speechmatics-api"
     if not apiprompt.is_openai(url or ""):
         return "server-api"
     if apiprompt.is_mistral(url or ""):
@@ -420,7 +488,7 @@ def whisper_model(model: str | None) -> bool:
 def hosted_provider(url: str | None, model: str | None = None) -> bool:
     """Whether the API at `url`, asked for `model` (transcription.api_model),
     is a hosted provider not running Whisper, whose short answers are taken
-    as said (#155): Mistral, Deepgram, ElevenLabs, and OpenAI and OpenRouter
+    as said (#155): Mistral, Deepgram, ElevenLabs, Speechmatics, and OpenAI and OpenRouter
     with a model other than `whisper-*`. Whisper makes up a "Thank you." on
     near-silence; a Whisper API server or another OpenAI-compatible API
     (Groq, a local server) may run it."""
@@ -477,6 +545,11 @@ def _entry(engine: str, trans: Mapping, api_url: str | None) -> Capability:
         url = _text(trans.get("realtime_url")) or realtime.DEFAULT_URL
         if model == "gpt-realtime-whisper" or "prompt" not in apiprompt.fields(url, ["x"])[0]:
             entry = dataclasses.replace(entry, vocabulary_hint=None, takes_prompt=False)
+    if engine == "speechmatics-realtime":
+        model = _text(trans.get("speechmatics_realtime_model")) or speechmatics.DEFAULT_MODEL
+        # `multi` (melia-1 also without a language): no hint, no switch.
+        if speechmatics.multilingual(speechmatics.effective_model(model, _text(trans.get("language")))):
+            entry = dataclasses.replace(entry, vocabulary_hint=None, verbatim_switch=None)
     if engine in STREAM_URLS:
         key, default = STREAM_URLS[engine]
         url = _text(trans.get(key)) or default
