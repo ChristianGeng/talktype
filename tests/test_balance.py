@@ -231,6 +231,27 @@ def test_soniox_with_autopay_says_so_when_exhausted():
     assert "autopay is on" in str(credit)
 
 
+def test_the_soniox_endpoint_is_the_vendors_and_registered():
+    assert balance.QUERIES["soniox"] is balance.soniox
+    assert balance.SONIOX_URL == "https://api.soniox.com/v1"
+
+
+def test_soniox_invoice_billing_without_an_amount_is_still_invoice_billing():
+    with pytest.raises(BalanceError, match="invoice billing"):
+        balance.soniox(
+            KEY,
+            get=fake(
+                soniox_answer(invoice_billing_enabled=True, available_balance_usd=None)
+            ),
+        )
+
+
+def test_soniox_403_names_both_key_settings():
+    with pytest.raises(BalanceError) as e:
+        balance.soniox(KEY, get=fake({SONIOX: Response({}, 403)}))
+    assert "soniox_key_env" in str(e.value) and "soniox_key_command" in str(e.value)
+
+
 def test_soniox_invoice_billing_has_no_prepaid_balance():
     with pytest.raises(BalanceError, match="invoice billing"):
         balance.soniox(KEY, get=fake(soniox_answer(invoice_billing_enabled=True)))

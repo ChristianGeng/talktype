@@ -848,6 +848,34 @@ def test_another_engines_key_is_not_a_soniox_key():
     assert usage.settings(config) == {}
 
 
+def test_a_local_servers_stream_key_never_goes_to_soniox():
+    config = {
+        "transcription": {
+            "stream_engine": "soniox-realtime",
+            "soniox_realtime_url": "ws://localhost:9000/transcribe",
+            "api_key_env": "LOCAL_KEY",
+        }
+    }
+    assert usage.settings(config) == {}
+    soniox_host = {
+        "transcription": {
+            **config["transcription"],
+            "soniox_realtime_url": "wss://stt-rt.soniox.com/transcribe-websocket",
+        }
+    }
+    assert usage.settings(soniox_host) == {"soniox_key_env": "LOCAL_KEY"}
+
+
+def test_the_stream_in_effect_decides_not_the_file():
+    file_config = {
+        "transcription": {"stream_engine": "soniox-realtime", "api_key_command": "pass soniox"}
+    }
+    flags = {"stream_engine": "soniox-realtime", "api_key_env": "SX_FLAG"}
+    assert usage.settings(file_config, flags) == {"soniox_key_env": "SX_FLAG"}
+    other = {"stream_engine": "deepgram-realtime", "api_key_command": "pass soniox"}
+    assert usage.settings(file_config, other) == {}
+
+
 def test_soniox_low_balance_warns_and_never_shows_the_key(monkeypatch):
     monkeypatch.setenv("SX_ORG", SECRET)
     queries, _ = fake_queries()

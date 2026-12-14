@@ -2163,7 +2163,10 @@ transcription:
   (`GET /v1/organization/balance`) and `usage.low_balance.soniox` warns at
   start, see [Usage and cost](#usage-and-cost). The key needs Soniox's
   organization permission: set `usage.soniox_key_command` or
-  `soniox_key_env` to such a key, else the stream's `api_key_*` is tried.
+  `soniox_key_env` to such a key, else the stream's `api_key_*` is tried,
+  as the flags and file set them for this run, and only while the
+  stream's URL is on a Soniox host (a local server's key never goes to
+  Soniox).
   A speech-to-text-only key gets HTTP 403, shown as a balance line that
   names the missing permission and the console
   (`https://console.soniox.com`), never an error. An exhausted balance is

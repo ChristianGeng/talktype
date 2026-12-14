@@ -189,18 +189,19 @@ def soniox(key: str, get: Get = requests.get, timeout: float = TIMEOUT_S) -> Cre
         "Soniox balance",
         forbidden=(
             "the key lacks the organization permission (HTTP 403); "
-            f"give usage.soniox_key_command an organization key from {SONIOX_CONSOLE}"
+            "use a key with it (usage.soniox_key_command or soniox_key_env) "
+            f"from {SONIOX_CONSOLE}"
         ),
     )
-    available = (
-        _usd(data.get("available_balance_usd")) if isinstance(data, dict) else None
-    )
-    if available is None:
+    if not isinstance(data, dict):
         raise BalanceError("Soniox balance: no available_balance_usd in the answer")
     if data.get("invoice_billing_enabled") is True:
         raise BalanceError(
             "Soniox balance: invoice billing, there is no prepaid balance"
         )
+    available = _usd(data.get("available_balance_usd"))
+    if available is None:
+        raise BalanceError("Soniox balance: no available_balance_usd in the answer")
     notes = []
     if data.get("balance_exhausted") is True:
         notes.append(

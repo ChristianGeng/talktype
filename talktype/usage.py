@@ -331,8 +331,11 @@ def render(data: dict, balances: list[tuple[str, str]] | None, days: int = DAYS)
 # === Settings and balances ===
 
 
-def settings(config: Mapping) -> dict:
-    """The config's `usage:` section, checked; ValueError for a bad value."""
+def settings(config: Mapping, stream: Mapping | None = None) -> dict:
+    """The config's `usage:` section, checked; ValueError for a bad value.
+
+    `stream` is the transcription settings in effect (the app passes the
+    command line's over the file's); default: the config's own."""
     given = config.get(SECTION)
     if given is not None and not isinstance(given, Mapping):
         raise ValueError(f"{SECTION} must be a mapping, got {given!r}")
@@ -350,20 +353,29 @@ def settings(config: Mapping) -> dict:
         else:
             known = ", ".join((*TEXT_SETTINGS, "low_balance"))
             raise ValueError(f"{SECTION}: unknown key {key!r}; one of {known}")
-    return _soniox_stream_key(config, checked)
+    return _soniox_stream_key(
+        config.get("transcription") if stream is None else stream, checked
+    )
 
 
-def _soniox_stream_key(config: Mapping, checked: dict) -> dict:
+def _soniox_stream_key(transcription, checked: dict) -> dict:
     """Without a key of its own for Soniox's balance (#221), the Soniox
     stream's key is tried; it reads the balance only with the organization
-    permission, else the balance line says so."""
+    permission, else the balance line says so. Only for a stream on
+    Soniox's own hosts: the key of a local or other server never goes to
+    Soniox."""
     command_key, env_key = KEY_SETTINGS["soniox"]
-    transcription = config.get("transcription")
     if (
         command_key in checked
         or env_key in checked
         or not isinstance(transcription, Mapping)
         or transcription.get("stream_engine") != "soniox-realtime"
+    ):
+        return checked
+    url = transcription.get("soniox_realtime_url")
+    if url is not None and not (
+        isinstance(url, str)
+        and capabilities._host(url) in capabilities.vendor_hosts("soniox-realtime")
     ):
         return checked
     for source, setting in (

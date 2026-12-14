@@ -1053,7 +1053,13 @@ Examples:
         args.spellings = replacements.vocabulary(args.vocabulary)
         # Prices of each dictation's usage record, and the balance keys (#138).
         args.cost_per_min = capabilities.cost_overrides(file_config)
-        args.usage = usage.settings(file_config)
+        # The stream in effect (flags over the file), for the Soniox key.
+        args.usage = usage.settings(file_config, {
+            "stream_engine": args.stream_engine,
+            "soniox_realtime_url": args.soniox_realtime_url,
+            "api_key_env": args.api_key_env,
+            "api_key_command": args.api_key_command,
+        })
     except ValueError as e:
         print(f"Config error: {e}")
         sys.exit(1)
