@@ -2487,6 +2487,15 @@ and a text terminal of the same Emacs still shows the text; an
 abbreviation without a logo stays text, as do the language and the
 tooltip. `(setq talktype-status-icons nil)` keeps the text everywhere.
 
+Some logos are a PNG on a white square (`talktype-status-icon-light-background`:
+`11L`, `OAI`, `SM`, `Snx`, `Nem`, `Pk`). The lighter draws them without
+the white, and on a dark mode line lightens their dark parts toward the
+mode line's foreground colour, so no bright tile shows; a theme switch
+draws them anew. Near-white inside such a logo goes see-through too.
+Without SVG support in Emacs, for a listed SVG and when Emacs can't name
+the mode line's colour, the file is drawn as it is, as is every logo with
+`(setq talktype-status-icon-style 'original)`.
+
 An init file shared with machines without TalkType (a server without X,
 where only Emacs is used) turns the mode on only where TalkType is
 installed, so it shows nothing and runs nothing there:

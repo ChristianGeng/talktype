@@ -64,6 +64,7 @@
 (require 'seq)
 (require 'subr-x)
 (require 'cl-lib)
+(require 'color)
 
 (defgroup talktype nil
   "Dictation from TalkType through emacsclient."
@@ -896,10 +897,138 @@ $XDG_CACHE_HOME/talktype/icons/, else ~/.cache/talktype/icons/."
   :type '(choice (const :tag "Line height" nil) integer)
   :group 'talktype)
 
+(defcustom talktype-status-icon-light-background
+  '("11L" "OAI" "SM" "Snx" "Nem" "Pk")
+  "Abbreviations whose logo is a PNG on a white square.
+With `talktype-status-icon-style' `adapt', their white turns
+transparent, and on a dark mode line their dark parts are lightened
+toward the mode line's foreground, hues kept, so no white tile shows.
+A listed logo that is an SVG is drawn as it is."
+  :type '(repeat (string :tag "Abbreviation"))
+  :group 'talktype)
+
+(defcustom talktype-status-icon-style 'adapt
+  "How the logos of `talktype-status-icon-light-background' are drawn.
+`adapt': without their white, and lightened on a dark mode line;
+`original': as the files are."
+  :type '(choice (const :tag "Adapted to the mode line" adapt)
+                 (const :tag "As the files are" original))
+  :group 'talktype)
+
 (defvar talktype--status-icons (make-hash-table :test #'equal)
   "Images of the logos, made once.
-Keys are (ABBREVIATION HEIGHT DIRECTORY), values an image or `none'.
-Emptied by `talktype-fetch-icons' and `talktype-reload-icons'.")
+Keys are (ABBREVIATION HEIGHT DIRECTORY MATRIX), MATRIX the filter's
+values or nil; values an image or `none'.  Emptied by
+`talktype-fetch-icons', `talktype-reload-icons' and a theme change.")
+
+(defconst talktype--luminance-weights '(0.2126 0.7152 0.0722)
+  "Weights of red, green and blue in a colour's luminance.")
+
+(defun talktype--color-rgb (color)
+  "COLOR as (R G B), each 0 to 1, or nil for none Emacs can name.
+#RRGGBB is read exactly, also on a text terminal, which would round it
+to its own colours; other names through the drawn window's frame."
+  (and (stringp color)
+       (not (string-prefix-p "unspecified" color))
+       (let ((case-fold-search t))
+         (if (string-match (concat "\\`#\\([[:xdigit:]]\\{2\\}\\)"
+                                   "\\([[:xdigit:]]\\{2\\}\\)"
+                                   "\\([[:xdigit:]]\\{2\\}\\)\\'")
+                           color)
+             (mapcar (lambda (group)
+                       (/ (string-to-number (match-string group color) 16) 255.0))
+                     '(1 2 3))
+           (ignore-errors (color-name-to-rgb color (window-frame)))))))
+
+(defvar talktype--status-matrices (make-hash-table :test #'equal)
+  "Filter values by the mode line's (BACKGROUND FOREGROUND) colour names.
+Values are a string or `none'; redisplay then only looks up the faces.
+Emptied with `talktype--status-icons'.")
+
+(defun talktype--status-mode-line-face ()
+  "The face the drawn window's mode line uses.
+`mode-line-active' or `mode-line-inactive' (Emacs 29 and later), else
+`mode-line'."
+  (cond ((not (facep 'mode-line-active)) 'mode-line)
+        ((and (fboundp 'mode-line-window-selected-p)
+              (not (mode-line-window-selected-p)))
+         'mode-line-inactive)
+        (t 'mode-line-active)))
+
+(defun talktype--icon-matrix (background foreground)
+  "The feColorMatrix values under a mode line of BACKGROUND and FOREGROUND.
+Colour names; nil for a BACKGROUND Emacs can't name.  The alpha row,
+-r-g-b+3a, makes white transparent, and so any near-white inside a logo
+and part of its light edges.  On a dark mode line (luminance below 0.5)
+each colour row is c - F*(l.rgb) + F, F the foreground's component
+\(white without one): black becomes the foreground, white stays white,
+hues stay; on a light one the colours stay."
+  (let ((background (talktype--color-rgb background)))
+    (when background
+      (let ((rows
+             (if (< (apply #'+ (cl-mapcar #'* talktype--luminance-weights
+                                          background))
+                    0.5)
+                 (cl-loop
+                  for f in (or (talktype--color-rgb foreground) '(1.0 1.0 1.0))
+                  for i from 0
+                  collect (append
+                           (cl-loop for l in talktype--luminance-weights
+                                    for j from 0
+                                    collect (- (if (= i j) 1 0) (* f l)))
+                           (list 0 f)))
+               '((1 0 0 0 0) (0 1 0 0 0) (0 0 1 0 0)))))
+        (mapconcat (lambda (value) (format "%.5g" value))
+                   (apply #'append (append rows '((-1 -1 -1 3 0))))
+                   " ")))))
+
+(defun talktype--status-icon-matrix (abbreviation)
+  "The feColorMatrix values for ABBREVIATION's logo, or nil for none.
+Only for a logo of `talktype-status-icon-light-background' with the
+style `adapt', by `talktype--icon-matrix' for the colours of the drawn
+window's mode line, in that window's frame."
+  (when (and (eq talktype-status-icon-style 'adapt)
+             (member abbreviation talktype-status-icon-light-background))
+    (let* ((frame (window-frame))
+           (face (talktype--status-mode-line-face))
+           (key (list (face-background face frame t)
+                      (face-foreground face frame t)))
+           (matrix (gethash key talktype--status-matrices)))
+      (unless matrix
+        (setq matrix (or (apply #'talktype--icon-matrix key) 'none))
+        (puthash key matrix talktype--status-matrices))
+      (and (not (eq matrix 'none)) matrix))))
+
+(defun talktype--png-number (data offset)
+  "The big-endian 32-bit number at OFFSET of the unibyte string DATA."
+  (cl-loop for i from offset below (+ offset 4)
+           for number = (aref data i) then (+ (* number 256) (aref data i))
+           finally return number))
+
+(defun talktype--icon-filtered (file matrix)
+  "SVG data drawing the PNG FILE through feColorMatrix MATRIX, or nil.
+nil for a FILE that is no whole PNG, as `talktype--icon-type' checks
+it, with a size in its header."
+  (let ((data (with-temp-buffer
+                (set-buffer-multibyte nil)
+                (insert-file-contents-literally file)
+                (buffer-string))))
+    (when (eq (talktype--icon-type data) 'png)
+      (let ((width (talktype--png-number data 16))
+            (height (talktype--png-number data 20)))
+        (when (and (> width 0) (> height 0))
+          (concat
+           (format (concat "<svg xmlns=\"http://www.w3.org/2000/svg\""
+                           " xmlns:xlink=\"http://www.w3.org/1999/xlink\""
+                           " width=\"%d\" height=\"%d\" viewBox=\"0 0 %d %d\">"
+                           "<filter id=\"talktype\" color-interpolation-filters=\"sRGB\">"
+                           "<feColorMatrix type=\"matrix\" values=\"%s\"/></filter>"
+                           "<image width=\"%d\" height=\"%d\" filter=\"url(#talktype)\""
+                           " xlink:href=\"data:image/png;base64,")
+                   width height width height matrix width height)
+           (base64-encode-string data t)
+           "\"/></svg>"))))))
+
 
 (defun talktype--icon-slug (abbreviation)
   "The file name, without extension, of ABBREVIATION's logo.
@@ -923,12 +1052,14 @@ abbreviations never share a file."
 
 (defun talktype--status-icon (abbreviation)
   "The image of ABBREVIATION's logo for the selected window's frame, or nil.
-Made once per height and kept in `talktype--status-icons', so redisplay
-reads no file again; files changed by hand are seen after
+Made once per height and mode line colours (see
+`talktype-status-icon-style') and kept in `talktype--status-icons', so
+redisplay reads no file again; files changed by hand are seen after
 `talktype-reload-icons'."
   (let* ((height (or talktype-status-icon-height
                      (frame-char-height (window-frame))))
-         (key (list abbreviation height talktype-icon-directory))
+         (matrix (ignore-errors (talktype--status-icon-matrix abbreviation)))
+         (key (list abbreviation height talktype-icon-directory matrix))
          (image (gethash key talktype--status-icons)))
     (unless image
       (setq image
@@ -936,8 +1067,14 @@ reads no file again; files changed by hand are seen after
                     (pcase (talktype--icon-file abbreviation)
                       (`(,file . ,type)
                        (and (image-type-available-p type)
-                            (create-image file type nil
-                                          :height height :ascent 'center))))
+                            (let ((svg (and matrix (eq type 'png)
+                                            (image-type-available-p 'svg)
+                                            (talktype--icon-filtered file matrix))))
+                              (if svg
+                                  (create-image svg 'svg t
+                                                :height height :ascent 'center)
+                                (create-image file type nil
+                                              :height height :ascent 'center))))))
                   (error nil))
                 'none))
       (puthash key image talktype--status-icons))
@@ -1077,7 +1214,14 @@ name would still show the old picture."
                (ignore-errors (image-flush image t))))
            talktype--status-icons)
   (clrhash talktype--status-icons)
+  (clrhash talktype--status-matrices)
   (force-mode-line-update t))
+
+(defun talktype--status-theme-changed (&rest _theme)
+  "Forget the logos' images after a theme change, to draw them anew.
+On `enable-theme-functions' and `disable-theme-functions' while
+`talktype-mode' is on."
+  (talktype-reload-icons))
 
 ;;;###autoload
 (defun talktype-fetch-icons ()
@@ -1316,6 +1460,8 @@ A directory made since, or a watch that died, is watched again."
             (let ((pipe (get-buffer-process b)))
               (when pipe (delete-process pipe)))
             (kill-buffer b))))))
+  (dolist (hook '(enable-theme-functions disable-theme-functions))
+    (remove-hook hook #'talktype--status-theme-changed))
   (talktype--global-remove talktype--status-element)
   (force-mode-line-update t))
 
@@ -1326,6 +1472,10 @@ A directory made since, or a watch that died, is watched again."
 above 0, not %S" talktype-status-interval))
   (setq talktype--status-reported nil)
   (talktype--global-add talktype--status-element)
+  ;; Emacs 29 and later: a theme switch draws the logos anew.
+  (dolist (hook '(enable-theme-functions disable-theme-functions))
+    (when (boundp hook)
+      (add-hook hook #'talktype--status-theme-changed)))
   (talktype--status-watch-start)
   (setq talktype--status-timer
         (run-with-timer talktype-status-interval talktype-status-interval
