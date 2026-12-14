@@ -57,6 +57,7 @@ from talktype import emacssocket
 from talktype import emacstext
 from talktype import engines
 from talktype import gemini
+from talktype import gladia
 from talktype import language as languages
 from talktype import mistral_realtime
 from talktype import modifiers
@@ -592,12 +593,12 @@ Examples:
         default=trans.get("stream_engine", "whisper"),
         help="Engine for streaming (default: whisper). parakeet, nemotron, openai-realtime, "
              "mistral-realtime, deepgram-realtime, elevenlabs-realtime, gemini-realtime and "
-             "speechmatics-realtime and soniox-realtime need their extras; "
+             "speechmatics-realtime, soniox-realtime and gladia-realtime need their extras; "
              "nemotron streams natively, each chunk decoded once; openai-realtime, "
              "mistral-realtime, deepgram-realtime, elevenlabs-realtime, gemini-realtime, "
-             "speechmatics-realtime and soniox-realtime send the audio to OpenAI's Realtime "
-             "API, Mistral's Voxtral Realtime, Deepgram, ElevenLabs Scribe Realtime, Gemini "
-             "Transcribe Live, Speechmatics or Soniox while you speak"
+             "speechmatics-realtime, soniox-realtime and gladia-realtime send the audio to "
+             "OpenAI's Realtime API, Mistral's Voxtral Realtime, Deepgram, ElevenLabs Scribe "
+             "Realtime, Gemini Transcribe Live, Speechmatics, Soniox or Gladia while you speak"
     )
     parser.add_argument(
         "--stream-output",
@@ -616,8 +617,8 @@ Examples:
         default=trans.get("stream_tail", True),
         help="In Emacs, show the words a whisper or parakeet pass has not settled "
              "on yet, or deepgram-realtime's interim result, elevenlabs-realtime's "
-             "or speechmatics-realtime's partial transcript or soniox-realtime's "
-             "provisional words, dimmed after the settled "
+             "or speechmatics-realtime's or gladia-realtime's partial transcript or "
+             "soniox-realtime's provisional words, dimmed after the settled "
              "text, rewritten every pass (default: on)"
     )
     parser.add_argument(
@@ -837,6 +838,25 @@ Examples:
         help=f"WebSocket URL for --stream-engine soniox-realtime (default: {soniox.DEFAULT_URL})"
     )
     parser.add_argument(
+        "--gladia-realtime-model",
+        default=(
+            gladia.DEFAULT_MODEL
+            if trans.get("gladia_realtime_model") is None
+            else trans.get("gladia_realtime_model")
+        ),
+        help=f"Model for --stream-engine gladia-realtime (default: {gladia.DEFAULT_MODEL})"
+    )
+    parser.add_argument(
+        "--gladia-realtime-url",
+        default=(
+            gladia.DEFAULT_URL
+            if trans.get("gladia_realtime_url") is None
+            else trans.get("gladia_realtime_url")
+        ),
+        help="https URL of the init request for --stream-engine gladia-realtime, which "
+             f"answers with the WebSocket URL (default: {gladia.DEFAULT_URL})"
+    )
+    parser.add_argument(
         "--gemini-realtime-model",
         default=(
             gemini.DEFAULT_MODEL
@@ -868,8 +888,8 @@ Examples:
         action=argparse.BooleanOptionalAction,
         default=trans.get("type_interim"),
         help="For the cloud stream engines with interim results (deepgram-realtime, "
-             "elevenlabs-realtime, gemini-realtime, speechmatics-realtime, soniox-realtime) "
-             "outside Emacs: type the interim words "
+             "elevenlabs-realtime, gemini-realtime, speechmatics-realtime, soniox-realtime, "
+             "gladia-realtime) outside Emacs: type the interim words "
              "that two interim results agree on before the final text arrives; typed words "
              "are never corrected (default: off; for gemini-realtime "
              "--gemini-type-interim when unset)"
@@ -970,6 +990,7 @@ Examples:
         "gemini_realtime_model", "gemini_realtime_url",
         "speechmatics_realtime_model", "speechmatics_realtime_url",
         "soniox_realtime_model", "soniox_realtime_url",
+        "gladia_realtime_model", "gladia_realtime_url",
     ):
         value = getattr(args, key)
         if not (isinstance(value, str) and value.strip()):
@@ -989,17 +1010,22 @@ Examples:
         "gemini-realtime": "gemini_realtime_url",
         "speechmatics-realtime": "speechmatics_realtime_url",
         "soniox-realtime": "soniox_realtime_url",
+        "gladia-realtime": "gladia_realtime_url",
     }
     if args.stream_engine in url_key:
         key = url_key[args.stream_engine]
         url = getattr(args, key)
+        # Gladia's key goes with an HTTP request: https, or http to this machine.
+        schemes = ("https", "http") if args.stream_engine == "gladia-realtime" else ("wss", "ws")
         try:
             parts = urllib.parse.urlsplit(url)
-            safe = safe_for_key(url) and parts.scheme in ("wss", "ws") and bool(parts.hostname)
+            safe = safe_for_key(url) and parts.scheme in schemes and bool(parts.hostname)
         except ValueError:
             safe = False
         if not safe:
             # The key goes with the connection: wss, or ws to this machine.
+            if schemes[0] == "https":
+                parser.error(f"transcription.{key} must be an https:// URL (http:// only to this machine)")
             parser.error(f"transcription.{key} must be a wss:// URL (ws:// only to this machine)")
     # Checked only when used, like the URL: a profile with another engine
     # must not fail on it.
@@ -1829,6 +1855,7 @@ def start_recording():
             "gemini-realtime": GeminiRealtimeSession,
             "speechmatics-realtime": SpeechmaticsRealtimeSession,
             "soniox-realtime": SonioxRealtimeSession,
+            "gladia-realtime": GladiaRealtimeSession,
         }.get(config.stream_engine, StreamingSession)()
     beep_start()
     set_terminal_title("🎤 RECORDING...")
@@ -2312,6 +2339,18 @@ def soniox_vocabulary_line(terms: list[str]) -> str:
     return f"Realtime vocabulary: {sent} terms as context terms{rest}"
 
 
+def gladia_vocabulary_line(terms: list[str]) -> str:
+    """The start-up line for text.api_vocabulary with Gladia: the terms
+    sent as custom_vocabulary."""
+    if not terms:
+        return "Realtime vocabulary: none sent, text.vocabulary is empty"
+    sent = len(gladia.terms_that_fit(terms))
+    if not sent:
+        return "Realtime vocabulary: none sent, the terms are too long"
+    rest = f"; the other {len(terms) - sent} don't fit" if sent < len(terms) else ""
+    return f"Realtime vocabulary: {sent} terms as custom_vocabulary{rest}"
+
+
 def wav_seconds(wav_buffer: io.BytesIO) -> float:
     """The length of the WAV in `wav_buffer`, 0 if it doesn't read as one."""
     position = wav_buffer.tell()
@@ -2345,6 +2384,8 @@ def stream_entry() -> capabilities.Capability:
         "speechmatics_realtime_model",
         "soniox_realtime_url",
         "soniox_realtime_model",
+        "gladia_realtime_url",
+        "gladia_realtime_model",
     )
     settings = {key: getattr(config, key, None) for key in keys}
     return capabilities.entry(config.stream_engine, settings)
@@ -4804,6 +4845,102 @@ class SonioxRealtimeSession(DeepgramRealtimeSession):
                 api_key.forget()  # 401: read the key again next time
 
 
+GLADIA_INIT_S = 10.0  # the init request's timeout
+
+
+class GladiaRealtimeSession(DeepgramRealtimeSession):
+    """Types what Gladia transcribes while you speak (#216).
+
+    DeepgramRealtimeSession (the partial utterance as the Emacs tail, typed
+    ahead with type_interim) with Gladia's protocol: an HTTP request first
+    (`POST /v2/live`, the key as `x-gladia-key`, the settings and the
+    vocabulary in the body) that answers with a WebSocket URL carrying a
+    temporary token; the audio as binary frames over it; `stop_recording`
+    at the stop, answered by the last finals, `post_final_transcript` and a
+    clean close. Final utterances are typed, each ending a turn
+    (gladia.Transcript). The key goes only in the init request's header;
+    the token in the WebSocket URL is cut from every text like the key.
+    """
+
+    ENGINE = "gladia-realtime"
+    RATE = gladia.RATE
+
+    def _url(self) -> str:
+        return config.gladia_realtime_url
+
+    _secret: str | tuple = ""  # the key, then the WebSocket URL's token
+
+    def _init(self, url: str, key: str) -> str:
+        """POST the init request; the WebSocket URL of its answer."""
+        body = gladia.init_body(config.gladia_realtime_model, config.language, self._prompt())
+        try:
+            response = requests.post(
+                url, json=body, headers=gladia.headers(key), timeout=GLADIA_INIT_S, allow_redirects=False
+            )
+        except requests.RequestException as e:
+            raise realtime.RealtimeError(
+                f"could not reach {redacted(url)}: {type(e).__name__}"
+            ) from None
+        if response.status_code >= 300:
+            status = response.status_code
+            why = gladia.error_message(response.text)
+            raise realtime.RealtimeError(
+                f"{redacted(url)} answered HTTP {status}" + (f": {why}" if why else ""),
+                refused=status in gladia.REFUSED,
+            )
+        try:
+            return gladia.websocket_url(response.json())
+        except ValueError as e:
+            raise realtime.RealtimeError(f"{redacted(url)}: {e}") from None
+
+    def _connect(self, url: str, key: str):
+        self._secret = key  # cut from every failure text, whatever its form
+        self._transcript.secret = key
+        ws_url = self._init(url, key)
+        self._secret = (key, *gladia.token_values(ws_url))
+        self._transcript.secret = self._secret
+        if self._closing:  # finish() gave up while the init request ran
+            raise realtime.RealtimeError("stopped before connecting")
+        return realtime.connect(ws_url, key, in_url=True)
+
+    def _fail(self, reason: str):
+        # A server error may echo the key or the token: never in the log,
+        # the status line or the failure text.
+        super()._fail(gladia.scrub(reason, self._secret))
+
+    def _new_transcript(self):
+        return gladia.Transcript(log=log_stream_safely)
+
+    def _setup(self) -> None:
+        return None  # everything went with the init request
+
+    def _is_interim(self, event: dict) -> bool:
+        data = event.get("data")
+        return event.get("type") == "transcript" and isinstance(data, dict) and data.get("is_final") is not True
+
+    def _appends(self, pcm: bytes) -> list[bytes]:
+        return gladia.chunks(pcm)
+
+    def _last(self) -> dict:
+        return gladia.end()
+
+    def _closed_complete(self) -> bool:
+        # A clean close after stop_recording: post-processing is done.
+        self._transcript.close()
+        self._changed.notify_all()
+        return self._transcript.done()
+
+    def _prompt(self) -> list[str]:
+        """The vocabulary as custom_vocabulary, with text.api_vocabulary."""
+        return gladia.terms_that_fit(api_vocabulary_terms())
+
+    def _handle(self, event: dict):
+        with self._changed:
+            super()._handle(event)
+            if self._transcript.refused:
+                api_key.forget()  # 401/403: read the key again next time
+
+
 GEMINI_SETUP_S = 10.0  # from the setup message to setupComplete
 # After the end of the stream, a final piece may be followed by its turn's
 # end; this long we wait for it, and this long for any answer at all when
@@ -6062,6 +6199,8 @@ def print_banner(engine_warning: str | None = None):
             )
         elif realtime_streams and config.stream_engine == "soniox-realtime":
             print(soniox_vocabulary_line(api_vocabulary_terms()))
+        elif realtime_streams and config.stream_engine == "gladia-realtime":
+            print(gladia_vocabulary_line(api_vocabulary_terms()))
         elif realtime_streams:
             print(realtime_vocabulary_line(api_vocabulary_terms()))
         if uses_api_after_stop():
@@ -6120,6 +6259,11 @@ def print_banner(engine_warning: str | None = None):
         print(
             f"Streaming: types while you speak (soniox-realtime, {config.soniox_realtime_model} "
             f"at {redacted(config.soniox_realtime_url)})"
+        )
+    elif config.stream and config.stream_engine == "gladia-realtime":
+        print(
+            f"Streaming: types while you speak (gladia-realtime, {config.gladia_realtime_model} "
+            f"at {redacted(config.gladia_realtime_url)})"
         )
     elif config.stream:
         print(f"Streaming: types while you speak, every {config.stream_interval:g} s ({config.stream_engine})")

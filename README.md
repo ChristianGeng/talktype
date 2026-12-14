@@ -43,7 +43,7 @@ Built for developers who want:
 - **Streaming**: optionally type while you speak (Whisper, Parakeet,
   Nemotron, or from the cloud: OpenAI Realtime, Mistral Voxtral Realtime,
   Deepgram Nova-3, ElevenLabs Scribe Realtime, Gemini Transcribe Live,
-  Speechmatics, Soniox)
+  Speechmatics, Soniox, Gladia)
 - **Works everywhere**: browsers, IDEs, terminals, and kitty directly
 - **Cross-platform**: Linux, Windows, macOS
 - **Local models**: faster-whisper, Parakeet and Nemotron run on your machine
@@ -84,7 +84,7 @@ Optional engines for streaming (see [Streaming](#streaming-type-while-you-speak)
 ```bash
 uv tool install --force 'talktype[local,parakeet] @ git+https://github.com/ChristianGeng/talktype'
 uv tool install --force 'talktype[local,nemotron] @ git+https://github.com/ChristianGeng/talktype'
-uv tool install --force 'talktype[realtime] @ git+https://github.com/ChristianGeng/talktype'   # OpenAI, Mistral, Deepgram, ElevenLabs, Gemini, Speechmatics or Soniox, no local model
+uv tool install --force 'talktype[realtime] @ git+https://github.com/ChristianGeng/talktype'   # OpenAI, Mistral, Deepgram, ElevenLabs, Gemini, Speechmatics, Soniox or Gladia, no local model
 ```
 
 The `nemotron` extra needs Python 3.11 or newer (onnxruntime-genai has no
@@ -640,10 +640,10 @@ transcription:
   # cpu_threads: 8         # default: min(8, CPU count); local model
 
   streaming: false         # true: type while you speak (mode local)
-  stream_engine: whisper   # whisper | parakeet | nemotron | openai-realtime | mistral-realtime | deepgram-realtime | elevenlabs-realtime | gemini-realtime | speechmatics-realtime | soniox-realtime
+  stream_engine: whisper   # whisper | parakeet | nemotron | openai-realtime | mistral-realtime | deepgram-realtime | elevenlabs-realtime | gemini-realtime | speechmatics-realtime | soniox-realtime | gladia-realtime
   # final_engine: whisper  # engine after you stop (or api); default: the streaming engine
   stream_interval: 1.0     # seconds between passes (whisper, parakeet)
-  stream_tail: true        # Emacs: show unsettled words dimmed (whisper, parakeet, deepgram-realtime, elevenlabs-realtime, gemini-realtime, speechmatics-realtime, soniox-realtime)
+  stream_tail: true        # Emacs: show unsettled words dimmed (whisper, parakeet, deepgram-realtime, elevenlabs-realtime, gemini-realtime, speechmatics-realtime, soniox-realtime, gladia-realtime)
   parakeet_model: nemo-parakeet-tdt-0.6b-v3
   nemotron_model: onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4
   nemotron_threads: 4
@@ -664,8 +664,10 @@ transcription:
   speechmatics_max_delay: 1.0   # speechmatics-realtime: seconds a final may lag, 0.7 to 4
   soniox_realtime_model: stt-rt-v6   # soniox-realtime; see Soniox
   soniox_realtime_url: wss://stt-rt.soniox.com/transcribe-websocket
+  gladia_realtime_model: solaria-1   # gladia-realtime; see Gladia
+  gladia_realtime_url: https://api.gladia.io/v2/live   # the init request, which answers with the WebSocket URL
   gemini_type_interim: false   # older name of type_interim, for gemini-realtime only; type_interim wins when set
-  type_interim: false   # deepgram-, elevenlabs-, gemini-, speechmatics-, soniox-realtime outside Emacs: type the interim words two results agree on (never corrected)
+  type_interim: false   # deepgram-, elevenlabs-, gemini-, speechmatics-, soniox-, gladia-realtime outside Emacs: type the interim words two results agree on (never corrected)
 
   stream_output: auto      # auto | emacs | kitty | type | paste
   kitty_socket: unix:@kitty   # may contain {kitty_pid}
@@ -760,7 +762,7 @@ Balances
   and the summary says "your cost_per_min". The names are
   `whisper`, `parakeet`, `nemotron`, `openai-realtime`,
   `mistral-realtime`, `deepgram-realtime`, `elevenlabs-realtime`,
-  `gemini-realtime`, `speechmatics-realtime`, `soniox-realtime`, `openai-api`, `mistral-api`, `deepgram-api`,
+  `gemini-realtime`, `speechmatics-realtime`, `soniox-realtime`, `gladia-realtime`, `openai-api`, `mistral-api`, `deepgram-api`,
   `elevenlabs-api`, `speechmatics-api`, `openrouter-api`, `compatible-api` and `server-api`
   (the API is named by `api_url`'s provider):
 
@@ -958,6 +960,17 @@ transcription:
   api_key_command: gopass show -o api/soniox
 ```
 
+```yaml
+# ~/.config/talktype/profiles/api/gladia-live.yaml: Gladia while you
+# speak, retry by local Whisper (see Gladia)
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: gladia-realtime
+  final_engine: whisper
+  api_key_command: gopass show -o api/gladia
+```
+
 A profile inherits the keys it doesn't set. If `config.yaml` sets
 `api_key_env` for another provider and that variable holds a value (not
 unset or blank), it wins over the profile's `api_key_command` (see
@@ -986,6 +999,7 @@ name is then its path there without `.yaml`; profiles directly in
 │   ├── deepgram-live.yaml       → api/deepgram-live
 │   ├── elevenlabs-live.yaml     → api/elevenlabs-live
 │   ├── gemini-live.yaml         → api/gemini-live
+│   ├── gladia-live.yaml         → api/gladia-live
 │   ├── mistral-after-stop.yaml  → api/mistral-after-stop
 │   ├── mistral-live.yaml        → api/mistral-live
 │   ├── openai-after-stop.yaml   → api/openai-after-stop
@@ -1078,8 +1092,8 @@ transcription:
 retry key their `api_url`, key (`api_key_env` or `api_key_command`) and
 `api_model`. `realtime_url` is the WebSocket URL of the `stream_engine` in
 the end, also from `--stream-engine` (`realtime_url`, `mistral_realtime_url`,
-`deepgram_realtime_url`, `elevenlabs_realtime_url`, `gemini_realtime_url`, `speechmatics_realtime_url` or `soniox_realtime_url` as that engine reads
-it); a local engine ignores it.
+`deepgram_realtime_url`, `elevenlabs_realtime_url`, `gemini_realtime_url`, `speechmatics_realtime_url`, `soniox_realtime_url` or `gladia_realtime_url` as that engine reads
+it; Gladia's is the https URL of its init request); a local engine ignores it.
 
 **The rule: URL, key and model come from one place, and a provider's key
 never reaches a host the provider didn't name.**
@@ -1097,7 +1111,7 @@ never reaches a host the provider didn't name.**
    of its `realtime_url` (used as the engine's URL unless you set one) or of
    its `api_url` must be the engine's vendor host (`api.openai.com`,
    `api.mistral.ai`, `api.deepgram.com`, `api.elevenlabs.io`, `generativelanguage.googleapis.com`,
-   `eu.rt.speechmatics.com`, `stt-rt.soniox.com`), whatever the
+   `eu.rt.speechmatics.com`, `stt-rt.soniox.com`, `api.gladia.io`), whatever the
    provider is called. A `realtime_url` on a vendor's host belongs to that
    vendor's engine; on any other host, to the engine of the `api_url`'s
    vendor. Otherwise TalkType stops at start with a config error naming the
@@ -1268,6 +1282,7 @@ before it is merged.
 | Gemini Transcribe Live | `stream_engine: gemini-realtime` | phrase | cloud; local at localhost | any code; detects without one | `customVocabulary` | none | no | $0.0064 (`gemini-transcribe-live-1`); free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
 | Speechmatics Realtime | `stream_engine: speechmatics-realtime` | phrase | cloud; local at localhost | any code; `multi` without one | `additional_vocab` | `remove_disfluencies` | no | $0.0133 (`enhanced`), $0.00667 with `multi`; `standard` $0.0075, `melia-1` $0.00667, `oak-1` $0.00767; free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
 | Soniox Real-time | `stream_engine: soniox-realtime` | phrase | cloud; local at localhost | any code; detects without one | `context` terms | none | no | $0.002 (`stt-rt-v6`); free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
+| Gladia Real-time | `stream_engine: gladia-realtime` | phrase | cloud; local at localhost | any code; detects without one | `custom_vocabulary` | none | no | $0.00717 (`solaria-1`); `solaria-3` $0.00583; free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
 | OpenAI API | `api_url` at api.openai.com | after stop | cloud | any code; detects without one | `prompt` | none | yes | $0.006 (`whisper-1`); `gpt-4o-transcribe` $0.006, `gpt-4o-mini-transcribe` $0.003 | no | none |
 | Mistral API | `api_url` at api.mistral.ai | after stop | cloud | any code; detects without one | `context_bias` | none | no | by model: `voxtral-mini-transcribe-3` $0.0035, `voxtral-small-transcribe-3` $0.004 | no | none |
 | Deepgram API | `api_url` at api.deepgram.com | after stop | cloud | any code; `multi` without one | `keyterm` | `filler_words=false` | no | $0.0043 (`nova-3`), $0.0052 with `multi` | yes | none |
@@ -1301,13 +1316,15 @@ How it feels, measured in 2026-12 on short dictations:
   Emacs the interim hypothesis shows as the dimmed tail (not measured yet).
 - **Soniox** types final words as Soniox settles them, while you speak; in
   Emacs the provisional words show as the dimmed tail (not measured yet).
+- **Gladia** types each final utterance, after 0.3 s of silence; in Emacs
+  the partial utterance shows as the dimmed tail (not measured yet).
 - **Whisper and Parakeet** trail your speech by a few seconds on a CPU
   (numbers in [Parakeet](#parakeet)).
 - **An API after you stop** answers in about 1-3 s.
 
 In short: Nemotron for private and fast, Parakeet or Whisper for
 corrected text that stays local, Mistral for word by word from the
-cloud, Deepgram, ElevenLabs, Gemini, Speechmatics or Soniox for final text per phrase with the tail in
+cloud, Deepgram, ElevenLabs, Gemini, Speechmatics, Soniox or Gladia for final text per phrase with the tail in
 Emacs (ElevenLabs' free plan for non-commercial use), an API
 after you stop for the most accurate text at the cost of waiting.
 
@@ -1339,7 +1356,7 @@ for example
 An engine whose extra is there but fails to load (a dependency missing
 after an interrupted install, or a Nemotron model that fails to download
 or is broken) falls back the same way, and so do openai-realtime,
-mistral-realtime, deepgram-realtime, elevenlabs-realtime, gemini-realtime, speechmatics-realtime and soniox-realtime without an API key. A reinstall
+mistral-realtime, deepgram-realtime, elevenlabs-realtime, gemini-realtime, speechmatics-realtime, soniox-realtime and gladia-realtime without an API key. A reinstall
 leaves the Hugging Face cache alone, so for a Nemotron model that can't
 be downloaded or loaded the warning gives no install command. A model
 that fails to load names its cache directory instead (for example
@@ -2163,6 +2180,101 @@ whole recording is kept for the retry key.
 Every recording goes to Soniox, live, while you speak. The protocol is
 written from Soniox's documentation; the connection and the error answer
 were checked live (2026-12), the transcript not yet, for want of credit.
+
+### Gladia: final utterances while you speak, a live tail in Emacs
+
+`--stream-engine gladia-realtime` sends the recording to
+[Gladia's live API](https://docs.gladia.io/chapters/live-stt/quickstart)
+(`solaria-1`, the one model the init request's reference lists) while you
+speak. Gladia answers per utterance, partial (it may change) or final
+(never revised). TalkType types only final utterances, so nothing it typed
+is rewritten, and in Emacs shows the partial one as the dimmed tail. It
+needs the `realtime` extra, and `local` for the retry by Whisper below:
+
+```bash
+uv tool install --force 'talktype[local,realtime] @ git+https://github.com/ChristianGeng/talktype'
+```
+
+```yaml
+transcription:
+  mode: local                    # mode api turns streaming off
+  streaming: true
+  stream_engine: gladia-realtime
+  gladia_realtime_model: solaria-1   # the default
+  final_engine: whisper          # the retry; see below
+  api_key_command: gopass show -o api/gladia
+  language: de                   # optional; without it Gladia detects the language
+```
+
+- **Connection.** Unlike the other cloud engines a recording starts with
+  an HTTP request: `POST https://api.gladia.io/v2/live`
+  (`gladia_realtime_url`, https, or http to this machine) with the
+  [API key](#api-key) as the `x-gladia-key` header and the settings as
+  JSON. Gladia answers with a WebSocket URL that holds a temporary token,
+  and the audio goes over it (no key header there). The same rules as the
+  other cloud engines apply: the key is never printed, read again after a
+  refusal (HTTP 401 or 403, or an error message with that status), and
+  there is a fallback to a local engine with a warning without a key or the
+  `realtime` extra. The token is cut from every message, log line and
+  status like the key, and the WebSocket URL is only used if it is `wss`
+  (or `ws` to this machine). The init request holds: raw audio
+  (`wav/pcm`, 16 bit, 16 kHz, mono, as recorded; binary messages of at
+  most a second), partial and final transcripts (and the post-processing
+  messages; speech and processing events are off), 0.3 s of silence as
+  the end of an utterance (`endpointing`, Gladia's default of 0.05 s would
+  cut at every breath), the language and, with `text.api_vocabulary`, the
+  vocabulary. When you stop, TalkType sends `{"type": "stop_recording"}`
+  and waits for the last finals and `post_final_transcript`, or the clean
+  close Gladia ends post-processing with.
+- **Language.** `transcription.language` goes as one language in
+  `language_config.languages`, its language part (`de` for `de-AT`); the
+  list of codes is Gladia's (German, `de`, is on it). Without one, or with
+  `multi` or `auto`, the list is empty and Gladia detects the language
+  (`code_switching` stays off).
+- **Vocabulary.** With `text.api_vocabulary` the terms go as
+  `realtime_processing.custom_vocabulary` (plain strings). The reference
+  names no limit, so TalkType sends at most 100 terms of 100 characters;
+  the start-up line says how many fit. `text.prompt` is not sent, and
+  Gladia has no switch for filler words, so `text.verbatim` changes
+  nothing.
+- **Text.** A final utterance is typed as it arrives, a space before it,
+  and ends a turn, so a number held back ("twenty" may become "twenty
+  two") is written then. Numbers, replacements and the vocabulary apply as
+  with the other engines. Routes, undo, history and the re-paste key work
+  as with Nemotron; line breaks in the answer become spaces.
+- **Tail.** With `stream_tail` (default on) and the emacs route, the
+  partial utterance shows as the dictation's dimmed tail.
+- **Typing partial words outside Emacs (`type_interim`, default off).** As
+  for [Deepgram](#deepgram-nova-3-final-text-with-a-live-tail-in-emacs):
+  the words the last two partial utterances agree on are typed while you
+  speak, the final writes only its words after them. Typed words are never
+  corrected; a contradicting final is aligned, nothing is lost, and the
+  recording is kept for the retry key, as it is when the stream ends with
+  typed words no final confirmed.
+- **Retry.** Gladia's pre-recorded API is an upload followed by a job, not
+  the one request TalkType sends, so it is not built: the retry goes to
+  local Whisper (`final_engine: whisper`, the `local` extra) or to the
+  `api_url` you set.
+- **Price.** From EUR 0.35 an hour on Solaria-3 (about 0.00583 a minute),
+  EUR 0.43 on Solaria-1, the model TalkType asks for by default (0.00717 a
+  minute, as of 2026-12). The usage file counts the number as it is: the
+  page lists euros, TalkType makes no conversion. New accounts get EUR 50
+  of credit; the free hours each month ended in July 2026.
+  `talktype-usage` counts the audio sent. There is no balance query.
+
+A failed stream (no network, the key refused, an error message, the
+connection closed before the end, or the rest not through within 15 s
+after you stop) is handled as for
+[openai-realtime](#openai-realtime-streaming-from-the-cloud): the error
+beep and `STREAM FAILED` at once, the words typed so far stay, and the
+whole recording is kept for the retry key.
+
+Every recording goes to Gladia, live, while you speak. The protocol is
+written from Gladia's documentation (init request, quickstart, WebSocket
+reference and pricing page); **it has not been tested against the live
+service**: that needs a key, and the Solaria-3 model the pricing page
+names is not in the init request's reference, so `gladia_realtime_model:
+solaria-3` is untried.
 
 ### How streamed words reach the window
 
@@ -2993,7 +3105,7 @@ Sound settings.
 
 A dictation with a cloud stream engine (`openai-realtime`,
 `mistral-realtime`, `deepgram-realtime`, `elevenlabs-realtime`,
-`gemini-realtime`, `speechmatics-realtime`, `soniox-realtime`) logs one line when it finishes (also after a failure),
+`gemini-realtime`, `speechmatics-realtime`, `soniox-realtime`, `gladia-realtime`) logs one line when it finishes (also after a failure),
 in milliseconds after the record key:
 
 ```

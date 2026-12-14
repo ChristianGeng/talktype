@@ -310,6 +310,36 @@ of 2026-12). The connection and the error answer were checked live
 yet. A regional language code goes as its language part (`de` for
 `de-AT`), as a hint.
 
+### Gladia (`gladia-realtime`)
+
+Gladia's live API, `solaria-1` by default. A recording starts with an
+HTTP request that answers with a WebSocket URL (carrying a temporary
+token); Gladia then answers per utterance, partial or final, and
+TalkType types the final ones.
+
+```yaml
+# ~/.config/talktype/profiles/api/gladia-live.yaml: Gladia while you
+# speak, retry by local Whisper (see Gladia)
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: gladia-realtime
+  final_engine: whisper
+  api_key_command: gopass show -o api/gladia
+```
+
+Caveats: the key goes only as the `x-gladia-key` header of the init
+request, the token only in the WebSocket URL; neither is ever logged. The
+retry goes to local Whisper (this profile needs the `local` extra) or to
+an `api_url` you set: Gladia's pre-recorded API is an upload and a job,
+which TalkType does not build. No filler-word switch, so `text.verbatim`
+changes nothing. Real-time from EUR 0.35 an hour (Solaria-3) or EUR 0.43
+(Solaria-1, the default; the price is counted as the same number in
+dollars, no conversion), EUR 50 credit for new accounts (as of 2026-12).
+A regional language code goes as its language part (`de` for `de-AT`);
+without one Gladia detects the language. **Written from the documentation,
+not yet tested live.**
+
 ## APIs after you stop
 
 The whole recording goes to the API once you stop, in mode api (no
