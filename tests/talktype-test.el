@@ -1435,6 +1435,66 @@ stub: no test reads the user's files or asks the real systemd."
         (talktype-dispatch))
       (should (keymapp popped)))))
 
+(ert-deftest talktype-test-menu-top-level-profiles-get-a-label ()
+  (talktype-test--status
+    (talktype--status-take-listing
+     "{\"active\": \"work\", \"state\": \"link\", \"profiles\": [\"work\"],
+       \"groups\": {\"\": [\"work\"]},
+       \"language\": {\"language\": null, \"choices\": [\"en\"]}}" 0)
+    (let* ((profile (talktype-test--menu-find
+                     (cdr (talktype--status-menu)) "Profile"))
+           (labels (mapcar (lambda (i) (if (consp i) (car i) i)) (cdr profile))))
+      (should-not (member "" labels))
+      (let ((top (talktype-test--menu-find (cdr profile) "Top-level profiles")))
+        (should (equal (aref (cadr top) 0) "work"))))))
+
+(ert-deftest talktype-test-menu-language-error-ticks-nothing ()
+  (talktype-test--status
+    (talktype--status-take-listing
+     "{\"active\": null, \"state\": \"none\", \"profiles\": [],
+       \"language\": {\"language\": null, \"choices\": [\"en\"],
+                      \"error\": \"cannot read\"}}" 0)
+    (let ((items (cdr (talktype-test--menu-find
+                       (cdr (talktype--status-menu)) "Language"))))
+      (should-not (seq-some (lambda (i) (plist-get (cddr (append i nil)) :selected))
+                            items)))))
+
+(ert-deftest talktype-test-menu-language-ticks-a-regional-current ()
+  (talktype-test--status
+    (talktype--status-take-listing
+     "{\"active\": null, \"state\": \"none\", \"profiles\": [],
+       \"language\": {\"language\": \"en-GB\", \"choices\": [\"de\", \"en\"]}}" 0)
+    (let* ((items (cdr (talktype-test--menu-find
+                        (cdr (talktype--status-menu)) "Language")))
+           (names (mapcar (lambda (i) (aref i 0)) items)))
+      (should (equal names '("auto" "en-GB" "de" "en")))
+      (should (equal (seq-filter
+                      (lambda (i) (plist-get (cddr (append i nil)) :selected))
+                      items)
+                     (list (talktype-test--menu-find items "en-GB")))))))
+
+(ert-deftest talktype-test-menu-opening-reads-the-status-again ()
+  (talktype-test--status
+    (let (refreshed popped)
+      (cl-letf (((symbol-function 'talktype--status-refresh)
+                 (lambda (&rest _) (setq refreshed t)))
+                ((symbol-function 'popup-menu)
+                 (lambda (&rest args) (setq popped args))))
+        (talktype-status-menu 'event))
+      (should refreshed)
+      (should (eq (cadr popped) 'event)))))
+
+(ert-deftest talktype-test-dispatch-fallback-pops-up-at-point ()
+  (talktype-test--status
+    (let (popped)
+      (cl-letf (((symbol-function 'require)
+                 (lambda (feature &rest _) (not (eq feature 'transient))))
+                ((symbol-function 'posn-at-point) (lambda (&rest _) 'at-point))
+                ((symbol-function 'popup-menu)
+                 (lambda (_menu &optional position) (setq popped position))))
+        (talktype-dispatch))
+      (should (eq popped 'at-point)))))
+
 (ert-deftest talktype-test-dispatch-opens-the-transient ()
   (skip-unless (require 'transient nil t))
   (let (shown)

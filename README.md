@@ -2453,8 +2453,11 @@ codes, the current one ticked), **Usage and cost**, **Services** (`M-x
 daemons` if installed, where the service is started and stopped; the mode
 itself never starts or stops it), **Reload logos**, **Fetch logos** and
 **Turn off the lighter**. The menu is built from what the mode last read
-and runs no process; before the first read, Profile and Language show
-"not read yet". `M-x talktype-dispatch` offers the same actions as a
+and runs no process (opening it starts a background read, so profiles
+added since show up the next time); profiles directly in `profiles/` are
+under "Top-level profiles"; before the first read, Profile and Language
+show "not read yet", and nothing is ticked when the config can't be
+read. `M-x talktype-dispatch` offers the same actions as a
 `transient` prefix (Emacs 28 and later; without transient it pops up the
 menu at point), for example:
 

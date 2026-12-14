@@ -1319,9 +1319,12 @@ radio item.  \"none\" is always offered."
                              :style 'radio :selected (equal name active))))
              (items nil))
         (pcase-dolist (`(,folder . ,names) (alist-get 'groups listing))
-          (push (cons (if (symbolp folder) (symbol-name folder) folder)
-                      (mapcar item names))
-                items))
+          ;; The empty folder (profiles/NAME.yaml) needs a label: GTK
+          ;; draws a submenu with an empty one as a separator.
+          (let ((label (if (symbolp folder) (symbol-name folder) folder)))
+            (push (cons (if (string-empty-p label) "Top-level profiles" label)
+                        (mapcar item names))
+                  items)))
         (setq items (nreverse items))
         ;; Without groups, the flat list.
         (when (and (null items) (alist-get 'profiles listing))
@@ -1333,11 +1336,19 @@ radio item.  \"none\" is always offered."
   (if (not talktype--status-listing)
       (list ["not read yet" ignore :active nil])
     (let* ((info (alist-get 'language talktype--status-listing))
+           (unknown (alist-get 'error info))
            (current (or (alist-get 'language info) "auto")))
+      ;; An unreadable config: nothing is ticked, as the lighter shows ?.
       (mapcar (lambda (code)
                 (vector code `(talktype-set-language ,code)
-                        :style 'radio :selected (equal code current)))
-              (cons "auto" (remove "auto" (alist-get 'choices info)))))))
+                        :style 'radio
+                        :selected (and (not unknown) (equal code current))))
+              ;; The current code too, when only its base is a choice
+              ;; (en-GB with en).
+              (delete-dups
+               (append (list "auto")
+                       (and (not unknown) (stringp current) (list current))
+                       (alist-get 'choices info)))))))
 
 (defun talktype--status-menu ()
   "The lighter's menu as an `easy-menu' definition, built from the cache."
@@ -1359,6 +1370,9 @@ radio item.  \"none\" is always offered."
 (defun talktype-status-menu (event)
   "Pop up the lighter's menu at EVENT: profile, language, usage, services."
   (interactive "e")
+  ;; Read again in the background, so the next menu knows profiles
+  ;; added since: the watch ignores profile files.  Never waits.
+  (talktype--status-refresh)
   (popup-menu (talktype--menu-keymap) event))
 
 (defun talktype-mode-off ()
@@ -1390,7 +1404,8 @@ Without transient, the lighter's menu pops up at point."
                    [:description "TalkType" ,@talktype--dispatch-suffixes])
                 t))
         (funcall 'talktype--transient))
-    (popup-menu (talktype--menu-keymap))))
+    (talktype--status-refresh)
+    (popup-menu (talktype--menu-keymap) (posn-at-point))))
 
 (defun talktype-status-click ()
   "Show the user's services (`daemons'), where TalkType's is started and stopped."

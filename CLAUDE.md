@@ -849,12 +849,13 @@ In the repository root:
   functions never depend on it. `talktype-command-map` is unbound
   (`talktype-mode-map` stays empty). The lighter's mouse-1 and mouse-3
   (`talktype--status-mouse-map`) call `talktype-status-menu` (#213), a
-  popup of `talktype--status-menu` (an `easy-menu` list: Profile by
-  `groups` with the active one a ticked radio item, Language from
-  `choices` plus `auto`, Usage and cost, Services = `talktype-status-click`
-  (`daemons`), Reload / Fetch logos, Turn off), built from
+  popup of `talktype--status-menu` (an `easy-menu` list; the items are in
+  the README's [Mode line section](README.md#emacs)), built from
   `talktype--status-listing` only (never a process; "not read yet"
-  without a listing). `talktype-dispatch` is a `transient` prefix over
+  without a listing; the empty folder is "Top-level profiles", an
+  errored language listing ticks nothing). Opening it starts
+  `talktype--status-refresh`, since the watch ignores profile files.
+  `talktype-dispatch` is a `transient` prefix over
   `talktype--dispatch-suffixes`, defined on first call after
   `(require 'transient nil t)`, else the popup at point; `d` in
   `talktype-command-map`.
