@@ -1310,13 +1310,16 @@ radio item.  \"none\" is always offered."
     (if (not listing)
         (list ["not read yet" ignore :active nil])
       (let* ((state (alist-get 'state listing))
-             (active (if (member state '("none" "missing" "file"))
-                         "none"
-                       (or (alist-get 'active listing) "none")))
+             ;; "file": a regular profile.yaml, so nothing is ticked.
+             (active (cond ((equal state "file") nil)
+                           ((member state '("none" "missing")) "none")
+                           (t (or (alist-get 'active listing) "none"))))
              (item (lambda (name)
                      (vector (file-name-nondirectory name)
                              `(talktype-switch-profile ,name)
-                             :style 'radio :selected (equal name active))))
+                             :style 'radio :selected (equal name active)
+                             ;; A regular profile.yaml: `use' refuses.
+                             :active (not (equal state "file")))))
              (items nil))
         (pcase-dolist (`(,folder . ,names) (alist-get 'groups listing))
           ;; The empty folder (profiles/NAME.yaml) needs a label: GTK
@@ -1339,16 +1342,22 @@ radio item.  \"none\" is always offered."
            (unknown (alist-get 'error info))
            (current (or (alist-get 'language info) "auto")))
       ;; An unreadable config: nothing is ticked, as the lighter shows ?.
-      (mapcar (lambda (code)
-                (vector code `(talktype-set-language ,code)
-                        :style 'radio
-                        :selected (and (not unknown) (equal code current))))
-              ;; The current code too, when only its base is a choice
-              ;; (en-GB with en).
-              (delete-dups
-               (append (list "auto")
-                       (and (not unknown) (stringp current) (list current))
-                       (alist-get 'choices info)))))))
+      (append
+       (mapcar (lambda (code)
+                 (vector code `(talktype-set-language ,code)
+                         :style 'radio
+                         :selected (and (not unknown) (equal code current))))
+               ;; The current code too, when only its base is a choice
+               ;; (en-GB with en); not a stale one, which the engine
+               ;; lacks and `talktype-set-language' would refuse.
+               (delete-dups
+                (append (list "auto")
+                        (and (not unknown) (stringp current)
+                             (null (alist-get 'stale info))
+                             (list current))
+                        (alist-get 'choices info))))
+       ;; Drop the override: the profile's or config's language again.
+       (list "--" (vector "none" '(talktype-set-language "none")))))))
 
 (defun talktype--status-menu ()
   "The lighter's menu as an `easy-menu' definition, built from the cache."

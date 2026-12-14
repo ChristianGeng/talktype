@@ -1360,11 +1360,17 @@ stub: no test reads the user's files or asks the real systemd."
     (talktype--status-take-listing talktype-test--menu-listing 0)
     (let* ((menu (cdr (talktype--status-menu)))
            (language (talktype-test--menu-find menu "Language"))
-           (items (cdr language)))
-      (should (equal (mapcar (lambda (i) (aref i 0)) items) '("auto" "de" "en")))
+           (items (seq-filter #'vectorp (cdr language))))
+      (should (equal (mapcar (lambda (i) (aref i 0)) items)
+                     '("auto" "de" "en" "none")))
       (should (equal (mapcar (lambda (i) (plist-get (cddr (append i nil)) :selected))
                              items)
-                     '(nil t nil)))
+                     '(nil t nil nil)))
+      (let (called)
+        (cl-letf (((symbol-function 'talktype-set-language)
+                   (lambda (code) (setq called code))))
+          (talktype-test--menu-run (talktype-test--menu-find items "none")))
+        (should (equal called "none")))
       (let (called)
         (cl-letf (((symbol-function 'talktype-set-language)
                    (lambda (code) (setq called code))))
@@ -1464,24 +1470,71 @@ stub: no test reads the user's files or asks the real systemd."
     (talktype--status-take-listing
      "{\"active\": null, \"state\": \"none\", \"profiles\": [],
        \"language\": {\"language\": \"en-GB\", \"choices\": [\"de\", \"en\"]}}" 0)
-    (let* ((items (cdr (talktype-test--menu-find
-                        (cdr (talktype--status-menu)) "Language")))
+    (let* ((items (seq-filter #'vectorp
+                              (cdr (talktype-test--menu-find
+                                    (cdr (talktype--status-menu)) "Language"))))
            (names (mapcar (lambda (i) (aref i 0)) items)))
-      (should (equal names '("auto" "en-GB" "de" "en")))
+      (should (equal names '("auto" "en-GB" "de" "en" "none")))
       (should (equal (seq-filter
                       (lambda (i) (plist-get (cddr (append i nil)) :selected))
                       items)
                      (list (talktype-test--menu-find items "en-GB")))))))
 
+(ert-deftest talktype-test-menu-language-stale-current-not-offered ()
+  (talktype-test--status
+    (talktype--status-take-listing
+     "{\"active\": null, \"state\": \"none\", \"profiles\": [],
+       \"language\": {\"language\": \"yue\", \"choices\": [\"en\"],
+                      \"stale\": [\"Nemotron\"]}}" 0)
+    (let ((names (mapcar (lambda (i) (aref i 0))
+                         (seq-filter #'vectorp
+                                     (cdr (talktype-test--menu-find
+                                           (cdr (talktype--status-menu))
+                                           "Language"))))))
+      (should (equal names '("auto" "en" "none"))))))
+
+(ert-deftest talktype-test-menu-regular-profile-file-disables-profiles ()
+  (talktype-test--status
+    (talktype--status-take-listing
+     "{\"active\": null, \"state\": \"file\", \"profiles\": [\"work\"],
+       \"language\": {\"language\": null, \"choices\": [\"en\"]}}" 0)
+    (let ((items (seq-filter #'vectorp
+                             (cdr (talktype-test--menu-find
+                                   (cdr (talktype--status-menu)) "Profile")))))
+      (should items)
+      (dolist (i items)
+        (should-not (plist-get (cddr (append i nil)) :active))
+        (should-not (plist-get (cddr (append i nil)) :selected))))))
+
+(ert-deftest talktype-test-menu-keymap-holds-the-actions ()
+  (talktype-test--status
+    (talktype--status-take-listing talktype-test--menu-listing 0)
+    (let ((text (format "%S" (talktype--menu-keymap))))
+      (dolist (label '("Profile" "Language" "Usage and cost" "Services"
+                       "Reload logos" "Turn off the lighter"))
+        (should (string-match-p (regexp-quote label) text))))))
+
+(ert-deftest talktype-test-dispatch-defines-the-transient-on-first-use ()
+  (skip-unless (require 'transient nil t))
+  (let (shown)
+    (when (fboundp 'talktype--transient) (fmakunbound 'talktype--transient))
+    (unwind-protect
+        (cl-letf (((symbol-function 'transient-setup)
+                   (lambda (name &rest _) (setq shown name))))
+          (talktype-dispatch)
+          (should (fboundp 'talktype--transient))
+          (should (eq shown 'talktype--transient)))
+      (fmakunbound 'talktype--transient))))
+
 (ert-deftest talktype-test-menu-opening-reads-the-status-again ()
   (talktype-test--status
     (let (refreshed popped)
       (cl-letf (((symbol-function 'talktype--status-refresh)
-                 (lambda (&rest _) (setq refreshed t)))
+                 (lambda (&rest args) (setq refreshed (list args))))
                 ((symbol-function 'popup-menu)
                  (lambda (&rest args) (setq popped args))))
         (talktype-status-menu 'event))
-      (should refreshed)
+      (should (equal refreshed '(nil)))
       (should (eq (cadr popped) 'event)))))
 
 (ert-deftest talktype-test-dispatch-fallback-pops-up-at-point ()

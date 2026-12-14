@@ -2457,7 +2457,9 @@ and runs no process (opening it starts a background read, so profiles
 added since show up the next time); profiles directly in `profiles/` are
 under "Top-level profiles"; before the first read, Profile and Language
 show "not read yet", and nothing is ticked when the config can't be
-read. `M-x talktype-dispatch` offers the same actions as a
+read. Language ends with **none** (the profile's or config's language
+again) and offers no code the engine lacks; while `profile.yaml` is a
+regular file the profile entries are disabled until it is moved. `M-x talktype-dispatch` offers the same actions as a
 `transient` prefix (Emacs 28 and later; without transient it pops up the
 menu at point), for example:
 
