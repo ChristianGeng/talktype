@@ -1266,13 +1266,13 @@ before it is merged.
 | Deepgram Nova-3 | `stream_engine: deepgram-realtime` | phrase | cloud; local at localhost | any code; `multi` without one | `keyterm` | `filler_words=false` | no | $0.0048 (`nova-3`), $0.0058 with `multi`; free at localhost | yes | `realtime` (`local` too without `final_engine: api`) |
 | ElevenLabs Scribe Realtime | `stream_engine: elevenlabs-realtime` | phrase | cloud; local at localhost | any code; detects without one | `keyterms` | `no_verbatim` | no | $0.00367 (`scribe_v2_realtime`); `scribe_v3_live` $0.00367; free at localhost | yes | `realtime` (`local` too without `final_engine: api`) |
 | Gemini Transcribe Live | `stream_engine: gemini-realtime` | phrase | cloud; local at localhost | any code; detects without one | `customVocabulary` | none | no | $0.0064 (`gemini-transcribe-live-1`); free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
-| Speechmatics Realtime | `stream_engine: speechmatics-realtime` | phrase | cloud; local at localhost | any code; `multi` without one | `additional_vocab` | `remove_disfluencies` | no | $0.009 (`enhanced`), $0.0045 with `multi`; `standard` $0.005, `melia-1` $0.0045, `oak-1` $0.00517; free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
+| Speechmatics Realtime | `stream_engine: speechmatics-realtime` | phrase | cloud; local at localhost | any code; `multi` without one | `additional_vocab` | `remove_disfluencies` | no | $0.0133 (`enhanced`), $0.00667 with `multi`; `standard` $0.0075, `melia-1` $0.00667, `oak-1` $0.00767; free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
 | Soniox Real-time | `stream_engine: soniox-realtime` | phrase | cloud; local at localhost | any code; detects without one | `context` terms | none | no | $0.002 (`stt-rt-v6`); free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
 | OpenAI API | `api_url` at api.openai.com | after stop | cloud | any code; detects without one | `prompt` | none | yes | $0.006 (`whisper-1`); `gpt-4o-transcribe` $0.006, `gpt-4o-mini-transcribe` $0.003 | no | none |
 | Mistral API | `api_url` at api.mistral.ai | after stop | cloud | any code; detects without one | `context_bias` | none | no | by model: `voxtral-mini-transcribe-3` $0.0035, `voxtral-small-transcribe-3` $0.004 | no | none |
 | Deepgram API | `api_url` at api.deepgram.com | after stop | cloud | any code; `multi` without one | `keyterm` | `filler_words=false` | no | $0.0043 (`nova-3`), $0.0052 with `multi` | yes | none |
 | ElevenLabs API | `api_url` at api.elevenlabs.io | after stop | cloud | any code; detects without one | `keyterms` | `no_verbatim` | no | $0.00333 (`scribe_v2`); `scribe_v3` $0.00333 | yes | none |
-| Speechmatics API | `api_url` at eu1.asr.api.speechmatics.com | after stop | cloud | any code; detects without one | `additional_vocab` | `remove_disfluencies` | no | $0.00833 (`enhanced`); `standard` $0.005, `melia-1` $0.00267, `oak-1` $0.00333 | no | none |
+| Speechmatics API | `api_url` at eu1.asr.api.speechmatics.com | after stop | cloud | any code; detects without one | `additional_vocab` | `remove_disfluencies` | no | $0.0125 (`enhanced`); `standard` $0.0075, `melia-1` $0.004, `oak-1` $0.005 | no | none |
 | OpenRouter API | `api_url` at openrouter.ai | after stop | cloud | any code; detects without one | `prompt` | none | yes | unknown | no | none |
 | OpenAI-compatible API | `api_url` of another OpenAI-compatible API | after stop | cloud; local at localhost | any code; detects without one | `prompt` | none | yes | unknown; free at localhost | no | none |
 | Whisper API server | `api_url` of another server (`talktype.whisper_server`) | after stop | cloud; local at localhost | any code; detects without one | none | none | yes | unknown; free at localhost | no | none |
@@ -1919,9 +1919,10 @@ transcription:
   live test. TalkType then deletes the job, which Speechmatics would keep
   with the recording otherwise. This works in mode api too.
 - **Cost.** Billed per second at an hourly rate
-  ([pricing](https://www.speechmatics.com/pricing), 2026-12): real-time
-  enhanced $0.54 an hour, standard $0.30, `melia-1` $0.27; batch
-  enhanced $0.50. Speechmatics has no API for the balance, so
+  ([pricing](https://www.speechmatics.com/pricing), 2026-12-14): real-time
+  enhanced $0.80 an hour, standard $0.45, `melia-1` $0.40; batch
+  enhanced $0.75 (list rates; opting in to Speechmatics' model training
+  takes 33% off, which `cost_per_min` can set). Speechmatics has no API for the balance, so
   `talktype-usage` counts the minutes and prices them only.
 
 A failed stream (no network, the key refused, an `Error` message such as

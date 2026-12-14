@@ -431,12 +431,12 @@ def test_the_prices_by_model():
     entry = capabilities.ENTRIES["speechmatics-realtime"]
     price = capabilities.cost_per_min
     config = {"transcription": {"language": "de"}}
-    assert price(entry, config) == 0.009
-    assert price(entry, config, model="standard") == 0.005
-    assert price(entry, config, model="melia-1") == 0.0045
-    assert price(entry, {"transcription": {}}) == 0.0045  # no language: melia-1
+    assert price(entry, config) == 0.0133
+    assert price(entry, config, model="standard") == 0.0075
+    assert price(entry, config, model="melia-1") == 0.00667
+    assert price(entry, {"transcription": {}}) == 0.00667  # no language: melia-1
     api = capabilities.for_api(s.BATCH_URL)
-    assert api.name == "speechmatics-api" and price(api, config) == 0.00833
+    assert api.name == "speechmatics-api" and price(api, config) == 0.0125
 
 
 def test_the_api_is_a_hosted_provider_not_whisper():

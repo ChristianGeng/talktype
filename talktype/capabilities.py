@@ -156,7 +156,7 @@ ELEVENLABS_PRICES = "https://elevenlabs.io/pricing/api"
 ELEVENLABS_CHANGES = "https://elevenlabs.io/docs/changelog"
 GEMINI_PRICES = "https://aistudio.google.com/docs/pricing"
 GEMINI_CHANGES = "https://aistudio.google.com/docs/changelog"
-SPEECHMATICS_PRICES = "https://www.speechmatics.com/pricing"
+SPEECHMATICS_PRICES = "https://www.speechmatics.com/pricing.md"  # the page as Markdown
 SPEECHMATICS_CHANGES = "https://speechmatics.featurebase.app/en/changelog"
 SONIOX_PRICES = "https://soniox.com/pricing"
 SONIOX_CHANGES = "https://docs.soniox.com/stt/models"  # models, changelog, deprecations
@@ -169,9 +169,10 @@ OPENROUTER_DOCS = "https://openrouter.ai/docs/guides/overview/multimodal/stt"
 # (streaming at a promotional price, monolingual, multilingual for
 # `multi`); ElevenLabs' Scribe v2 Realtime and v3 Live $0.22 an hour, Scribe
 # v2 and v3 $0.20 an hour (keyterms cost extra, which these prices leave
-# out); Speechmatics' self-serve rates per hour, billed per second:
-# real-time Enhanced $0.54, Standard $0.30, Melia 1 $0.27, Oak 1 $0.31;
-# pre-recorded $0.50, $0.30, $0.16, $0.20; Soniox's real-time $0.12 an
+# out); Speechmatics' self-serve list rates per hour, billed per second,
+# without the opt-in model-training discount (33% off): real-time Enhanced
+# $0.80, Standard $0.45, Melia 1 $0.40, Oak 1 $0.46; pre-recorded $0.75,
+# $0.45, $0.24, $0.30; Soniox's real-time $0.12 an
 # hour, billed for the stream's whole duration.
 ENTRIES: dict[str, Capability] = {
     c.name: c
@@ -293,13 +294,13 @@ ENTRIES: dict[str, Capability] = {
             None,
             True,
             "multi",
-            0.009,
-            auto_cost_per_min=0.0045,
+            0.0133,
+            auto_cost_per_min=0.00667,
             model_prices={
-                "enhanced": 0.009,
-                "standard": 0.005,
-                "melia-1": 0.0045,
-                "oak-1": 0.00517,
+                "enhanced": 0.0133,
+                "standard": 0.0075,
+                "melia-1": 0.00667,
+                "oak-1": 0.00767,
             },
             default_model=speechmatics.DEFAULT_MODEL,
             model_key="speechmatics_realtime_model",
@@ -415,12 +416,12 @@ ENTRIES: dict[str, Capability] = {
             None,
             True,
             None,
-            0.00833,
+            0.0125,
             model_prices={
-                "enhanced": 0.00833,
-                "standard": 0.005,
-                "melia-1": 0.00267,
-                "oak-1": 0.00333,
+                "enhanced": 0.0125,
+                "standard": 0.0075,
+                "melia-1": 0.004,
+                "oak-1": 0.005,
             },
             default_model=speechmatics.DEFAULT_MODEL,
             model_key="api_model",
