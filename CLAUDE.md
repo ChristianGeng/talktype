@@ -716,7 +716,14 @@ In the repository root:
   process; `talktype--status-short` shortens the name by
   `talktype-status-abbreviations` (#196; the full name if the rules
   leave nothing or fail), and the tooltip, `talktype--status-help`,
-  names the whole path; `talktype--status-run` runs
+  names the whole path; in a graphical frame (`talktype--status-icons-wanted`,
+  the window drawn is selected) `talktype--status-iconify` puts each
+  abbreviation's logo over its text as a `display` image (#198), made
+  once per height in `talktype--status-icons` from the files
+  `talktype-fetch-icons` alone downloads (`talktype--icon-download`, PNG
+  or SVG by `talktype--icon-type`; `talktype--icon-write` renames into
+  place) and the only network access, never at redisplay;
+  `talktype--status-run` runs
   `talktype-profile --json` and `talktype-service-command` asynchronously,
   one each at a time (asked again while running: once more after it),
   on a `file-notify` watch of `talktype-config-directory`

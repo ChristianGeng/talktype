@@ -731,6 +731,8 @@ provider is asked."
 (declare-function file-notify-add-watch "filenotify")
 (declare-function file-notify-rm-watch "filenotify")
 (declare-function file-notify-valid-p "filenotify")
+(declare-function url-retrieve-synchronously "url")
+(defvar url-http-response-status)
 
 (defcustom talktype-service-command
   '("systemctl" "--user" "is-active" "talktype")
@@ -844,16 +846,198 @@ line calls this at every redisplay, where an error would repeat."
           (if (string-empty-p short) name short))
       (error name))))
 
-(defun talktype--status-text (&optional parts)
+(defcustom talktype-status-icons t
+  "Non-nil: show the providers' logos in the lighter of a graphical frame.
+Only logos fetched before by `talktype-fetch-icons' are shown; an
+abbreviation without one, a text terminal, or an image Emacs can't
+show keeps the text of `talktype-status-abbreviations'."
+  :type 'boolean
+  :group 'talktype)
+
+(defcustom talktype-status-icon-urls
+  '(("11L" . "https://elevenlabs.io/apple-icon.png")
+    ("DG" . "https://deepgram.com/icon.svg")
+    ("Gem" . "https://www.gstatic.com/lamda/images/gemini_sparkle_4g_512_lt_f94943af3be039176192d.png")
+    ("Mis" . "https://mistral.ai/favicon.svg")
+    ("OAI" . "https://openai.com/favicon.svg")
+    ("Nem" . "https://www.nvidia.com/content/dam/en-zz/Solutions/about-nvidia/logo-and-brand/01-nvidia-logo-vert-500x200-2c50-d@2x.png")
+    ("Pk" . "https://www.nvidia.com/content/dam/en-zz/Solutions/about-nvidia/logo-and-brand/01-nvidia-logo-vert-500x200-2c50-d@2x.png"))
+  "Where `talktype-fetch-icons' gets the logo for each abbreviation.
+An alist of (ABBREVIATION . URL): ABBREVIATION is text that
+`talktype-status-abbreviations' leaves in the lighter, URL a PNG or SVG
+image on the vendor's own site.  The logos are the vendors' marks; they
+are downloaded only when `talktype-fetch-icons' is run, never by the
+mode line."
+  :type '(alist :key-type (string :tag "Abbreviation")
+                :value-type (string :tag "URL"))
+  :group 'talktype)
+
+(defcustom talktype-icon-directory
+  (expand-file-name "talktype/icons/"
+                    (or (getenv "XDG_CACHE_HOME") "~/.cache/"))
+  "Directory where `talktype-fetch-icons' keeps the logos."
+  :type 'directory
+  :group 'talktype)
+
+(defcustom talktype-status-icon-height nil
+  "Height of a logo in the lighter in pixels; nil for the frame's line height."
+  :type '(choice (const :tag "Line height" nil) integer)
+  :group 'talktype)
+
+(defvar talktype--status-icons (make-hash-table :test #'equal)
+  "Images of the logos, made once.
+Keys are (ABBREVIATION HEIGHT DIRECTORY), values an image or `none'.
+Emptied by `talktype-fetch-icons'.")
+
+(defun talktype--icon-slug (abbreviation)
+  "The file name, without extension, of ABBREVIATION's logo."
+  (replace-regexp-in-string "[^a-z0-9]+" "-" (downcase abbreviation)))
+
+(defun talktype--icon-file (abbreviation)
+  "The cached logo of ABBREVIATION: (FILE . TYPE), or nil without one."
+  (let ((base (expand-file-name (talktype--icon-slug abbreviation)
+                                talktype-icon-directory)))
+    (seq-some (lambda (type)
+                (let ((file (concat base "." (symbol-name type))))
+                  (and (file-readable-p file) (cons file type))))
+              '(png svg))))
+
+(defun talktype--status-icon (abbreviation)
+  "The image of ABBREVIATION's logo for the selected frame, or nil.
+Made once per height and kept in `talktype--status-icons', so redisplay
+reads no file again."
+  (let* ((height (or talktype-status-icon-height (frame-char-height)))
+         (key (list abbreviation height talktype-icon-directory))
+         (image (gethash key talktype--status-icons)))
+    (unless image
+      (setq image
+            (or (condition-case nil
+                    (pcase (talktype--icon-file abbreviation)
+                      (`(,file . ,type)
+                       (and (image-type-available-p type)
+                            (create-image file type nil
+                                          :height height :ascent 'center))))
+                  (error nil))
+                'none))
+      (puthash key image talktype--status-icons))
+    (and (not (eq image 'none)) image)))
+
+(defun talktype--status-icons-wanted ()
+  "Non-nil if the lighter of the selected frame shows logos.
+The mode line evaluates its elements with the window drawn selected, so
+a text terminal of the same Emacs keeps the text."
+  (and talktype-status-icons (display-graphic-p)))
+
+(defun talktype--status-iconify (short)
+  "SHORT with each abbreviation that has a logo shown as that logo.
+The text stays underneath the image.  SHORT itself on any error: the
+mode line calls this at every redisplay."
+  (condition-case nil
+      (save-match-data
+        (let ((result (copy-sequence short))
+              (case-fold-search nil))
+          (pcase-dolist (`(,abbreviation . ,_url) talktype-status-icon-urls)
+            (when (and (stringp abbreviation) (not (string-empty-p abbreviation)))
+              (let ((image nil) (start 0))
+                (while (string-match (regexp-quote abbreviation) result start)
+                  (let ((from (match-beginning 0)) (to (match-end 0)))
+                    (unless (text-property-not-all from to 'display nil result)
+                      (when (or image (setq image (talktype--status-icon abbreviation)))
+                        (put-text-property from to 'display image result)))
+                    (setq start to))))))
+          result))
+    (error short)))
+
+(defun talktype--icon-type (data)
+  "The image type of DATA, a unibyte string: `png', `svg', or nil."
+  (cond ((string-prefix-p "\211PNG\r\n\032\n" data) 'png)
+        ((let ((head (substring data 0 (min 2048 (length data))))
+               (case-fold-search t))
+           (and (string-match-p "\\`\\(?:\357\273\277\\)?[ \t\r\n]*<\\(?:\\?xml\\|svg\\|!--\\)" head)
+                (string-match-p "<svg[ \t\r\n>]" head)
+                (not (string-match-p "<html" head))))
+         'svg)))
+
+(defvar talktype-icon-timeout 15
+  "Seconds `talktype-fetch-icons' waits for one logo.")
+
+(defun talktype--icon-download (url)
+  "Download URL: (TYPE . DATA), DATA a unibyte PNG or SVG.
+Signals an error for no answer, a status other than 200, or anything
+but a PNG or SVG (a site's HTML error page, an .ico)."
+  (let ((buffer (url-retrieve-synchronously url t t talktype-icon-timeout)))
+    (unless buffer (error "no answer"))
+    (unwind-protect
+        (with-current-buffer buffer
+          (let ((status (bound-and-true-p url-http-response-status)))
+            (unless (eql status 200) (error "HTTP %s" (or status "?"))))
+          (set-buffer-multibyte nil)
+          (goto-char (point-min))
+          (unless (re-search-forward "\r?\n\r?\n" nil t) (error "no body"))
+          (let* ((data (buffer-substring-no-properties (point) (point-max)))
+                 (type (talktype--icon-type data)))
+            (unless type (error "not a PNG or SVG image"))
+            (cons type data)))
+      (kill-buffer buffer))))
+
+(defun talktype--icon-write (abbreviation type data)
+  "Keep DATA, a TYPE image, as ABBREVIATION's logo; replaced atomically."
+  (make-directory talktype-icon-directory t)
+  (let* ((base (expand-file-name (talktype--icon-slug abbreviation)
+                                 talktype-icon-directory))
+         (target (concat base "." (symbol-name type)))
+         (temp (make-temp-file (concat base ".part") nil
+                               (concat "." (symbol-name type)))))
+    (unwind-protect
+        (progn
+          (let ((coding-system-for-write 'no-conversion))
+            (write-region data nil temp nil 'silent))
+          (rename-file temp target t))
+      (when (file-exists-p temp) (delete-file temp)))
+    (dolist (other '(png svg))
+      (let ((file (concat base "." (symbol-name other))))
+        (unless (or (eq other type) (not (file-exists-p file)))
+          (delete-file file))))
+    target))
+
+;;;###autoload
+(defun talktype-fetch-icons ()
+  "Download the providers' logos of `talktype-status-icon-urls'.
+They go into `talktype-icon-directory'; `talktype-mode' shows them in
+graphical frames.  The only place TalkType's Emacs side goes to the
+network; the echo area names what worked and what didn't."
+  (interactive)
+  (require 'url)
+  (let (fetched failed)
+    (pcase-dolist (`(,abbreviation . ,url) talktype-status-icon-urls)
+      (condition-case error
+          (pcase-let ((`(,type . ,data) (talktype--icon-download url)))
+            (talktype--icon-write abbreviation type data)
+            (push abbreviation fetched))
+        (error (push (format "%s (%s)" abbreviation (error-message-string error))
+                     failed))))
+    (clrhash talktype--status-icons)
+    (force-mode-line-update t)
+    (message "TalkType logos: %s%s"
+             (if fetched (concat "fetched " (string-join (nreverse fetched) ", "))
+               "none fetched")
+             (if failed (concat "; failed " (string-join (nreverse failed) ", ")) ""))))
+
+(defun talktype--status-text (&optional parts icons)
   "The status as the mode line shows it, from what was read last.
-PARTS is `talktype--status-parts', read if not given.  Never runs a
-process: the mode line asks for it at every redisplay."
+PARTS is `talktype--status-parts', read if not given.  ICONS non-nil
+shows the logos fetched by `talktype-fetch-icons' for the profile's
+name.  Never runs a process: the mode line asks for it at every
+redisplay."
   (pcase (or parts (talktype--status-parts))
     ('off " TT:off")
     ('nil " TT:?")
     (`(,profile ,language)
      (format " TT:%s/%s"
-             (if profile (talktype--status-short profile) "none")
+             (if profile
+                 (let ((short (talktype--status-short profile)))
+                   (if icons (talktype--status-iconify short) short))
+               "none")
              language))))
 
 (defun talktype--status-help (&optional parts)
@@ -875,7 +1059,7 @@ PARTS as for `talktype--status-text'."
 (defun talktype--status-lighter ()
   "The status for the mode line, clickable."
   (let ((parts (talktype--status-parts)))
-    (propertize (talktype--status-text parts)
+    (propertize (talktype--status-text parts (talktype--status-icons-wanted))
                 'help-echo (talktype--status-help parts)
                 'mouse-face 'mode-line-highlight
                 'local-map talktype--status-mouse-map)))

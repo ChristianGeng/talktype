@@ -2216,6 +2216,19 @@ regexp, shows the full name; without a profile the lighter says
 (setq talktype-status-abbreviations nil)
 ```
 
+In a graphical frame the lighter can show the providers' logos instead
+of `11L`, `DG`, `Gem`, `Mis`, `OAI`, `Nem` and `Pk`. The logos are the
+vendors' marks, so TalkType ships none: `M-x talktype-fetch-icons`
+downloads them once, from each vendor's own site
+(`talktype-status-icon-urls`, PNG or SVG only), into
+`talktype-icon-directory` (`~/.cache/talktype/icons/`) and names in the
+echo area which worked. It is the only command that goes to the
+network; the mode line never does. Run it again when a URL changed.
+Each logo is drawn at the line height (`talktype-status-icon-height`
+sets pixels) over the text, which a text terminal of the same Emacs
+still shows; an abbreviation without a logo stays text, and so does the
+language. `(setq talktype-status-icons nil)` keeps the text everywhere.
+
 An init file shared with machines without TalkType (a server without X,
 where only Emacs is used) turns the mode on only where TalkType is
 installed, so it shows nothing and runs nothing there:
