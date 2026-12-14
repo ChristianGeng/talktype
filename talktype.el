@@ -980,7 +980,10 @@ end, so a cut-off download is refused.  An SVG's first element, after
 an XML declaration, comments and a DOCTYPE, must be <svg>, and it must
 close with </svg>: a site's HTML error page, even with an SVG inside,
 is not taken.  An SVG using CSS variables, var(--x), is refused too:
-librsvg 2.52 draws nothing for them, as openai.com's favicon.svg showed."
+librsvg 2.52 draws nothing for them, as openai.com's favicon.svg showed.
+The check is plain text, so var( anywhere (a <desc>, a newer librsvg
+that would draw it) refuses the file as well; such a logo can still be
+put into `talktype-icon-directory' by hand."
   (let ((case-fold-search nil))
     (cond
      ((string-prefix-p "\211PNG\r\n\032\n" data)
@@ -996,8 +999,9 @@ librsvg 2.52 draws nothing for them, as openai.com's favicon.svg showed."
                             "\\|<!DOCTYPE[ \t\r\n]+svg[^>]*>\\)*"
                             "<svg[ \t\r\n/>]")))
         (and (string-match-p prolog data)
-             (not (let ((case-fold-search t))
-                    (string-match-p "\\_<var[ \t\r\n]*(" data)))
+             ;; Not \_<: that depends on the current buffer's syntax table.
+             (not (string-match-p
+                   "\\(?:\\`\\|[^[:alnum:]_-]\\)var[ \t\r\n]*(" data))
              ;; After the root only what XML allows there: space,
              ;; comments and processing instructions.
              (string-match-p (concat "</svg>"
