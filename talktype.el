@@ -995,7 +995,13 @@ is not taken."
                             "\\|<!DOCTYPE[ \t\r\n]+svg[^>]*>\\)*"
                             "<svg[ \t\r\n/>]")))
         (and (string-match-p prolog data)
-             (string-match-p "</svg>[ \t\r\n]*\\'" data)))
+             ;; After the root only what XML allows there: space,
+             ;; comments and processing instructions.
+             (string-match-p (concat "</svg>"
+                                     "\\(?:[ \t\r\n]+"
+                                     "\\|<!--\\(?:[^-]\\|-[^-]\\)*-->"
+                                     "\\|<\\?[^>]*\\?>\\)*\\'")
+                             data)))
       'svg))))
 
 (defvar talktype-icon-timeout 15

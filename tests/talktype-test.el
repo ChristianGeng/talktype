@@ -1758,6 +1758,14 @@ batch Emacs shows none; `created' counts `create-image' calls."
   ;; Only a comment that names <svg>, and an SVG cut off.
   (should-not (talktype--icon-type "<!-- <svg> -->"))
   (should-not (talktype--icon-type "<svg><path d=\"M0 0"))
+  ;; After the root XML allows comments and processing instructions,
+  ;; nothing else (Devin on #199).
+  (should (eq (talktype--icon-type
+               "<svg><path d=\"M0 0h1\"/></svg>\n<!-- License: CC-BY -->\n<?pi x?>\n")
+              'svg))
+  (should-not (talktype--icon-type "<svg></svg><g/>"))
+  (should-not (talktype--icon-type "<svg></svg><!-- open"))
+  (should-not (talktype--icon-type "<svg><path d=\"M0 0\"/><!-- </svg> -->"))
   (should-not (talktype--icon-type "\0\0\1\0\1\0"))
   (should-not (talktype--icon-type ""))
   ;; A PNG: its signature alone, one cut off before IEND, no IHDR first.
