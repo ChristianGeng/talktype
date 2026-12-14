@@ -859,7 +859,7 @@ show keeps the text of `talktype-status-abbreviations'."
     ("DG" . "https://deepgram.com/icon.svg")
     ("Gem" . "https://www.gstatic.com/lamda/images/gemini_sparkle_4g_512_lt_f94943af3be039176192d.png")
     ("Mis" . "https://mistral.ai/favicon.svg")
-    ("OAI" . "https://openai.com/favicon.svg")
+    ("OAI" . "https://openai.com/apple-icon.png")
     ("Nem" . "https://www.nvidia.com/content/dam/en-zz/Solutions/about-nvidia/logo-and-brand/01-nvidia-logo-vert-500x200-2c50-d@2x.png")
     ("Pk" . "https://www.nvidia.com/content/dam/en-zz/Solutions/about-nvidia/logo-and-brand/01-nvidia-logo-vert-500x200-2c50-d@2x.png"))
   "Where `talktype-fetch-icons' gets the logo for each abbreviation.
@@ -979,7 +979,11 @@ A PNG needs its signature, an IHDR chunk first and an IEND chunk at the
 end, so a cut-off download is refused.  An SVG's first element, after
 an XML declaration, comments and a DOCTYPE, must be <svg>, and it must
 close with </svg>: a site's HTML error page, even with an SVG inside,
-is not taken."
+is not taken.  An SVG using CSS variables, var(--x), is refused too:
+librsvg 2.52 draws nothing for them, as openai.com's favicon.svg showed.
+The check is plain text, so var( anywhere (a <desc>, a newer librsvg
+that would draw it) refuses the file as well; such a logo can still be
+put into `talktype-icon-directory' by hand."
   (let ((case-fold-search nil))
     (cond
      ((string-prefix-p "\211PNG\r\n\032\n" data)
@@ -995,6 +999,9 @@ is not taken."
                             "\\|<!DOCTYPE[ \t\r\n]+svg[^>]*>\\)*"
                             "<svg[ \t\r\n/>]")))
         (and (string-match-p prolog data)
+             ;; Not \_<: that depends on the current buffer's syntax table.
+             (not (string-match-p
+                   "\\(?:\\`\\|[^[:alnum:]_-]\\)var[ \t\r\n]*(" data))
              ;; After the root only what XML allows there: space,
              ;; comments and processing instructions.
              (string-match-p (concat "</svg>"

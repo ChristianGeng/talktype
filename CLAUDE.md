@@ -724,7 +724,8 @@ In the repository root:
   by hand: `talktype-reload-icons`, which also `image-flush`es) from the
   files `talktype-fetch-icons` alone downloads, the only network access,
   never at redisplay (`talktype--icon-download`: https only, each URL
-  once, a whole PNG or SVG by `talktype--icon-type`;
+  once, a whole PNG or SVG by `talktype--icon-type`, no SVG with
+  `var(`: librsvg draws it empty;
   `talktype--icon-write` renames into place, file names by
   `talktype--icon-slug`);
   `talktype--status-run` runs

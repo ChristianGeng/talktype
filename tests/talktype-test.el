@@ -1740,6 +1740,62 @@ batch Emacs shows none; `created' counts `create-image' calls."
         (end-of-file nil)))
     (should (= (length found) (length wanted)))))
 
+(ert-deftest talktype-test-icon-type-refuses-css-variables ()
+  "librsvg (2.52) draws nothing for a fill of var(--x): openai.com's
+favicon.svg came out empty.  Such an SVG is refused, so the fetch says so."
+  (should-not (talktype--icon-type
+               (concat "<svg><style>:root { --fill: #000; }</style>"
+                       "<path fill=\"var(--fill)\" d=\"M0 0h1\"/></svg>")))
+  (should-not (talktype--icon-type
+               "<svg><path style=\"fill: VAR( --x )\" d=\"M0 0h1\"/></svg>"))
+  ;; In a <style> block, the form openai.com's favicon.svg had.
+  (should-not (talktype--icon-type
+               "<svg><style>path { fill:var(--x); }</style><path d=\"M0 0h1\"/></svg>"))
+  ;; The same under a syntax table where : and ( are word characters.
+  (with-temp-buffer
+    (let ((table (make-syntax-table)))
+      (modify-syntax-entry ?: "w" table)
+      (modify-syntax-entry ?\( "w" table)
+      (set-syntax-table table)
+      (should-not (talktype--icon-type
+                   "<svg><path style=\"fill:var(--x)\" d=\"M0 0h1\"/></svg>"))))
+  ;; A name containing var, and fixed colours, are fine.
+  (should (eq (talktype--icon-type
+               "<svg><path id=\"variant\" fill=\"#000\" d=\"M0 0h1\"/></svg>")
+              'svg)))
+
+(ert-deftest talktype-test-default-icon-urls-are-https-png-or-svg ()
+  "Every default logo URL is https; OpenAI's is the PNG, not favicon.svg,
+which needs CSS variables."
+  (dolist (entry (default-value 'talktype-status-icon-urls))
+    (should (string-prefix-p "https://" (cdr entry)))
+    (should (string-match-p "\\.\\(?:png\\|svg\\)\\'" (cdr entry))))
+  (should (equal (alist-get "OAI" (default-value 'talktype-status-icon-urls)
+                            nil nil #'equal)
+                 "https://openai.com/apple-icon.png")))
+
+(ert-deftest talktype-test-fetch-icons-reports-an-svg-with-css-variables ()
+  "A downloaded SVG using var( is reported as failed and not written."
+  ;; Loaded first, or the first call would autoload url.el over the stub.
+  (require 'url)
+  (talktype-test--icons nil
+    (let ((talktype-status-icon-urls '(("Mis" . "https://mis.example/favicon.svg")))
+          (shown nil))
+      (cl-letf (((symbol-function 'url-retrieve-synchronously)
+                 (lambda (&rest _)
+                   (let ((buffer (generate-new-buffer " *talktype-test-http*")))
+                     (with-current-buffer buffer
+                       (setq-local url-http-response-status 200)
+                       (insert "HTTP/1.1 200 OK\r\nContent-Type: image/svg+xml\r\n\r\n"
+                               "<svg><path fill=\"var(--x)\" d=\"M0 0h1\"/></svg>"))
+                     buffer)))
+                ((symbol-function 'message)
+                 (lambda (format &rest args) (setq shown (apply #'format format args)))))
+        (talktype-fetch-icons))
+      (should (equal shown
+                     "TalkType logos: none fetched; failed Mis (not a PNG or SVG image)"))
+      (should-not (directory-files talktype-icon-directory nil "\\`Mis\\.")))))
+
 (ert-deftest talktype-test-icon-type-takes-only-png-and-svg ()
   (should (eq (talktype--icon-type talktype-test--png) 'png))
   (should (eq (talktype--icon-type "<svg xmlns=\"x\"></svg>") 'svg))
