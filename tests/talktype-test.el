@@ -1080,6 +1080,83 @@ Return the messages it showed, once the process has ended."
     (should-error (talktype-usage) :type 'user-error)
     (should (= (length (buffer-list)) before))))
 
+(defun talktype-test--usage-buffer (text no-balance)
+  "Make the usage buffer with TEXT as `talktype-usage' left it."
+  (with-current-buffer (get-buffer-create "*TalkType usage*")
+    (let ((inhibit-read-only t))
+      (erase-buffer)
+      (insert text))
+    (special-mode)
+    (setq talktype--usage-no-balance no-balance
+          revert-buffer-function #'talktype--usage-revert)
+    (current-buffer)))
+
+(ert-deftest talktype-test-usage-g-runs-the-command-again ()
+  (let ((talktype-usage-command "my-usage")
+        (runs nil))
+    (with-current-buffer (talktype-test--usage-buffer "old\n" t)
+      (cl-letf (((symbol-function 'make-process)
+                 (lambda (&rest plist) (push plist runs) nil))
+                ((symbol-function 'message) #'ignore))
+        (revert-buffer)
+        (should (equal (plist-get (car runs) :command)
+                       '("my-usage" "--no-balance")))
+        (should talktype--usage-refreshing)
+        (should (equal (buffer-string) "old\n"))
+        ;; A second g while one runs starts nothing.
+        (revert-buffer)
+        (should (= (length runs) 1))
+        (kill-buffer (plist-get (car runs) :buffer))))
+    (kill-buffer "*TalkType usage*")))
+
+(ert-deftest talktype-test-usage-g-without-prefix-asks-the-providers ()
+  (let ((talktype-usage-command "my-usage") runs)
+    (with-current-buffer (talktype-test--usage-buffer "old\n" nil)
+      (cl-letf (((symbol-function 'make-process)
+                 (lambda (&rest plist) (push plist runs) nil))
+                ((symbol-function 'message) #'ignore))
+        (revert-buffer)
+        (should (equal (plist-get (car runs) :command) '("my-usage")))
+        (kill-buffer (plist-get (car runs) :buffer))))
+    (kill-buffer "*TalkType usage*")))
+
+(ert-deftest talktype-test-usage-g-refreshes-and-keeps-the-line ()
+  (talktype-test--usage-with-script "#!/bin/sh\nprintf 'a\\nb\\nc\\n'\n" t)
+  (with-current-buffer "*TalkType usage*"
+    (goto-char (point-min))
+    (forward-line 1)
+    (should (equal (line-number-at-pos) 2)))
+  (let* ((file (make-temp-file "talktype-usage-" nil ".sh"
+                               "#!/bin/sh\nprintf \"x $*\\ny\\n\"\n"))
+         (talktype-usage-command file)
+         process)
+    (unwind-protect
+        (with-current-buffer "*TalkType usage*"
+          (set-file-modes file #o700)
+          (cl-letf* ((make (symbol-function 'make-process))
+                     ((symbol-function 'make-process)
+                      (lambda (&rest a) (setq process (apply make a))))
+                     ((symbol-function 'display-buffer) #'ignore)
+                     ((symbol-function 'message) #'ignore))
+            (revert-buffer)
+            (should talktype--usage-refreshing)
+            (while (process-live-p process)
+              (accept-process-output process 0.1))
+            (accept-process-output nil 0.1))
+          (should (equal (buffer-string) "x --no-balance\ny\n"))
+          (should-not talktype--usage-refreshing)
+          (should (equal (line-number-at-pos) 2)))
+      (delete-file file)))
+  (kill-buffer "*TalkType usage*"))
+
+(ert-deftest talktype-test-usage-buffer-mentions-g ()
+  (talktype-test--usage-with-script "#!/bin/sh\necho hi\n")
+  (with-current-buffer "*TalkType usage*"
+    (should (string-match-p "g refreshes"
+                            (format-mode-line header-line-format nil nil
+                                              (current-buffer)))))
+  (kill-buffer "*TalkType usage*"))
+
 ;;; talktype-test.el ends here
 
 ;;; Language (#139)
