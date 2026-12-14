@@ -815,7 +815,13 @@ In the repository root:
   once, a whole PNG or SVG by `talktype--icon-type`, no SVG with
   `var(`: librsvg draws it empty;
   `talktype--icon-write` renames into place, file names by
-  `talktype--icon-slug`);
+  `talktype--icon-slug`); the logos of `talktype-status-icon-light-background`
+  (#210) go through an SVG wrapper whose feColorMatrix
+  (`talktype--status-icon-matrix`, from the drawn window's mode-line face)
+  drops the white and, on a dark mode line, lightens toward its foreground
+  (`talktype-status-icon-style` `original`: never); the cache key holds
+  the matrix, and `talktype--status-theme-changed`, on the theme hooks
+  while the mode is on, empties it;
   `talktype--status-run` runs
   `talktype-profile --json` and `talktype-service-command` asynchronously,
   one each at a time (asked again while running: once more after it),

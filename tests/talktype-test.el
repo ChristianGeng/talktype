@@ -1991,3 +1991,168 @@ which needs CSS variables."
                 ((symbol-function 'message) #'ignore))
         (talktype-fetch-icons))
       (should (file-exists-p (expand-file-name "DG.svg" talktype-icon-directory))))))
+
+;;; Logos on a white square, drawn without it (#210)
+
+(defconst talktype-test--real-png
+  (base64-decode-string
+   (concat "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8"
+           "z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="))
+  "A whole 1x1 PNG that librsvg decodes.")
+
+(defmacro talktype-test--mode-line (background foreground &rest body)
+  "Run BODY with logos for OAI (listed) and Gem (not), both real PNGs,
+under a mode line of BACKGROUND and FOREGROUND."
+  (declare (indent 2))
+  `(talktype-test--icons t
+     (dolist (name '("OAI.png" "Gem.png"))
+       (let ((coding-system-for-write 'no-conversion))
+         (write-region talktype-test--real-png nil
+                       (expand-file-name name talktype-icon-directory) nil 'silent)))
+     (let ((talktype-status-icon-style 'adapt)
+           (talktype-status-icon-light-background '("OAI" "SM")))
+       (cl-letf (((symbol-function 'face-background)
+                  (lambda (&rest _) ,background))
+                 ((symbol-function 'face-foreground)
+                  (lambda (&rest _) ,foreground)))
+         ,@body))))
+
+(defun talktype-test--logo (profile)
+  "The image the lighter shows for PROFILE's first abbreviation."
+  (get-text-property 4 'display (talktype-test--lighter-in-frame profile)))
+
+(defun talktype-test--matrix (image)
+  "The feColorMatrix values of IMAGE's SVG data, as numbers, or nil."
+  (let ((data (plist-get (cdr image) :file)))
+    (and (eq (plist-get (cdr image) :type) 'svg)
+         (string-match "values=\"\\([^\"]*\\)\"" data)
+         (mapcar #'string-to-number (split-string (match-string 1 data))))))
+
+(defun talktype-test--close (a b)
+  (and (= (length a) (length b))
+       (cl-every (lambda (x y) (< (abs (- x y)) 1e-3)) a b)))
+
+(ert-deftest talktype-test-logo-on-a-dark-mode-line-lightened-toward-the-foreground ()
+  (talktype-test--mode-line "#161a1d" "#ffcc00"
+    (let ((image (talktype-test--logo "api/openai-live")))
+      (should (eq (plist-get (cdr image) :type) 'svg))
+      (should (equal (plist-get (cdr image) :height) 16))
+      (should (eq (plist-get (cdr image) :ascent) 'center))
+      ;; fg = (1 .8 0): each RGB row r - f*(l.rgb) + f, alpha -r-g-b+3a.
+      (should (talktype-test--close
+               (talktype-test--matrix image)
+               '(0.7874 -0.7152 -0.0722 0 1
+                 -0.17008 0.42784 -0.05776 0 0.8
+                 0 0 1 0 0
+                 -1 -1 -1 3 0)))
+      (should (string-match-p
+               (regexp-quote (concat "data:image/png;base64,"
+                                     (base64-encode-string talktype-test--real-png t)))
+               (plist-get (cdr image) :file))))))
+
+(ert-deftest talktype-test-logo-on-a-light-mode-line-loses-only-the-white ()
+  ;; Lavender: light, but the white square would show on it.
+  (talktype-test--mode-line "#c8b4e6" "#000000"
+    (should (talktype-test--close
+             (talktype-test--matrix (talktype-test--logo "api/openai-live"))
+             '(1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  -1 -1 -1 3 0)))))
+
+(ert-deftest talktype-test-logo-unlisted-or-original-is-the-file ()
+  (talktype-test--mode-line "#161a1d" "#ffffff"
+    ;; Gem is not listed: the PNG itself.
+    (let ((talktype-status-abbreviations '(("gemini" . "Gem"))))
+      (let ((image (talktype-test--logo "api/gemini-live")))
+        (should (eq (plist-get (cdr image) :type) 'png))
+        (should (equal (plist-get (cdr image) :file)
+                       (expand-file-name "Gem.png" talktype-icon-directory)))))
+    (let ((talktype-status-icon-style 'original))
+      (should (eq (plist-get (cdr (talktype-test--logo "api/openai-live")) :type)
+                  'png))))
+  ;; A background Emacs can't name: as it is.
+  (talktype-test--mode-line nil "#ffffff"
+    (should (eq (plist-get (cdr (talktype-test--logo "api/openai-live")) :type) 'png)))
+  ;; A listed SVG has no pixel size to wrap: as it is.
+  (talktype-test--mode-line "#161a1d" "#ffffff"
+    (let ((talktype-status-icon-light-background '("DG")))
+      (should (eq (plist-get (cdr (talktype-test--logo "api/deepgram-live")) :type)
+                  'svg))
+      (should-not (talktype-test--matrix (talktype-test--logo "api/deepgram-live"))))))
+
+(ert-deftest talktype-test-logo-dark-without-a-foreground-lightens-toward-white ()
+  (talktype-test--mode-line "#000000" nil
+    (should (talktype-test--close
+             (seq-take (talktype-test--matrix (talktype-test--logo "api/openai-live")) 5)
+             '(0.7874 -0.7152 -0.0722 0 1)))))
+
+(ert-deftest talktype-test-mode-line-colours-read ()
+  ;; #RRGGBB exactly, though a text terminal would round it to its own.
+  (should (talktype-test--close (talktype--color-rgb "#161A1d")
+                                (list (/ 22 255.0) (/ 26 255.0) (/ 29 255.0))))
+  (should (equal (talktype--color-rgb "black") '(0.0 0.0 0.0)))
+  (dolist (none '(nil "unspecified-bg" "unspecified-fg" "no-such-colour" 42))
+    (should-not (talktype--color-rgb none))))
+
+(ert-deftest talktype-test-logo-remade-after-a-theme-change ()
+  (talktype-test--mode-line "#161a1d" "#ffffff"
+    (talktype-test--logo "api/openai-live")
+    (talktype-test--logo "api/openai-live")
+    (should (= created 1))
+    ;; Another theme: other colours, another image without any hook.
+    (cl-letf (((symbol-function 'face-background) (lambda (&rest _) "#fafafa")))
+      (should (talktype-test--close
+               (talktype-test--matrix (talktype-test--logo "api/openai-live"))
+               '(1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  -1 -1 -1 3 0))))
+    (should (= created 2))
+    ;; A theme switch empties the cache: the same colours are made again.
+    (talktype--status-theme-changed 'some-theme)
+    (talktype-test--logo "api/openai-live")
+    (should (= created 3))))
+
+(ert-deftest talktype-test-mode-follows-theme-changes ()
+  (skip-unless (boundp 'enable-theme-functions))
+  (talktype-test--status
+    (talktype-mode 1)
+    (unwind-protect
+        (progn
+          (should (memq #'talktype--status-theme-changed enable-theme-functions))
+          (should (memq #'talktype--status-theme-changed disable-theme-functions)))
+      (talktype-mode -1))
+    (should-not (memq #'talktype--status-theme-changed enable-theme-functions))
+    (should-not (memq #'talktype--status-theme-changed disable-theme-functions))))
+
+(ert-deftest talktype-test-logo-wrapper-is-valid-svg ()
+  (skip-unless (image-type-available-p 'svg))
+  (talktype-test--mode-line "#161a1d" "#bbc2cf"
+    (let* ((data (plist-get (cdr (talktype-test--logo "api/openai-live")) :file))
+           (image (create-image data 'svg t :height 16 :ascent 'center)))
+      (should (eq (car image) 'image))
+      (when (fboundp 'libxml-parse-xml-region)
+        (with-temp-buffer
+          (insert data)
+          (let ((root (libxml-parse-xml-region (point-min) (point-max))))
+            (should (eq (car root) 'svg))
+            (should (equal (cdr (assq 'width (nth 1 root))) "1")))))
+      (let ((rsvg (executable-find "rsvg-convert")))
+        (when rsvg
+          (let ((in (make-temp-file "talktype-logo" nil ".svg"))
+                (out (make-temp-file "talktype-logo" nil ".png")))
+            (unwind-protect
+                (progn
+                  (with-temp-file in (insert data))
+                  (should (eq 0 (call-process rsvg nil nil nil "-o" out in)))
+                  (should (eq (talktype--icon-type
+                               (with-temp-buffer
+                                 (set-buffer-multibyte nil)
+                                 (insert-file-contents-literally out)
+                                 (buffer-string)))
+                              'png)))
+              (delete-file in)
+              (delete-file out))))))))
+
+(ert-deftest talktype-test-light-background-logos-have-default-urls ()
+  (dolist (abbreviation (default-value 'talktype-status-icon-light-background))
+    (should (alist-get abbreviation (default-value 'talktype-status-icon-urls)
+                       nil nil #'equal)))
+  (should (equal (default-value 'talktype-status-icon-light-background)
+                 '("11L" "OAI" "SM" "Snx" "Nem" "Pk")))
+  (should (eq (default-value 'talktype-status-icon-style) 'adapt)))
