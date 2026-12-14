@@ -1141,11 +1141,16 @@ Return the messages it showed, once the process has ended."
   (should-not (fboundp 'evil-define-key*)))
 
 (ert-deftest talktype-test-usage-evil-setup-runs-when-evil-loads ()
-  (let (initial bindings (features features))
+  ;; The file was loaded before, so its hook on `evil' is already in
+  ;; `after-load-alist'; drop it (restored afterwards) to count only
+  ;; this load's.
+  (let (initial bindings (features features)
+        (after-load-alist (copy-sequence after-load-alist)))
     (cl-letf (((symbol-function 'evil-set-initial-state)
                (lambda (&rest args) (push args initial)))
               ((symbol-function 'evil-define-key*)
                (lambda (&rest args) (push args bindings))))
+      (setq after-load-alist (assq-delete-all 'evil after-load-alist))
       (load (expand-file-name "talktype.el"
                               (file-name-directory
                                (locate-library "talktype")))

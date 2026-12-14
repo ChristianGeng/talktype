@@ -709,7 +709,7 @@ nil: never."
 (defconst talktype--usage-header
   '(:eval (if talktype--usage-refreshing
               "TalkType usage: refreshing..."
-            "TalkType usage: g refreshes, q closes"))
+            "TalkType usage: g refreshes (gr in evil), q closes"))
   "The header line of `talktype--usage-buffer'.")
 
 (define-derived-mode talktype-usage-mode special-mode "TalkType-usage"
