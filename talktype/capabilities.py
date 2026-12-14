@@ -332,6 +332,7 @@ ENTRIES: dict[str, Capability] = {
             vocabulary_hint="context",
             price_url=SONIOX_PRICES,
             api_docs_url=SONIOX_CHANGES,
+            balance=balance.soniox,
         ),
         # A turn's final text typed whole when the turn ends; the open
         # turn's partial text to the Emacs tail. German is one of the 32

@@ -313,7 +313,13 @@ def fake_queries(amount=172.54, error=None):
         asked.append(("elevenlabs", key, timeout, None))
         return Credit(500, "credits", "of 10,000")
 
-    return {"deepgram": deepgram, "elevenlabs": elevenlabs}, asked
+    def soniox(key, timeout):
+        asked.append(("soniox", key, timeout, None))
+        if error:
+            raise BalanceError(f"{error} {key}")
+        return Credit(42.5, "USD")
+
+    return {"deepgram": deepgram, "elevenlabs": elevenlabs, "soniox": soniox}, asked
 
 
 @pytest.fixture
@@ -784,3 +790,100 @@ def test_settings_are_stripped():
     assert usage.settings({"usage": {"deepgram_billing_key_command": command}}) == {
         "deepgram_billing_key_command": command
     }
+
+
+# === Soniox (#221) ===
+
+
+def test_soniox_is_read_with_its_own_key(monkeypatch):
+    monkeypatch.setenv("SX_ORG", SECRET)
+    queries, asked = fake_queries()
+    assert usage.balances({"soniox_key_env": "SX_ORG"}, [], queries) == [
+        ("Soniox", "$42.50")
+    ]
+    assert asked == [("soniox", SECRET, balance.TIMEOUT_S, None)]
+
+
+def test_soniox_without_a_key_says_where_to_set_it_when_used():
+    queries, asked = fake_queries()
+    assert usage.balances({}, ["soniox"], queries) == [
+        ("Soniox", "set usage.soniox_key_command to see it")
+    ]
+    assert usage.balances({}, ["local"], queries) == []
+    assert asked == []
+
+
+def test_soniox_settings_are_checked_and_low_balance_takes_it():
+    assert usage.settings(
+        {"usage": {"soniox_key_env": "SX", "low_balance": {"soniox": 5}}}
+    ) == {"soniox_key_env": "SX", "low_balance": {"soniox": 5.0}}
+    with pytest.raises(ValueError, match="must be text"):
+        usage.settings({"usage": {"soniox_key_command": " "}})
+
+
+def test_soniox_falls_back_to_the_stream_key():
+    config = {
+        "transcription": {"stream_engine": "soniox-realtime", "api_key_env": "SX_STREAM"}
+    }
+    assert usage.settings(config) == {"soniox_key_env": "SX_STREAM"}
+    command = {
+        "transcription": {
+            "stream_engine": "soniox-realtime",
+            "api_key_command": "gopass show -o api/soniox",
+        }
+    }
+    assert usage.settings(command) == {"soniox_key_command": "gopass show -o api/soniox"}
+
+
+def test_the_org_key_wins_over_the_stream_key():
+    config = {
+        "transcription": {"stream_engine": "soniox-realtime", "api_key_env": "SX_STREAM"},
+        "usage": {"soniox_key_env": "SX_ORG"},
+    }
+    assert usage.settings(config) == {"soniox_key_env": "SX_ORG"}
+
+
+def test_another_engines_key_is_not_a_soniox_key():
+    config = {"transcription": {"stream_engine": "deepgram-realtime", "api_key_env": "DG"}}
+    assert usage.settings(config) == {}
+
+
+def test_a_local_servers_stream_key_never_goes_to_soniox():
+    config = {
+        "transcription": {
+            "stream_engine": "soniox-realtime",
+            "soniox_realtime_url": "ws://localhost:9000/transcribe",
+            "api_key_env": "LOCAL_KEY",
+        }
+    }
+    assert usage.settings(config) == {}
+    soniox_host = {
+        "transcription": {
+            **config["transcription"],
+            "soniox_realtime_url": "wss://stt-rt.soniox.com/transcribe-websocket",
+        }
+    }
+    assert usage.settings(soniox_host) == {"soniox_key_env": "LOCAL_KEY"}
+
+
+def test_the_stream_in_effect_decides_not_the_file():
+    file_config = {
+        "transcription": {"stream_engine": "soniox-realtime", "api_key_command": "pass soniox"}
+    }
+    flags = {"stream_engine": "soniox-realtime", "api_key_env": "SX_FLAG"}
+    assert usage.settings(file_config, flags) == {"soniox_key_env": "SX_FLAG"}
+    other = {"stream_engine": "deepgram-realtime", "api_key_command": "pass soniox"}
+    assert usage.settings(file_config, other) == {}
+
+
+def test_soniox_low_balance_warns_and_never_shows_the_key(monkeypatch):
+    monkeypatch.setenv("SX_ORG", SECRET)
+    queries, _ = fake_queries()
+    checked = {"soniox_key_env": "SX_ORG", "low_balance": {"soniox": 100}}
+    assert usage.low_balances(checked, queries) == [
+        "Soniox balance is low: $42.50, below usage.low_balance.soniox ($100.00)"
+    ]
+    queries, _ = fake_queries(error="down")
+    (warning,) = usage.low_balances(checked, queries)
+    assert warning.startswith("Soniox balance not read: down")
+    assert SECRET not in warning
