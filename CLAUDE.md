@@ -841,7 +841,11 @@ In the repository root:
   value unknown (` TT:?`). Turning it off cancels the timer, removes the
   watch and kills the processes with their stderr pipes, whose sentinels
   then change nothing; a failed start leaves the mode off and nothing
-  started. The emacsclient
+  started. `talktype--global-guard` (on adding and on each
+  status refresh): a `global-mode-string` starting with a symbol (EMMS's)
+  or keyword is a mode-line conditional or construct that hides what
+  follows, so the other elements are wrapped unchanged as one element
+  behind `""` and TalkType's follow. The emacsclient
   functions never depend on it. `talktype-command-map` is unbound
   (`talktype-mode-map` stays empty).
 - **`install.sh`** — Linux installer: system packages per distro

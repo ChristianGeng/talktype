@@ -482,6 +482,87 @@ Point is at the end of CONTENT."
                         (default-value 'global-mode-string)))
     (should (equal global-mode-string '("local")))))
 
+;; A list whose first element is a symbol is a conditional in a mode
+;; line: (SYMBOL THEN ELSE) shows one branch and drops the rest.  EMMS's
+;; `emms-mode-line-string' first made the lighter vanish that way.
+;; Batch Emacs renders no mode line (`format-mode-line' gives ""), so
+;; the tests pin the exact value.
+
+(defvar talktype-test--emms-string nil
+  "Stands for `emms-mode-line-string', nil while nothing plays.")
+
+(defmacro talktype-test--with-global (value &rest body)
+  "Run BODY with the default `global-mode-string' set to VALUE."
+  (declare (indent 1))
+  `(let ((saved (default-value 'global-mode-string)))
+     (unwind-protect
+         (progn (set-default 'global-mode-string (copy-tree ,value)) ,@body)
+       (set-default 'global-mode-string saved))))
+
+(ert-deftest talktype-test-global-add-wraps-a-leading-symbol ()
+  (talktype-test--with-global '(talktype-test--emms-string " A " " B " " C ")
+    (talktype--global-add talktype--status-element)
+    (should (equal (default-value 'global-mode-string)
+                   `("" (talktype-test--emms-string " A " " B " " C ")
+                     ,talktype--status-element)))))
+
+(ert-deftest talktype-test-global-guard-keeps-a-conditional ()
+  ;; Someone's deliberate (FLAG THEN ELSE) still shows one branch.
+  (talktype-test--with-global '(talktype-test--emms-string " ON " " OFF ")
+    (talktype--global-add talktype--status-element)
+    (should (equal (default-value 'global-mode-string)
+                   `("" (talktype-test--emms-string " ON " " OFF ")
+                     ,talktype--status-element)))))
+
+(ert-deftest talktype-test-global-guard-wraps-a-keyword-construct ()
+  (talktype-test--with-global '(:eval (ignore))
+    (talktype--global-add talktype--status-element)
+    (should (equal (default-value 'global-mode-string)
+                   `("" (:eval (ignore)) ,talktype--status-element)))))
+
+(ert-deftest talktype-test-global-add-wraps-an-atom-symbol ()
+  (talktype-test--with-global 'talktype-test--emms-string
+    (talktype--global-add talktype--status-element)
+    (should (equal (default-value 'global-mode-string)
+                   `("" (talktype-test--emms-string)
+                     ,talktype--status-element)))))
+
+(ert-deftest talktype-test-rec-indicator-wraps-a-leading-symbol ()
+  (let ((talktype-mode-line t))
+    (talktype-test--with-global '(talktype-test--emms-string " A " " B " " C ")
+      (talktype--mode-line-show)
+      (should (equal (default-value 'global-mode-string)
+                     `("" (talktype-test--emms-string " A " " B " " C ")
+                       ,talktype--mode-line-indicator)))
+      (talktype--mode-line-hide)
+      (should (equal (default-value 'global-mode-string)
+                     '("" (talktype-test--emms-string " A " " B " " C ")))))))
+
+(ert-deftest talktype-test-status-refresh-repairs-a-leading-symbol ()
+  ;; A symbol put in front after `talktype-mode' started.
+  (talktype-test--with-global `(talktype-test--emms-string " A " " B "
+                                ,talktype--status-element)
+    (cl-letf (((symbol-function 'talktype--status-run) #'ignore)
+              (talktype-mode t))
+      (talktype--status-refresh)
+      (should (equal (default-value 'global-mode-string)
+                     `("" (talktype-test--emms-string " A " " B ")
+                       ,talktype--status-element))))))
+
+(ert-deftest talktype-test-global-guard-leaves-other-lists-alone ()
+  (dolist (value '(nil ("" a) ((:eval (x)) "b") " s"))
+    (talktype-test--with-global value
+      (talktype--global-guard)
+      (talktype--global-guard)
+      (should (equal (default-value 'global-mode-string) value)))))
+
+(ert-deftest talktype-test-global-guard-is-idempotent ()
+  (talktype-test--with-global '(talktype-test--emms-string " A ")
+    (talktype--global-guard)
+    (talktype--global-guard)
+    (should (equal (default-value 'global-mode-string)
+                   '("" (talktype-test--emms-string " A "))))))
+
 ;; The tail: unsettled words at the end of the open dictation.
 
 (defun talktype-test--tail ()
