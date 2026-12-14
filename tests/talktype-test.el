@@ -1588,3 +1588,340 @@ stub: no test reads the user's files or asks the real systemd."
   (talktype-test--status
     (should (equal (get-text-property 1 'help-echo (talktype--status-lighter))
                    "TalkType: profile and language not read yet; mouse-1: the services"))))
+
+;;; Provider logos in the lighter (#198)
+
+(defconst talktype-test--png
+  (concat "\211PNG\r\n\032\n" "\0\0\0\rIHDR" (make-string 17 ?\0)
+          "\0\0\0\0IEND\256B`\202")
+  "A PNG as `talktype--icon-type' checks it: signature, IHDR first, IEND last.")
+
+(defmacro talktype-test--icons (graphic &rest body)
+  "Run BODY with logos for DG and OAI cached in a fresh directory.
+GRAPHIC is what `display-graphic-p' says.  Images are fake lists, since
+batch Emacs shows none; `created' counts `create-image' calls."
+  (declare (indent 1))
+  `(let* ((dir (make-temp-file "talktype-icons" t))
+          (talktype-icon-directory (file-name-as-directory dir))
+          (talktype-status-icons t)
+          (talktype-status-icon-height 16)
+          (talktype--status-icons (make-hash-table :test #'equal))
+          (created 0))
+     (ignore created)
+     (unwind-protect
+         (progn
+           (with-temp-file (expand-file-name "DG.svg" dir) (insert "<svg></svg>"))
+           (with-temp-file (expand-file-name "OAI.png" dir) (insert "png"))
+           (with-temp-file (expand-file-name "Nem.svg" dir) (insert "<svg></svg>"))
+           (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) ,graphic))
+                     ((symbol-function 'image-type-available-p) (lambda (_) t))
+                     ((symbol-function 'create-image)
+                      (lambda (file type _data-p &rest props)
+                        (setq created (1+ created))
+                        (append (list 'image :type type :file file) props))))
+             ,@body))
+       (delete-directory dir t))))
+
+(defun talktype-test--lighter-in-frame (active)
+  "The lighter, as the mode line shows it, for profile ACTIVE."
+  (let ((talktype--service-state "active")
+        (talktype--status-listing
+         `((active . ,active) (state . "link")
+           (language . ((language . "de"))))))
+    (talktype--status-lighter)))
+
+(ert-deftest talktype-test-status-icon-replaces-the-abbreviation ()
+  (talktype-test--icons t
+    (let ((lighter (talktype-test--lighter-in-frame "api/deepgram-live")))
+      ;; The text stays: a frame without images shows it.
+      (should (equal (substring-no-properties lighter) " TT:DG/de"))
+      (let ((image (get-text-property 4 'display lighter)))
+        (should (eq (car image) 'image))
+        (should (eq (plist-get (cdr image) :type) 'svg))
+        (should (equal (plist-get (cdr image) :file)
+                       (expand-file-name "DG.svg" talktype-icon-directory)))
+        (should (eq (plist-get (cdr image) :ascent) 'center))
+        (should (equal (plist-get (cdr image) :height) 16))
+        (should (eq (get-text-property 5 'display lighter) image)))
+      ;; The language and the prefix stay text, the tooltip the full path.
+      (should-not (get-text-property 1 'display lighter))
+      (should-not (get-text-property 7 'display lighter))
+      (should (equal (get-text-property 7 'help-echo lighter)
+                     "TalkType: api/deepgram-live, language de; mouse-1: the services")))))
+
+(ert-deftest talktype-test-status-icons-for-a-mixed-profile ()
+  (talktype-test--icons t
+    (let ((lighter (talktype-test--lighter-in-frame "mixed/nemotron-openai")))
+      (should (equal (substring-no-properties lighter) " TT:Nem-OAI/de"))
+      (should (eq (plist-get (cdr (get-text-property 4 'display lighter)) :type) 'svg))
+      (should-not (get-text-property 7 'display lighter))
+      (should (eq (plist-get (cdr (get-text-property 8 'display lighter)) :type) 'png)))))
+
+(ert-deftest talktype-test-status-icon-text-without-a-file ()
+  (talktype-test--icons t
+    (let ((lighter (talktype-test--lighter-in-frame "api/elevenlabs-live")))
+      (should (equal (substring-no-properties lighter) " TT:11L/de"))
+      (should-not (text-property-not-all 0 (length lighter) 'display nil lighter)))))
+
+(ert-deftest talktype-test-status-icon-text-in-a-text-terminal ()
+  (talktype-test--icons nil
+    (let ((lighter (talktype-test--lighter-in-frame "api/deepgram-live")))
+      (should (equal (substring-no-properties lighter) " TT:DG/de"))
+      (should-not (text-property-not-all 0 (length lighter) 'display nil lighter)))))
+
+(ert-deftest talktype-test-status-icons-off ()
+  (talktype-test--icons t
+    (let* ((talktype-status-icons nil)
+           (lighter (talktype-test--lighter-in-frame "api/deepgram-live")))
+      (should-not (text-property-not-all 0 (length lighter) 'display nil lighter))
+      (should (= created 0)))))
+
+(ert-deftest talktype-test-status-icon-failures-keep-the-text ()
+  (talktype-test--icons t
+    (cl-letf (((symbol-function 'create-image)
+               (lambda (&rest _) (error "Broken image"))))
+      (should-not (text-property-not-all
+                   0 9 'display nil
+                   (talktype-test--lighter-in-frame "api/deepgram-live")))))
+  (talktype-test--icons t
+    (cl-letf (((symbol-function 'image-type-available-p) (lambda (_) nil)))
+      (should-not (text-property-not-all
+                   0 9 'display nil
+                   (talktype-test--lighter-in-frame "api/deepgram-live")))))
+  (talktype-test--icons t
+    ;; A value set with setq, not Customize.
+    (dolist (urls '(not-a-list (("" . "x")) ((nil . "x")) ((42 . "x"))))
+      (let ((talktype-status-icon-urls urls))
+        (should (equal (substring-no-properties
+                        (talktype-test--lighter-in-frame "api/deepgram-live"))
+                       " TT:DG/de"))))))
+
+(ert-deftest talktype-test-status-icon-made-once ()
+  (talktype-test--icons t
+    (dotimes (_ 5) (talktype-test--lighter-in-frame "api/deepgram-live"))
+    (should (= created 1))
+    ;; No logo is remembered too: no file is looked for again.
+    (cl-letf (((symbol-function 'file-readable-p)
+               (let ((real (symbol-function 'file-readable-p)) (calls 0))
+                 (lambda (file) (setq calls (1+ calls)) (should (< calls 3))
+                   (funcall real file)))))
+      (dotimes (_ 5) (talktype-test--lighter-in-frame "api/elevenlabs-live")))
+    ;; Another height (another frame's font) is another image.
+    (let ((talktype-status-icon-height 32))
+      (talktype-test--lighter-in-frame "api/deepgram-live"))
+    (should (= created 2))))
+
+(ert-deftest talktype-test-status-never-goes-to-the-network ()
+  (talktype-test--icons t
+    (cl-letf (((symbol-function 'talktype--icon-download)
+               (lambda (&rest _) (error "Network from the mode line")))
+              ((symbol-function 'url-retrieve-synchronously)
+               (lambda (&rest _) (error "Network from the mode line"))))
+      (dolist (profile '("api/deepgram-live" "api/elevenlabs-live"
+                         "mixed/nemotron-openai" "work/custom"))
+        (talktype-test--lighter-in-frame profile))
+      (talktype--status-text)))
+  ;; Nor does their source name it: the defuns as talktype.el has them.
+  (let ((wanted '(talktype--status-lighter talktype--status-text
+                  talktype--status-short talktype--status-iconify
+                  talktype--status-icon talktype--icon-file
+                  talktype--icon-slug talktype--status-icons-wanted))
+        (found nil))
+    (with-temp-buffer
+      (insert-file-contents (locate-library "talktype.el"))
+      (condition-case nil
+          (while t
+            (let ((form (read (current-buffer))))
+              (when (and (eq (car-safe form) 'defun) (memq (nth 1 form) wanted))
+                (push (nth 1 form) found)
+                (should-not (string-match-p
+                             "(url-\\|(talktype--icon-download\\|(talktype-fetch-icons"
+                             (format "%S" (nthcdr 2 form)))))))
+        (end-of-file nil)))
+    (should (= (length found) (length wanted)))))
+
+(ert-deftest talktype-test-icon-type-takes-only-png-and-svg ()
+  (should (eq (talktype--icon-type talktype-test--png) 'png))
+  (should (eq (talktype--icon-type "<svg xmlns=\"x\"></svg>") 'svg))
+  (should (eq (talktype--icon-type
+               "<?xml version=\"1.0\"?>\n<svg width=\"1\"><g/></svg>\n") 'svg))
+  (should (eq (talktype--icon-type "\357\273\277<svg></svg>") 'svg))
+  ;; A DOCTYPE and comments before the root (review of #199).
+  (should (eq (talktype--icon-type
+               (concat "<?xml version=\"1.0\"?>\n"
+                       "<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"x.dtd\">\n"
+                       "<!-- logo --><svg><foreignObject><html/></foreignObject></svg>"))
+              'svg))
+  ;; A site's HTML error page, even with an inline SVG, and an .ico.
+  (should-not (talktype--icon-type "<!DOCTYPE html><html><svg></svg></html>"))
+  (should-not (talktype--icon-type "<!-- x --><html><svg></svg>"))
+  ;; Only a comment that names <svg>, and an SVG cut off.
+  (should-not (talktype--icon-type "<!-- <svg> -->"))
+  (should-not (talktype--icon-type "<svg><path d=\"M0 0"))
+  ;; After the root XML allows comments and processing instructions,
+  ;; nothing else (Devin on #199).
+  (should (eq (talktype--icon-type
+               "<svg><path d=\"M0 0h1\"/></svg>\n<!-- License: CC-BY -->\n<?pi x?>\n")
+              'svg))
+  (should-not (talktype--icon-type "<svg></svg><g/>"))
+  (should-not (talktype--icon-type "<svg></svg><!-- open"))
+  (should-not (talktype--icon-type "<svg><path d=\"M0 0\"/><!-- </svg> -->"))
+  (should-not (talktype--icon-type "\0\0\1\0\1\0"))
+  (should-not (talktype--icon-type ""))
+  ;; A PNG: its signature alone, one cut off before IEND, no IHDR first.
+  (should-not (talktype--icon-type "\211PNG\r\n\032\n"))
+  (should-not (talktype--icon-type
+               (substring talktype-test--png 0 (- (length talktype-test--png) 4))))
+  (should-not (talktype--icon-type
+               (concat (substring talktype-test--png 0 12) "XXXX"
+                       (substring talktype-test--png 16)))))
+
+(ert-deftest talktype-test-status-icon-only-at-a-whole-abbreviation ()
+  ;; Full names (no rules) and names that only contain an abbreviation.
+  (talktype-test--icons t
+    (let ((talktype-status-abbreviations nil))
+      (dolist (profile '("api/gemini-live" "api/DGx" "work/Misc" "work/211L"
+                         "work/xOAI" "work/Pkg"))
+        (let ((lighter (talktype-test--lighter-in-frame profile)))
+          (should-not (text-property-not-all 0 (length lighter) 'display nil lighter)))))
+    ;; Separated by anything but a letter or digit, it is one.
+    (dolist (case '(("work/my-OAI-proxy" . 7) ("api/openai-after-stop" . 4)
+                    ("work/x_DG" . 6)))
+      (let ((talktype-status-abbreviations
+             '(("-after-stop\\'" . "·stop") ("openai" . "OAI"))))
+        (should (get-text-property (cdr case) 'display
+                                   (talktype-test--lighter-in-frame (car case))))))))
+
+(ert-deftest talktype-test-status-icons-follow-the-drawn-window-frame ()
+  (talktype-test--icons t
+    (let ((asked nil))
+      (cl-letf (((symbol-function 'display-graphic-p)
+                 (lambda (&optional frame) (push frame asked) t))
+                ((symbol-function 'frame-char-height)
+                 (lambda (&optional frame) (push frame asked) 16)))
+        (let ((talktype-status-icon-height nil))
+          (talktype-test--lighter-in-frame "api/deepgram-live")))
+      (should asked)
+      (should (cl-every (lambda (frame) (eq frame (window-frame))) asked)))))
+
+(ert-deftest talktype-test-default-icon-directory ()
+  (dolist (case `((nil . ,(expand-file-name "~/.cache/talktype/icons/"))
+                  ("" . ,(expand-file-name "~/.cache/talktype/icons/"))
+                  ("/var/cache/me" . "/var/cache/me/talktype/icons/")))
+    (let ((process-environment (copy-sequence process-environment)))
+      (setenv "XDG_CACHE_HOME" (car case))
+      (should (equal (talktype--default-icon-directory) (cdr case))))))
+
+(ert-deftest talktype-test-icon-slugs-never-collide ()
+  (should (equal (talktype--icon-slug "11L") "11L"))
+  (should (equal (talktype--icon-slug "Nem") "Nem"))
+  (let ((slugs (mapcar #'talktype--icon-slug '("A-B" "a b" "a-b" "a/b" "a.b" "✦" "a%20b"))))
+    (should (equal (length (delete-dups (copy-sequence slugs))) (length slugs)))
+    (should-not (seq-some (lambda (slug) (string-match-p "[/.]" slug)) slugs))))
+
+(ert-deftest talktype-test-icon-download-refuses-plain-http ()
+  (cl-letf (((symbol-function 'url-retrieve-synchronously)
+             (lambda (&rest _) (error "Must not be asked"))))
+    (should (equal (cadr (should-error (talktype--icon-download "http://x.example/a.png")))
+                   "not an https URL"))))
+
+(ert-deftest talktype-test-fetch-icons-asks-each-url-once ()
+  (talktype-test--icons t
+    (let ((talktype-status-icon-urls
+           '(("Nem" . "https://nv.example/logo.png")
+             ("Pk" . "https://nv.example/logo.png")
+             ("Mis" . "https://mis.example/gone")
+             ("Gem" . "https://mis.example/gone")))
+          (asked nil)
+          (shown nil))
+      (cl-letf (((symbol-function 'talktype--icon-download)
+                 (lambda (url)
+                   (push url asked)
+                   (if (string-suffix-p "gone" url) (error "HTTP 404")
+                     (cons 'png talktype-test--png))))
+                ((symbol-function 'message)
+                 (lambda (format &rest args) (setq shown (apply #'format format args)))))
+        (talktype-fetch-icons))
+      (should (equal (sort asked #'string<)
+                     '("https://mis.example/gone" "https://nv.example/logo.png")))
+      (should (equal shown
+                     "TalkType logos: fetched Nem, Pk; failed Mis (HTTP 404), Gem (HTTP 404)"))
+      (should (file-exists-p (expand-file-name "Pk.png" talktype-icon-directory))))))
+
+(ert-deftest talktype-test-fetch-icons-flushes-emacs-image-cache ()
+  (talktype-test--icons t
+    (let ((talktype-status-icon-urls '(("DG" . "https://dg.example/icon.svg")))
+          (flushed nil))
+      (let ((old (get-text-property 4 'display
+                                    (talktype-test--lighter-in-frame "api/deepgram-live"))))
+        (should old)
+        (cl-letf (((symbol-function 'talktype--icon-download)
+                   (lambda (_) (cons 'svg "<svg><g/></svg>")))
+                  ((symbol-function 'image-flush)
+                   (lambda (spec &optional frame) (push (cons spec frame) flushed)))
+                  ((symbol-function 'message) #'ignore))
+          (talktype-fetch-icons))
+        ;; Emacs's own cache of the decoded old file, on every frame.
+        (should (equal flushed (list (cons old t))))))))
+
+(ert-deftest talktype-test-reload-icons-sees-a-file-put-there-by-hand ()
+  (talktype-test--icons t
+    (should-not (get-text-property 4 'display
+                                   (talktype-test--lighter-in-frame "api/elevenlabs-live")))
+    (with-temp-file (expand-file-name "11L.svg" talktype-icon-directory)
+      (insert "<svg></svg>"))
+    ;; Remembered as no logo until reloaded: no file read at redisplay.
+    (should-not (get-text-property 4 'display
+                                   (talktype-test--lighter-in-frame "api/elevenlabs-live")))
+    (cl-letf (((symbol-function 'image-flush) #'ignore))
+      (talktype-reload-icons))
+    (should (get-text-property 4 'display
+                               (talktype-test--lighter-in-frame "api/elevenlabs-live")))))
+
+(ert-deftest talktype-test-fetch-icons-writes-each-logo ()
+  (talktype-test--icons t
+    (let ((talktype-status-icon-urls
+           '(("DG" . "https://dg.example/icon.png")
+             ("11L" . "https://11l.example/icon.svg")
+             ("Mis" . "https://mis.example/broken")))
+          (asked nil)
+          (shown nil))
+      ;; Cache an image first: the fetch must forget it.
+      (talktype-test--lighter-in-frame "api/deepgram-live")
+      (should (= (hash-table-count talktype--status-icons) 1))
+      (cl-letf (((symbol-function 'talktype--icon-download)
+                 (lambda (url)
+                   (push url asked)
+                   (pcase url
+                     ("https://dg.example/icon.png" (cons 'png talktype-test--png))
+                     ("https://11l.example/icon.svg" (cons 'svg "<svg></svg>"))
+                     (_ (error "HTTP 404")))))
+                ((symbol-function 'message)
+                 (lambda (format &rest args) (setq shown (apply #'format format args)))))
+        (talktype-fetch-icons))
+      (should (equal (length asked) 3))
+      (should (equal shown "TalkType logos: fetched DG, 11L; failed Mis (HTTP 404)"))
+      ;; dg.svg gave way to the new dg.png; no partial file is left.
+      (should (equal (sort (directory-files talktype-icon-directory nil "\\`[^.]") #'string<)
+                     '("11L.svg" "DG.png" "Nem.svg" "OAI.png")))
+      (should (equal (with-temp-buffer
+                       (set-buffer-multibyte nil)
+                       (insert-file-contents-literally
+                        (expand-file-name "DG.png" talktype-icon-directory))
+                       (buffer-string))
+                     talktype-test--png))
+      (should (= (hash-table-count talktype--status-icons) 0))
+      (should (eq (plist-get (cdr (get-text-property
+                                   4 'display
+                                   (talktype-test--lighter-in-frame "api/deepgram-live")))
+                             :type)
+                  'png)))))
+
+(ert-deftest talktype-test-fetch-icons-keeps-the-old-logo-on-failure ()
+  (talktype-test--icons t
+    (let ((talktype-status-icon-urls '(("DG" . "https://dg.example/icon.png"))))
+      (cl-letf (((symbol-function 'talktype--icon-download)
+                 (lambda (_) (error "not a PNG or SVG image")))
+                ((symbol-function 'message) #'ignore))
+        (talktype-fetch-icons))
+      (should (file-exists-p (expand-file-name "DG.svg" talktype-icon-directory))))))
