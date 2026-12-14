@@ -187,6 +187,15 @@ def test_a_branch_that_exists_fails_the_run():
         assert after.strip() == "exit 1", name
 
 
+def test_jobs_running_changed_code_save_no_cache():
+    """A cache saved here would be restored by workflows holding secrets."""
+    for name, job in jobs().items():
+        for step in steps(job):
+            if step.get("uses", "").startswith("astral-sh/setup-uv@"):
+                assert step["with"]["enable-cache"] is False, name
+            assert not step.get("uses", "").startswith("actions/cache"), name
+
+
 def test_no_job_puts_a_secret_in_its_environment():
     for name, job in jobs().items():
         assert "secrets." not in str(job.get("env", {})), name
@@ -256,7 +265,9 @@ def test_pushes_go_to_provider_watch_branches_only():
     assert "gh pr merge" not in text
     assert "--force" not in text and "push -f" not in text
     branches = re.findall(r'^\s*branch="([^"]+)"', text, re.M)
-    assert branches and all(b.startswith("provider-watch/") for b in branches)
+    # Each assignment starts from provider-watch/, or extends the one before.
+    assert branches and all(b.startswith(("provider-watch/", "$branch-")) for b in branches)
+    assert branches[0].startswith("provider-watch/")
     pushes = re.findall(r"git push .*", text)
     assert pushes and all(
         p == 'git push origin "HEAD:refs/heads/$branch"' for p in pushes

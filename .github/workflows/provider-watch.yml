@@ -13,7 +13,8 @@ name: Provider watch
 #
 # By hand: gh workflow run provider-watch.yml -R ChristianGeng/talktype
 # (-f only=prices or -f only=api for one part; --ref BRANCH to try a branch,
-# whose pull requests then target that branch).
+# whose pull requests then target that branch, the prices one named after
+# it; the issues it files are real ones).
 #
 # Guards. Pages on the web are untrusted: the prompts (.github/provider-watch/)
 # say so, and the jobs that run Claude hold a read-only token, get only the
@@ -66,6 +67,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          # Code from Claude's change runs in this job: it must not leave a
+          # cache other workflows (claude.yml, tests.yml) restore.
+          enable-cache: false
       - name: System packages
         run: sudo apt-get update && sudo apt-get install -y libportaudio2 xvfb emacs-nox sakura xdotool xclip x11-utils shellcheck
       - name: Sound server
@@ -162,9 +167,13 @@ jobs:
       - name: Pull request
         env:
           GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           branch="provider-watch/prices-$(date -u +%Y-%m)"
+          if [ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ]; then
+            branch="$branch-for-${GITHUB_REF_NAME//[^A-Za-z0-9._-]/-}"  # a trial run's own
+          fi
           if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
             echo "::error::$branch exists already: delete it (closing its pull request) to propose again."
             exit 1
@@ -299,6 +308,7 @@ jobs:
               labels+=(--label breaking)
             fi
             url=$(gh issue create --title "$title" --body-file body.md "${labels[@]}")
+            printf '%s\n' "$title" >> known.txt  # a title twice in one answer
             echo "Filed $url: $title" >> "$GITHUB_STEP_SUMMARY"
             if [ "${#labels[@]}" -gt 2 ]; then
               breaking+=("${url##*/}")
@@ -326,6 +336,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          # Code from Claude's change runs in this job: it must not leave a
+          # cache other workflows (claude.yml, tests.yml) restore.
+          enable-cache: false
       - name: System packages
         run: sudo apt-get update && sudo apt-get install -y libportaudio2 xvfb emacs-nox sakura xdotool xclip x11-utils shellcheck
       - name: Sound server

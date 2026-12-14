@@ -160,7 +160,7 @@ SPEECHMATICS_PRICES = "https://www.speechmatics.com/pricing.md"  # the page as M
 SPEECHMATICS_CHANGES = "https://speechmatics.featurebase.app/en/changelog"
 SONIOX_PRICES = "https://soniox.com/pricing"
 SONIOX_CHANGES = "https://docs.soniox.com/stt/models"  # models, changelog, deprecations
-OPENROUTER_DOCS = "https://openrouter.ai/docs/guides/overview/multimodal/stt"
+OPENROUTER_CHANGES = "https://openrouter.ai/docs/changelog"
 
 # How the prices are read: OpenAI bills realtime transcription at the
 # transcription model's rate (the defaults are gpt-4o-mini-transcribe live
@@ -444,7 +444,7 @@ ENTRIES: dict[str, Capability] = {
             model_key="api_model",
             vocabulary_hint="prompt",
             takes_prompt=True,
-            api_docs_url=OPENROUTER_DOCS,
+            api_docs_url=OPENROUTER_CHANGES,
         ),
         # Another OpenAI-compatible API (Groq, a local server with that form);
         # local when its host is this machine (capabilities_for).
