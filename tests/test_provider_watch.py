@@ -375,7 +375,10 @@ ZW = "\u200b"
         ("see #12", f"see #{ZW}12"),
         ("Fixes #3", f"Fixes{ZW} #{ZW}3"),
         ("closes: https://github.com/o/r/issues/3", f"closes{ZW}: https://github.com/o/r/issues/3"),
-        ("RESOLVED o/r#3", f"RESOLVED{ZW} o/r#{ZW}3"),
+        ("RESOLVED o/r#3", f"RESOLVED{ZW} o/r#3"),
+        ("(#7)", f"(#{ZW}7)"),
+        ("https://x.io/changelog#2026-12-07-x", "https://x.io/changelog#2026-12-07-x"),
+        ("[note](https://x.io/c#12)", "[note](https://x.io/c#12)"),
         ("a fixed price, issue #x", "a fixed price, issue #x"),
     ],
 )
