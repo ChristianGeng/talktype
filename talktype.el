@@ -610,11 +610,27 @@ and `notes'."
                         ((equal code "auto") "  (the engine detects it)")
                         ((equal code "none")
                          "  (the profile's or config's language)"))))))
-    (completing-read (format "TalkType language (active: %s%s): "
-                             current
-                             (if override ", set here" ""))
-                     choices nil (and (alist-get 'only data) t) nil nil
-                     current)))
+    (talktype--check-language
+     (completing-read (format "TalkType language (active: %s%s): "
+                              current
+                              (if override ", set here" ""))
+                      choices nil nil nil nil current)
+     choices
+     (alist-get 'only data))))
+
+(defun talktype--check-language (code choices only)
+  "Return CODE if the engine takes it, else signal a `user-error'.
+When ONLY is non-nil CHOICES is the complete list of codes; a regional
+code such as \"pt-PT\" is taken when its language part (before `-' or
+`_') is in CHOICES, as `talktype-profile language' checks it.  Without
+ONLY any text is returned and the command validates it."
+  (let ((base (downcase (car (split-string (or code "") "[-_]" t)))))
+    (if (or (not only)
+            (string-empty-p (or code ""))
+            (member code choices)
+            (member base choices))
+        code
+      (user-error "The active engine does not take the language %s" code))))
 
 ;;;###autoload
 (defun talktype-set-language (code)

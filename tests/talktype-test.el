@@ -1309,9 +1309,32 @@ Return the messages it showed, once the process has ended."
       (should (equal (talktype--read-language) "en"))
       (should (equal seen
                      '("TalkType language (active: de, set here): "
-                       ("auto" "de" "en" "none") t "de"
+                       ("auto" "de" "en" "none") nil "de"
                        ("  (the engine detects it)" "  (active)" nil
                         "  (the profile's or config's language)")))))))
+
+;; Gladia lists bare codes and `talktype-profile language' takes a
+;; regional one by its language part; completion must not block it.
+(ert-deftest talktype-test-read-language-takes-a-regional-code-of-a-listed-base ()
+  (talktype-test--listing
+      "{\"language\": \"de\", \"override\": null, \"choices\": [\"de\", \"pt\"], \"only\": true}"
+    (dolist (typed '("pt-PT" "pt_PT" "de-AT" "pt"))
+      (let ((completing-read-function (lambda (&rest _) typed)))
+        (should (equal (talktype--read-language) typed))))))
+
+(ert-deftest talktype-test-read-language-refuses-a-code-whose-base-is-not-listed ()
+  (talktype-test--listing
+      "{\"language\": \"de\", \"override\": null, \"choices\": [\"de\", \"pt\"], \"only\": true}"
+    (dolist (typed '("yue" "yue-HK" "xx"))
+      (let ((completing-read-function (lambda (&rest _) typed)))
+        (should-error (talktype--read-language) :type 'user-error)))))
+
+(ert-deftest talktype-test-read-language-takes-auto-and-none-when-only ()
+  (talktype-test--listing
+      "{\"language\": \"de\", \"override\": null, \"choices\": [\"de\"], \"only\": true}"
+    (dolist (typed '("auto" "none"))
+      (let ((completing-read-function (lambda (&rest _) typed)))
+        (should (equal (talktype--read-language) typed))))))
 
 (ert-deftest talktype-test-read-language-allows-any-code-when-the-engine-does ()
   (talktype-test--listing

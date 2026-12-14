@@ -157,7 +157,7 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
   Keep logic that can be tested without audio or X11 in its own module in
   `talktype/`, as
   `apikey.py`, `engines.py`, `capabilities.py`, `comparison.py`, `balance.py`, `usage.py`, `profiles.py`, `profile_cli.py`, `providers.py`, `language.py`, `streaming.py`, `numerals.py`,
-  `replacements.py`, `interim.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py`, `elevenlabs.py`, `gemini.py`, `speechmatics.py`, `soniox.py`, `emacssocket.py`, `emacstext.py`,
+  `replacements.py`, `interim.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py`, `elevenlabs.py`, `gemini.py`, `speechmatics.py`, `soniox.py`, `gladia.py`, `emacssocket.py`, `emacstext.py`,
   `modifiers.py` and `wizard_config.py` do.
 - `requirements.txt` is the older all-in-one list: the core dependencies
   from `[project] dependencies` (platform markers included) plus the
@@ -810,6 +810,40 @@ loads neither pynput, sounddevice nor X11
   `DeepgramRealtimeSession` with these hooks (`_setup` returns None).
   No `text.verbatim` switch, no `text.prompt`; no retry engine (the retry
   goes to Whisper or an `api_url`, as Soniox).
+- **`talktype/gladia.py`** — Gladia live for `stream_engine: gladia-realtime`
+  (#216, same extra; behaviour in the README's
+  [Gladia section](README.md#gladia-final-utterances-while-you-speak-a-live-tail-in-emacs)).
+  The one cloud engine that starts with HTTP: `init_body` (model, `wav/pcm`
+  16 kHz mono, `language_config.languages` from `language`, partial and
+  final transcripts, `endpointing` `ENDPOINTING_S`, the vocabulary as
+  `realtime_processing.custom_vocabulary` within `terms_that_fit`, 100
+  terms: the docs name no limit) and `headers` (the key as `x-gladia-key`,
+  never in the body) make `POST /v2/live`; `websocket_url` takes the
+  answer's `url` (wss, or ws to this machine; ValueError otherwise), which
+  holds a temporary token; `error_message` reads a refused request's body.
+  Audio is binary frames (`chunks`, at most a second), the end is
+  `end()` = `{"type": "stop_recording"}`. `Transcript`: `transcript`
+  messages with `data.is_final` (final utterances written with a space
+  before, each ending a turn; partial ones are `interim`, the Emacs tail,
+  and with `type_interim` an `interim.Segment`); the answer is
+  `post_final_transcript` after `committing()`, or a clean close after it
+  (`close()`); an `error` object (`status_code`, `exception`, `message`)
+  sets `error`, 401/403 `refused`; typed words no final confirmed at the
+  end set `uncertain`. **The key and the WebSocket URL's token must never
+  reach a log line, error, status, close reason or usage record**: `scrub`
+  cuts the secrets given (key and `token_values(url)`), `token=` queries
+  and key-like runs. `GladiaRealtimeSession` in `talktype/app.py` is
+  `DeepgramRealtimeSession` with `_init` (the POST through
+  `requests.post`, `allow_redirects=False`, errors named by
+  `redacted(url)` and status only), `_connect` (init, then
+  `realtime.connect(ws_url, key, in_url=True)`: no key header on the
+  socket), `_fail` (scrubs key and token) and `_closed_complete`.
+  `gladia_realtime_url` is the https init URL, which the config check
+  accepts instead of wss (`capabilities.STREAM_URLS` holds it too; the
+  vendor host for providers is `api.gladia.io`). No retry engine
+  (pre-recorded is an upload and a job): the retry goes to Whisper or an
+  `api_url`. No filler switch, no `text.prompt`. **Written from the docs,
+  never run against the live service** (no key in CI).
 - **`talktype/setup_wizard.py`** — first-run wizard (mode, hotkey by key press,
   model, language, optional systemd user service); writes the config.
   `wizard_config.py` (`updated`, `clashes`, `shown`) is its config logic
