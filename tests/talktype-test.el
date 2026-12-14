@@ -1149,12 +1149,129 @@ Return the messages it showed, once the process has ended."
       (delete-file file)))
   (kill-buffer "*TalkType usage*"))
 
+(defun talktype-test--fake-process (serial refresh)
+  "A finished process whose output is in a buffer; SERIAL, REFRESH as set."
+  (let ((p (make-pipe-process :name "tt-fake" :noquery t
+                              :buffer (generate-new-buffer " *tt-fake*"))))
+    (process-put p 'talktype-serial serial)
+    (process-put p 'talktype-refresh refresh)
+    (delete-process p)
+    p))
+
+(ert-deftest talktype-test-usage-older-result-is-dropped ()
+  (let ((buf (talktype-test--usage-buffer "new\n" nil)))
+    (with-current-buffer buf (setq talktype--usage-applied 5))
+    (cl-letf (((symbol-function 'message) #'ignore)
+              ((symbol-function 'display-buffer) #'ignore))
+      (let ((old (talktype-test--fake-process 3 t)))
+        (with-current-buffer (process-buffer old) (insert "stale\n"))
+        (talktype--usage-sentinel old "finished\n")))
+    (with-current-buffer buf
+      (should (equal (buffer-string) "new\n")))
+    (kill-buffer buf)))
+
+(ert-deftest talktype-test-usage-older-process-keeps-the-flag-of-a-newer ()
+  (let ((buf (talktype-test--usage-buffer "x\n" nil))
+        (newer (make-pipe-process :name "tt-newer" :noquery t)))
+    (unwind-protect
+        (progn
+          (with-current-buffer buf (setq talktype--usage-refreshing newer))
+          (talktype--usage-done (talktype-test--fake-process 1 nil))
+          (with-current-buffer buf
+            (should (eq talktype--usage-refreshing newer)))
+          (talktype--usage-done newer)
+          (with-current-buffer buf
+            (should-not talktype--usage-refreshing)))
+      (delete-process newer)
+      (kill-buffer buf))))
+
+(ert-deftest talktype-test-usage-flag-cleared-when-showing-fails ()
+  (let ((buf (talktype-test--usage-buffer "x\n" nil))
+        (p (talktype-test--fake-process 9 nil)))
+    (with-current-buffer buf (setq talktype--usage-refreshing p))
+    (with-current-buffer (process-buffer p) (insert "y\n"))
+    (cl-letf (((symbol-function 'message) #'ignore)
+              ((symbol-function 'display-buffer)
+               (lambda (&rest _) (error "boom"))))
+      (should-error (talktype--usage-sentinel p "finished\n")))
+    (with-current-buffer buf
+      (should-not talktype--usage-refreshing))
+    (kill-buffer buf)))
+
+(ert-deftest talktype-test-usage-refresh-does-not-reopen-a-closed-view ()
+  (let ((buf (talktype-test--usage-buffer "x\n" nil)) shown)
+    (cl-letf (((symbol-function 'display-buffer)
+               (lambda (&rest _) (setq shown t))))
+      (talktype--usage-show "y\n" (talktype-test--fake-process 2 t))
+      (should-not shown)
+      (talktype--usage-show "z\n" (talktype-test--fake-process 3 nil))
+      (should shown))
+    (kill-buffer buf)))
+
+(ert-deftest talktype-test-usage-keeps-the-line-of-the-usage-buffer ()
+  "The line comes from the usage buffer, not the buffer current in the sentinel."
+  (let ((buf (talktype-test--usage-buffer "a\nb\nc\n" nil)))
+    (with-current-buffer buf (goto-char (point-min)) (forward-line 2))
+    (with-temp-buffer
+      (insert "1\n2\n3\n4\n5\n6\n")
+      (cl-letf (((symbol-function 'display-buffer) #'ignore))
+        (talktype--usage-show "a\nb\nc\nd\n"
+                              (talktype-test--fake-process 4 t))))
+    (with-current-buffer buf
+      (should (= (line-number-at-pos) 3)))
+    ;; A shorter summary: the last line.
+    (talktype--usage-show "a\nb\n" (talktype-test--fake-process 5 t))
+    (with-current-buffer buf
+      (should (= (line-number-at-pos) 2)))
+    (kill-buffer buf)))
+
+(ert-deftest talktype-test-usage-windows-keep-their-own-lines ()
+  (let ((buf (talktype-test--usage-buffer "a\nb\nc\nd\n" nil)))
+    (save-window-excursion
+      (delete-other-windows)
+      (let ((w1 (selected-window)) (w2 (split-window)))
+        (set-window-buffer w1 buf) (set-window-buffer w2 buf)
+        (set-window-point w1 (with-current-buffer buf
+                              (talktype--usage-line-position 1)))
+        (set-window-point w2 (with-current-buffer buf
+                              (talktype--usage-line-position 3)))
+        (cl-letf (((symbol-function 'display-buffer) #'ignore))
+          (talktype--usage-show "a\nb\nc\nd\n"
+                                (talktype-test--fake-process 6 t)))
+        (with-current-buffer buf
+          (should (= (line-number-at-pos (window-point w1)) 1))
+          (should (= (line-number-at-pos (window-point w2)) 3)))))
+    (kill-buffer buf)))
+
+(ert-deftest talktype-test-usage-timeout-kills-a-hung-command ()
+  (let* ((file (make-temp-file "talktype-usage-" nil ".sh"
+                               "#!/bin/sh\nsleep 30\n"))
+         (talktype-usage-command file)
+         (talktype-usage-timeout 0.2)
+         process)
+    (unwind-protect
+        (cl-letf (((symbol-function 'message) #'ignore))
+          (set-file-modes file #o700)
+          (setq process (talktype--usage-start nil t))
+          (should (process-live-p process))
+          (let ((n 0))
+            (while (and (process-live-p process) (< (setq n (1+ n)) 50))
+              (accept-process-output nil 0.1)))
+          (should-not (process-live-p process)))
+      (when (process-live-p process) (delete-process process))
+      (delete-file file))))
+
 (ert-deftest talktype-test-usage-buffer-mentions-g ()
   (talktype-test--usage-with-script "#!/bin/sh\necho hi\n")
   (with-current-buffer "*TalkType usage*"
+    ;; `format-mode-line' gives "" in a batch Emacs without a frame, so
+    ;; evaluate the header's own :eval form.
+    (should (eq header-line-format talktype--usage-header))
     (should (string-match-p "g refreshes"
-                            (format-mode-line header-line-format nil nil
-                                              (current-buffer)))))
+                            (eval (cadr header-line-format) t)))
+    (setq talktype--usage-refreshing t)
+    (should (string-match-p "refreshing"
+                            (eval (cadr header-line-format) t))))
   (kill-buffer "*TalkType usage*"))
 
 ;;; talktype-test.el ends here
