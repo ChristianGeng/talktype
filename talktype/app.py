@@ -52,6 +52,7 @@ from talktype import autostop
 from talktype import capabilities
 from talktype import deepgram
 from talktype import elevenlabs
+from talktype import soniox
 from talktype import emacssocket
 from talktype import emacstext
 from talktype import engines
@@ -589,12 +590,13 @@ Examples:
         choices=engines.ENGINES,
         default=trans.get("stream_engine", "whisper"),
         help="Engine for streaming (default: whisper). parakeet, nemotron, openai-realtime, "
-             "mistral-realtime, deepgram-realtime, elevenlabs-realtime and gemini-realtime "
-             "need their extras; "
+             "mistral-realtime, deepgram-realtime, elevenlabs-realtime, gemini-realtime and "
+             "soniox-realtime need their extras; "
              "nemotron streams natively, each chunk decoded once; openai-realtime, "
-             "mistral-realtime, deepgram-realtime, elevenlabs-realtime and gemini-realtime "
-             "send the audio to OpenAI's Realtime API, Mistral's Voxtral Realtime, Deepgram, "
-             "ElevenLabs Scribe Realtime or Gemini Transcribe Live while you speak"
+             "mistral-realtime, deepgram-realtime, elevenlabs-realtime, gemini-realtime and "
+             "soniox-realtime send the audio to OpenAI's Realtime API, Mistral's Voxtral "
+             "Realtime, Deepgram, ElevenLabs Scribe Realtime, Gemini Transcribe Live or "
+             "Soniox while you speak"
     )
     parser.add_argument(
         "--stream-output",
@@ -786,6 +788,24 @@ Examples:
              f"(default: {elevenlabs.DEFAULT_URL})"
     )
     parser.add_argument(
+        "--soniox-realtime-model",
+        default=(
+            soniox.DEFAULT_MODEL
+            if trans.get("soniox_realtime_model") is None
+            else trans.get("soniox_realtime_model")
+        ),
+        help=f"Model for --stream-engine soniox-realtime (default: {soniox.DEFAULT_MODEL})"
+    )
+    parser.add_argument(
+        "--soniox-realtime-url",
+        default=(
+            soniox.DEFAULT_URL
+            if trans.get("soniox_realtime_url") is None
+            else trans.get("soniox_realtime_url")
+        ),
+        help=f"WebSocket URL for --stream-engine soniox-realtime (default: {soniox.DEFAULT_URL})"
+    )
+    parser.add_argument(
         "--gemini-realtime-model",
         default=(
             gemini.DEFAULT_MODEL
@@ -817,7 +837,7 @@ Examples:
         action=argparse.BooleanOptionalAction,
         default=trans.get("type_interim"),
         help="For the cloud stream engines with interim results (deepgram-realtime, "
-             "elevenlabs-realtime, gemini-realtime) outside Emacs: type the interim words "
+             "elevenlabs-realtime, gemini-realtime, soniox-realtime) outside Emacs: type the interim words "
              "that two interim results agree on before the final text arrives; typed words "
              "are never corrected (default: off; for gemini-realtime "
              "--gemini-type-interim when unset)"
@@ -916,6 +936,7 @@ Examples:
         "deepgram_realtime_model", "deepgram_realtime_url",
         "elevenlabs_realtime_model", "elevenlabs_realtime_url",
         "gemini_realtime_model", "gemini_realtime_url",
+        "soniox_realtime_model", "soniox_realtime_url",
     ):
         value = getattr(args, key)
         if not (isinstance(value, str) and value.strip()):
@@ -933,6 +954,7 @@ Examples:
         "deepgram-realtime": "deepgram_realtime_url",
         "elevenlabs-realtime": "elevenlabs_realtime_url",
         "gemini-realtime": "gemini_realtime_url",
+        "soniox-realtime": "soniox_realtime_url",
     }
     if args.stream_engine in url_key:
         key = url_key[args.stream_engine]
@@ -1766,6 +1788,7 @@ def start_recording():
             "deepgram-realtime": DeepgramRealtimeSession,
             "elevenlabs-realtime": ElevenLabsRealtimeSession,
             "gemini-realtime": GeminiRealtimeSession,
+            "soniox-realtime": SonioxRealtimeSession,
         }.get(config.stream_engine, StreamingSession)()
     beep_start()
     set_terminal_title("🎤 RECORDING...")
@@ -2159,6 +2182,18 @@ def gemini_vocabulary_line(terms: list[str]) -> str:
     return f"Realtime vocabulary: {sent} terms as customVocabulary{rest}"
 
 
+def soniox_vocabulary_line(terms: list[str]) -> str:
+    """The start-up line for text.api_vocabulary with Soniox: the terms
+    sent as context terms."""
+    if not terms:
+        return "Realtime vocabulary: none sent, text.vocabulary is empty"
+    sent = len(soniox.terms_that_fit(terms))
+    if not sent:
+        return "Realtime vocabulary: none sent, the first term is too long"
+    rest = f"; the other {len(terms) - sent} don't fit" if sent < len(terms) else ""
+    return f"Realtime vocabulary: {sent} terms as context terms{rest}"
+
+
 def wav_seconds(wav_buffer: io.BytesIO) -> float:
     """The length of the WAV in `wav_buffer`, 0 if it doesn't read as one."""
     position = wav_buffer.tell()
@@ -2188,6 +2223,8 @@ def stream_entry() -> capabilities.Capability:
         "elevenlabs_realtime_url",
         "gemini_realtime_url",
         "gemini_realtime_model",
+        "soniox_realtime_url",
+        "soniox_realtime_model",
     )
     settings = {key: getattr(config, key, None) for key in keys}
     return capabilities.entry(config.stream_engine, settings)
@@ -4591,6 +4628,62 @@ class ElevenLabsRealtimeSession(DeepgramRealtimeSession):
         return self._transcript.done()
 
 
+class SonioxRealtimeSession(DeepgramRealtimeSession):
+    """Types what Soniox transcribes while you speak (#200).
+
+    DeepgramRealtimeSession (the provisional tokens as the Emacs tail,
+    typed ahead with type_interim) with Soniox's protocol: the key with the
+    connection as `Authorization: Bearer` (never in a message), a start
+    request first (model, raw 16 kHz PCM16, language hint, the vocabulary
+    as context terms), the audio as binary frames, and an empty text frame
+    at the stop, answered by the remaining final tokens and `finished`.
+    Final tokens are typed as whole words; an endpoint (`<end>`) ends a
+    turn and releases a held number (soniox.Transcript).
+    """
+
+    ENGINE = "soniox-realtime"
+    RATE = soniox.RATE
+
+    def _url(self) -> str:
+        return config.soniox_realtime_url
+
+    _secret = ""
+
+    def _connect(self, url: str, key: str):
+        self._secret = key  # cut from every failure text, whatever its form
+        return realtime.connect(url, key)
+
+    def _fail(self, reason: str):
+        # A server error may echo the key; one shorter than a key-like run
+        # would pass soniox._reason: it never reaches the log or the status.
+        super()._fail(soniox.scrub(reason, self._secret))
+
+    def _new_transcript(self):
+        return soniox.Transcript(log=log_stream)
+
+    def _setup(self) -> dict:
+        return soniox.start(config.soniox_realtime_model, config.language, self._prompt())
+
+    def _is_interim(self, event: dict) -> bool:
+        return soniox.is_interim(event)
+
+    def _appends(self, pcm: bytes) -> list[bytes]:
+        return soniox.chunks(pcm)
+
+    def _last(self) -> str:
+        return soniox.end()
+
+    def _prompt(self) -> list[str]:
+        """The vocabulary as context terms, with text.api_vocabulary."""
+        return soniox.terms_that_fit(api_vocabulary_terms())
+
+    def _handle(self, event: dict):
+        with self._changed:
+            super()._handle(event)
+            if self._transcript.refused:
+                api_key.forget()  # 401: read the key again next time
+
+
 GEMINI_SETUP_S = 10.0  # from the setup message to setupComplete
 # After the end of the stream, a final piece may be followed by its turn's
 # end; this long we wait for it, and this long for any answer at all when
@@ -5711,6 +5804,8 @@ def print_banner(engine_warning: str | None = None):
             print(elevenlabs_vocabulary_line("Realtime vocabulary", terms, elevenlabs.keyterms_that_fit(terms)))
         elif realtime_streams and config.stream_engine == "gemini-realtime":
             print(gemini_vocabulary_line(api_vocabulary_terms()))
+        elif realtime_streams and config.stream_engine == "soniox-realtime":
+            print(soniox_vocabulary_line(api_vocabulary_terms()))
         elif realtime_streams:
             print(realtime_vocabulary_line(api_vocabulary_terms()))
         if uses_api_after_stop():
@@ -5751,6 +5846,11 @@ def print_banner(engine_warning: str | None = None):
                 f"set recording.max_s to at most {gemini.SESSION_LIMIT_S - gemini.SESSION_MARGIN_S} (now "
                 f"{'0, no limit' if not config.max_s else f'{config.max_s:g}'})"
             )
+    elif config.stream and config.stream_engine == "soniox-realtime":
+        print(
+            f"Streaming: types while you speak (soniox-realtime, {config.soniox_realtime_model} "
+            f"at {redacted(config.soniox_realtime_url)})"
+        )
     elif config.stream:
         print(f"Streaming: types while you speak, every {config.stream_interval:g} s ({config.stream_engine})")
     warn_engines(engine_warning)

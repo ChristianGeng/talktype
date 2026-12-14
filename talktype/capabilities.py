@@ -43,6 +43,7 @@ from talktype import (
     mistral_realtime,
     nemotron,
     realtime,
+    soniox,
 )
 
 # How text arrives:
@@ -57,8 +58,8 @@ LOCATIONS = ("local", "cloud")
 # The vocabulary as a hint (text.hotwords for Whisper, text.api_vocabulary
 # for the rest): Whisper's hotwords, OpenAI's prompt, Mistral's
 # context_bias, Deepgram's keyterm, ElevenLabs' keyterms, Gemini's
-# customVocabulary; None: no hint.
-HINTS = ("hotwords", "prompt", "context_bias", "keyterm", "keyterms", "customVocabulary")
+# customVocabulary, Soniox's context terms; None: no hint.
+HINTS = ("hotwords", "prompt", "context_bias", "keyterm", "keyterms", "customVocabulary", "context")
 # The provider's own switch for filler words and disfluencies, which
 # text.verbatim false turns on (#188): ElevenLabs' no_verbatim, Deepgram's
 # filler_words; None: the provider has none TalkType sends.
@@ -133,7 +134,8 @@ OPENAI_FORM_MODEL = "whisper-1"
 # (Nova-3 pay as you go; streaming at a promotional price, monolingual,
 # multilingual for `multi`), https://elevenlabs.io/pricing/api (Scribe v2
 # Realtime and v3 Live $0.22 an hour, Scribe v2 and v3 $0.20 an hour;
-# keyterms cost extra, which these prices leave out).
+# keyterms cost extra, which these prices leave out), https://soniox.com/pricing
+# (real-time $0.12 an hour, billed for the stream's whole duration).
 ENTRIES: dict[str, Capability] = {
     c.name: c
     for c in (
@@ -232,6 +234,22 @@ ENTRIES: dict[str, Capability] = {
             default_model=gemini.DEFAULT_MODEL,
             model_key="gemini_realtime_model",
             vocabulary_hint="customVocabulary",
+        ),
+        # Final tokens typed as whole words, an endpoint after a pause ends
+        # a turn; provisional tokens only to the Emacs tail.
+        Capability(
+            "soniox-realtime",
+            "Soniox Real-time",
+            "phrase",
+            "cloud",
+            None,
+            True,
+            None,
+            0.002,
+            model_prices={"stt-rt-v6": 0.002},
+            default_model=soniox.DEFAULT_MODEL,
+            model_key="soniox_realtime_model",
+            vocabulary_hint="context",
         ),
         Capability(
             "openai-api",
@@ -360,6 +378,7 @@ STREAM_URLS = {
     "deepgram-realtime": ("deepgram_realtime_url", deepgram.DEFAULT_URL),
     "elevenlabs-realtime": ("elevenlabs_realtime_url", elevenlabs.DEFAULT_URL),
     "gemini-realtime": ("gemini_realtime_url", gemini.DEFAULT_URL),
+    "soniox-realtime": ("soniox_realtime_url", soniox.DEFAULT_URL),
 }
 
 

@@ -47,6 +47,7 @@ HINT = {
     "keyterm": "`keyterm`",
     "keyterms": "`keyterms`",
     "customVocabulary": "`customVocabulary`",
+    "context": "`context` terms",
     None: "none",
 }
 VERBATIM = {

@@ -42,7 +42,8 @@ Built for developers who want:
 - **Push-to-talk**: press F9 to start, speak, press F9 to stop
 - **Streaming**: optionally type while you speak (Whisper, Parakeet,
   Nemotron, or from the cloud: OpenAI Realtime, Mistral Voxtral Realtime,
-  Deepgram Nova-3, ElevenLabs Scribe Realtime, Gemini Transcribe Live)
+  Deepgram Nova-3, ElevenLabs Scribe Realtime, Gemini Transcribe Live,
+  Soniox)
 - **Works everywhere**: browsers, IDEs, terminals, and kitty directly
 - **Cross-platform**: Linux, Windows, macOS
 - **Local models**: faster-whisper, Parakeet and Nemotron run on your machine
@@ -83,7 +84,7 @@ Optional engines for streaming (see [Streaming](#streaming-type-while-you-speak)
 ```bash
 uv tool install --force 'talktype[local,parakeet] @ git+https://github.com/ChristianGeng/talktype'
 uv tool install --force 'talktype[local,nemotron] @ git+https://github.com/ChristianGeng/talktype'
-uv tool install --force 'talktype[realtime] @ git+https://github.com/ChristianGeng/talktype'   # OpenAI, Mistral, Deepgram, ElevenLabs or Gemini, no local model
+uv tool install --force 'talktype[realtime] @ git+https://github.com/ChristianGeng/talktype'   # OpenAI, Mistral, Deepgram, ElevenLabs, Gemini or Soniox, no local model
 ```
 
 The `nemotron` extra needs Python 3.11 or newer (onnxruntime-genai has no
@@ -635,10 +636,10 @@ transcription:
   # cpu_threads: 8         # default: min(8, CPU count); local model
 
   streaming: false         # true: type while you speak (mode local)
-  stream_engine: whisper   # whisper | parakeet | nemotron | openai-realtime | mistral-realtime | deepgram-realtime | elevenlabs-realtime | gemini-realtime
+  stream_engine: whisper   # whisper | parakeet | nemotron | openai-realtime | mistral-realtime | deepgram-realtime | elevenlabs-realtime | gemini-realtime | soniox-realtime
   # final_engine: whisper  # engine after you stop (or api); default: the streaming engine
   stream_interval: 1.0     # seconds between passes (whisper, parakeet)
-  stream_tail: true        # Emacs: show unsettled words dimmed (whisper, parakeet, deepgram-realtime, elevenlabs-realtime, gemini-realtime)
+  stream_tail: true        # Emacs: show unsettled words dimmed (whisper, parakeet, deepgram-realtime, elevenlabs-realtime, gemini-realtime, soniox-realtime)
   parakeet_model: nemo-parakeet-tdt-0.6b-v3
   nemotron_model: onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4
   nemotron_threads: 4
@@ -654,8 +655,10 @@ transcription:
   gemini_realtime_model: gemini-transcribe-live-1   # gemini-realtime; see Gemini Transcribe Live
   gemini_realtime_url: wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent   # without the key
   gemini_silence_ms: 300   # gemini-realtime: silence that ends a turn (high end-of-speech sensitivity); 0 or null: Google's default
+  soniox_realtime_model: stt-rt-v6   # soniox-realtime; see Soniox
+  soniox_realtime_url: wss://stt-rt.soniox.com/transcribe-websocket
   gemini_type_interim: false   # older name of type_interim, for gemini-realtime only; type_interim wins when set
-  type_interim: false   # deepgram-, elevenlabs-, gemini-realtime outside Emacs: type the interim words two results agree on (never corrected)
+  type_interim: false   # deepgram-, elevenlabs-, gemini-, soniox-realtime outside Emacs: type the interim words two results agree on (never corrected)
 
   stream_output: auto      # auto | emacs | kitty | type | paste
   kitty_socket: unix:@kitty   # may contain {kitty_pid}
@@ -750,7 +753,7 @@ Balances
   and the summary says "your cost_per_min". The names are
   `whisper`, `parakeet`, `nemotron`, `openai-realtime`,
   `mistral-realtime`, `deepgram-realtime`, `elevenlabs-realtime`,
-  `gemini-realtime`, `openai-api`, `mistral-api`, `deepgram-api`, `elevenlabs-api`,
+  `gemini-realtime`, `soniox-realtime`, `openai-api`, `mistral-api`, `deepgram-api`, `elevenlabs-api`,
   `openrouter-api`, `compatible-api` and `server-api`
   (the API is named by `api_url`'s provider):
 
@@ -923,6 +926,17 @@ transcription:
   api_key_command: gopass show -o api/gemini
 ```
 
+```yaml
+# ~/.config/talktype/profiles/api/soniox-live.yaml: Soniox while you
+# speak, retry by local Whisper (see Soniox)
+transcription:
+  mode: local
+  streaming: true
+  stream_engine: soniox-realtime
+  final_engine: whisper
+  api_key_command: gopass show -o api/soniox
+```
+
 A profile inherits the keys it doesn't set. If `config.yaml` sets
 `api_key_env` for another provider and that variable holds a value (not
 unset or blank), it wins over the profile's `api_key_command` (see
@@ -954,7 +968,8 @@ name is then its path there without `.yaml`; profiles directly in
 │   ├── mistral-after-stop.yaml  → api/mistral-after-stop
 │   ├── mistral-live.yaml        → api/mistral-live
 │   ├── openai-after-stop.yaml   → api/openai-after-stop
-│   └── openai-phrases.yaml      → api/openai-phrases
+│   ├── openai-phrases.yaml      → api/openai-phrases
+│   └── soniox-live.yaml         → api/soniox-live
 ├── local/
 │   ├── nemotron.yaml            → local/nemotron
 │   └── parakeet.yaml            → local/parakeet
@@ -1041,7 +1056,7 @@ transcription:
 retry key their `api_url`, key (`api_key_env` or `api_key_command`) and
 `api_model`. `realtime_url` is the WebSocket URL of the `stream_engine` in
 the end, also from `--stream-engine` (`realtime_url`, `mistral_realtime_url`,
-`deepgram_realtime_url`, `elevenlabs_realtime_url` or `gemini_realtime_url` as that engine reads
+`deepgram_realtime_url`, `elevenlabs_realtime_url`, `gemini_realtime_url` or `soniox_realtime_url` as that engine reads
 it); a local engine ignores it.
 
 **The rule: URL, key and model come from one place, and a provider's key
@@ -1059,7 +1074,8 @@ never reaches a host the provider didn't name.**
 4. A provider keys a cloud stream engine only at a host it names: the host
    of its `realtime_url` (used as the engine's URL unless you set one) or of
    its `api_url` must be the engine's vendor host (`api.openai.com`,
-   `api.mistral.ai`, `api.deepgram.com`, `api.elevenlabs.io`, `generativelanguage.googleapis.com`), whatever the
+   `api.mistral.ai`, `api.deepgram.com`, `api.elevenlabs.io`, `generativelanguage.googleapis.com`,
+   `stt-rt.soniox.com`), whatever the
    provider is called. A `realtime_url` on a vendor's host belongs to that
    vendor's engine; on any other host, to the engine of the `api_url`'s
    vendor. Otherwise TalkType stops at start with a config error naming the
@@ -1216,6 +1232,7 @@ the code does; a test fails when the two differ.
 | Deepgram Nova-3 | `stream_engine: deepgram-realtime` | phrase | cloud; local at localhost | any code; `multi` without one | `keyterm` | `filler_words=false` | no | $0.0048 (`nova-3`), $0.0058 with `multi`; free at localhost | yes | `realtime` (`local` too without `final_engine: api`) |
 | ElevenLabs Scribe Realtime | `stream_engine: elevenlabs-realtime` | phrase | cloud; local at localhost | any code; detects without one | `keyterms` | `no_verbatim` | no | $0.00367 (`scribe_v2_realtime`); `scribe_v3_live` $0.00367; free at localhost | yes | `realtime` (`local` too without `final_engine: api`) |
 | Gemini Transcribe Live | `stream_engine: gemini-realtime` | phrase | cloud; local at localhost | any code; detects without one | `customVocabulary` | none | no | $0.0064 (`gemini-transcribe-live-1`); free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
+| Soniox Real-time | `stream_engine: soniox-realtime` | phrase | cloud; local at localhost | any code; detects without one | `context` terms | none | no | $0.002 (`stt-rt-v6`); free at localhost | no | `realtime` (`local` too without `final_engine: api`) |
 | OpenAI API | `api_url` at api.openai.com | after stop | cloud | any code; detects without one | `prompt` | none | yes | $0.006 (`whisper-1`); `gpt-4o-transcribe` $0.006, `gpt-4o-mini-transcribe` $0.003 | no | none |
 | Mistral API | `api_url` at api.mistral.ai | after stop | cloud | any code; detects without one | `context_bias` | none | no | by model: `voxtral-mini-transcribe-3` $0.0035, `voxtral-small-transcribe-3` $0.004 | no | none |
 | Deepgram API | `api_url` at api.deepgram.com | after stop | cloud | any code; `multi` without one | `keyterm` | `filler_words=false` | no | $0.0043 (`nova-3`), $0.0052 with `multi` | yes | none |
@@ -1246,13 +1263,15 @@ How it feels, measured in 2026-12 on short dictations:
   its first words about 1.3-1.4 s after the start.
 - **Gemini Transcribe Live** types final text per stretch of speech; in
   Emacs the interim hypothesis shows as the dimmed tail (not measured yet).
+- **Soniox** types final words as Soniox settles them, while you speak; in
+  Emacs the provisional words show as the dimmed tail (not measured yet).
 - **Whisper and Parakeet** trail your speech by a few seconds on a CPU
   (numbers in [Parakeet](#parakeet)).
 - **An API after you stop** answers in about 1-3 s.
 
 In short: Nemotron for private and fast, Parakeet or Whisper for
 corrected text that stays local, Mistral for word by word from the
-cloud, Deepgram, ElevenLabs or Gemini for final text per phrase with the tail in
+cloud, Deepgram, ElevenLabs, Gemini or Soniox for final text per phrase with the tail in
 Emacs (ElevenLabs' free plan for non-commercial use), an API
 after you stop for the most accurate text at the cost of waiting.
 
@@ -1284,7 +1303,7 @@ for example
 An engine whose extra is there but fails to load (a dependency missing
 after an interrupted install, or a Nemotron model that fails to download
 or is broken) falls back the same way, and so do openai-realtime,
-mistral-realtime, deepgram-realtime, elevenlabs-realtime and gemini-realtime without an API key. A reinstall
+mistral-realtime, deepgram-realtime, elevenlabs-realtime, gemini-realtime and soniox-realtime without an API key. A reinstall
 leaves the Hugging Face cache alone, so for a Nemotron model that can't
 be downloaded or loaded the warning gives no install command. A model
 that fails to load names its cache directory instead (for example
@@ -1899,6 +1918,92 @@ whole recording is kept for the retry key.
 
 Every recording goes to Google, live, while you speak. The protocol is
 written from Google's documentation; it has not been run live yet.
+
+### Soniox: final words while you speak, a live tail in Emacs
+
+`--stream-engine soniox-realtime` sends the recording to
+[Soniox's real-time API](https://docs.soniox.com/stt/rt/real-time-transcription)
+(`stt-rt-v6` by default) while you speak. Soniox answers with tokens
+(words, pieces of words and spaces), each provisional or final: a final
+token is sent once and never changed, provisional ones are replaced by
+the next answer. TalkType types only final text, so nothing it typed is
+rewritten, and in Emacs shows the provisional words as the dimmed tail.
+Like the other cloud engines it needs only the `realtime` extra:
+
+```bash
+uv tool install --force 'talktype[realtime] @ git+https://github.com/ChristianGeng/talktype'
+```
+
+```yaml
+transcription:
+  mode: local                    # mode api turns streaming off
+  streaming: true
+  stream_engine: soniox-realtime
+  soniox_realtime_model: stt-rt-v6   # the default
+  final_engine: whisper          # the retry; Soniox has no OpenAI-compatible API
+  api_key_command: gopass show -o api/soniox
+  language: de                   # optional; a hint, without it Soniox detects the language
+```
+
+- **Connection.** Each recording opens
+  `wss://stt-rt.soniox.com/transcribe-websocket` (`soniox_realtime_url`)
+  with the [API key](#api-key) as `Authorization: Bearer`, under the same
+  rules as the other cloud engines: only over `wss` (or `ws` to this
+  machine), never printed, read again after a refusal (HTTP 401 or an
+  error response with code 401), and a fallback to a local engine with a
+  warning without a key or the `realtime` extra. The key is never in a
+  message: Soniox's start request has an `api_key` field, but it is
+  deprecated, and from 15 January 2027 Soniox refuses a connection whose
+  key comes only that way. The first message is the start request: the
+  model (`soniox_realtime_model`), raw audio (`pcm_s16le` at 16 kHz,
+  mono, as recorded, binary messages of at most a second), endpoint
+  detection, the language as a hint (`language_hints`, its language
+  part: `de` for `de-AT`; without one, none) and, with
+  `text.api_vocabulary`, the vocabulary as `context.terms` (whole terms,
+  at most 6000 characters, within Soniox's 8000 tokens of context). When
+  you stop, TalkType sends an empty text message, as Soniox asks, and
+  waits for the last final tokens and the `finished` answer.
+- **Text.** Final tokens are typed as they arrive, a word at a time: a
+  word whose last piece is final may still grow ("do" then "ing"), so it
+  waits until a space follows it, or the end. Endpoint detection sends
+  `<end>` after a pause in speech, which ends the phrase, so a number held
+  back ("twenty" may become "twenty two") is written then. Numbers,
+  replacements and the vocabulary apply as with the other engines.
+  Routes, undo, history and the re-paste key work as with Nemotron; line
+  breaks in the answer become spaces. Soniox has no switch for filler
+  words, so `text.verbatim` changes nothing here, and `text.prompt` is
+  not sent.
+- **Tail.** With `stream_tail` (default on) and the emacs route, the word
+  still held and the provisional words after it show as the dictation's
+  dimmed tail.
+- **Typing provisional words outside Emacs (`type_interim`, default off,
+  #186).** As for [Deepgram](#deepgram-nova-3-final-text-with-a-live-tail-in-emacs):
+  the words the last two answers agree on are typed while you speak (the
+  last one only once a space or a sentence mark ends it), the final text
+  writes only its words after them. Typed words are never corrected; a
+  contradicting final is aligned, nothing is lost, and the recording is
+  kept for the retry key.
+- **Retry.** Soniox's file API (`stt-async-v6`) takes an upload, a job
+  and polling, not the one request TalkType sends, so it is not built:
+  the retry goes to local Whisper (`final_engine: whisper`, the `local`
+  extra) or to the `api_url` you set.
+- **Price.** $0.12 an hour, about $0.002 a minute (as of 2026-12);
+  Soniox bills the whole time the connection is open, so TalkType closes
+  it as soon as the answer is there. `talktype-usage` counts the audio
+  sent. There is no balance query. Without credit Soniox answers the
+  start request with `organization_balance_exhausted` (402), which fails
+  the stream like any other error.
+
+A failed stream (no network, the key refused, an error response, the
+connection closed before `finished`, or the rest not through within 15 s
+after you stop) is handled as for
+[openai-realtime](#openai-realtime-streaming-from-the-cloud): the error
+beep and `STREAM FAILED` at once, the words typed so far stay, and the
+whole recording is kept for the retry key.
+
+Every recording goes to Soniox, live, while you speak. The protocol is
+written from Soniox's documentation; the connection and the error answer
+were checked live (2026-12), the transcript not yet, for want of credit.
 
 ### How streamed words reach the window
 
@@ -2720,7 +2825,7 @@ Sound settings.
 
 A dictation with a cloud stream engine (`openai-realtime`,
 `mistral-realtime`, `deepgram-realtime`, `elevenlabs-realtime`,
-`gemini-realtime`) logs one line when it finishes (also after a failure),
+`gemini-realtime`, `soniox-realtime`) logs one line when it finishes (also after a failure),
 in milliseconds after the record key:
 
 ```

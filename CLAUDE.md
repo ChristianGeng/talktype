@@ -156,7 +156,7 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
   Keep logic that can be tested without audio or X11 in its own module in
   `talktype/`, as
   `apikey.py`, `engines.py`, `capabilities.py`, `comparison.py`, `balance.py`, `usage.py`, `profiles.py`, `profile_cli.py`, `providers.py`, `language.py`, `streaming.py`, `numerals.py`,
-  `replacements.py`, `interim.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py`, `elevenlabs.py`, `gemini.py`, `emacssocket.py`, `emacstext.py`,
+  `replacements.py`, `interim.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py`, `elevenlabs.py`, `gemini.py`, `soniox.py`, `emacssocket.py`, `emacstext.py`,
   `modifiers.py` and `wizard_config.py` do.
 - `requirements.txt` is the older all-in-one list: the core dependencies
   from `[project] dependencies` (platform markers included) plus the
@@ -683,6 +683,37 @@ loads neither pynput, sounddevice nor X11
   `_last_sent` wakes `finish()` at both delays. The start-up
   line warns when `max_s` is 0 or above `SESSION_LIMIT_S` less
   `SESSION_MARGIN_S`.
+- **`talktype/soniox.py`** — Soniox real-time for
+  `stream_engine: soniox-realtime` (#200, same extra; behaviour in the
+  README's [Soniox section](README.md#soniox-final-words-while-you-speak-a-live-tail-in-emacs)):
+  `start` (the first, text message: `model`, `pcm_s16le` at 16 kHz mono,
+  `enable_endpoint_detection`, `language_hints` from `language`, the
+  language part, and `context.terms` within `terms_that_fit`,
+  `TERM_CHARS` of Soniox's 8000 context tokens; **never the key**: it goes
+  as `Authorization: Bearer`, `realtime.connect`'s default, since the start
+  request's `api_key` is deprecated and refused from 2027-01-15),
+  `chunks` (binary, at most a second, none for no audio), `end` (an empty
+  **text** frame; `realtime.Connection.send` sends a str as it is, an
+  empty binary frame would be an empty audio chunk), `is_interim`,
+  `scrub` and `Transcript`: tokens are subwords and spaces, joined as
+  sent; final ones (never repeated) are written whole words at a time
+  (`held`: a word whose tokens are final may still grow, so it waits for
+  a space in the final or provisional text, a marker or `finished`);
+  `<end>` / `<fin>` (`MARKERS`) end a turn (the `("", True)` marker);
+  `interim` is `held` plus the provisional tokens (the Emacs tail);
+  `finished` answers only after `committing()`; an error response
+  (`error_code`, `error_type`, `error_message`) sets `error`, 401
+  `refused`; `flush` writes `held` after a failure. With `type_interim`
+  an `interim.Segment` types the agreed provisional words, the last one
+  only once whitespace or a sentence mark ends it (`_typable`).
+  `SonioxRealtimeSession` in `talktype/app.py` is
+  `DeepgramRealtimeSession` with these hooks (`_setup` returns the start
+  request) plus `_fail`, which cuts the session's own key (`_secret`, any
+  length) from every failure text, and `_handle`, which forgets a refused
+  key. `tests/test_soniox_session.py` fails if the key reaches a message,
+  the output, a status, a close reason or the usage file, with the real
+  client too. No retry engine: the async API needs upload, job and
+  polling; the retry goes to Whisper or an `api_url`.
 - **`talktype/setup_wizard.py`** — first-run wizard (mode, hotkey by key press,
   model, language, optional systemd user service); writes the config.
   `wizard_config.py` (`updated`, `clashes`, `shown`) is its config logic
