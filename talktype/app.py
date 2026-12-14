@@ -53,6 +53,7 @@ from talktype import capabilities
 from talktype import deepgram
 from talktype import elevenlabs
 from talktype import soniox
+from talktype import assemblyai
 from talktype import emacssocket
 from talktype import emacstext
 from talktype import engines
@@ -592,12 +593,12 @@ Examples:
         default=trans.get("stream_engine", "whisper"),
         help="Engine for streaming (default: whisper). parakeet, nemotron, openai-realtime, "
              "mistral-realtime, deepgram-realtime, elevenlabs-realtime, gemini-realtime and "
-             "speechmatics-realtime and soniox-realtime need their extras; "
+             "speechmatics-realtime, soniox-realtime and assemblyai-realtime need their extras; "
              "nemotron streams natively, each chunk decoded once; openai-realtime, "
              "mistral-realtime, deepgram-realtime, elevenlabs-realtime, gemini-realtime, "
-             "speechmatics-realtime and soniox-realtime send the audio to OpenAI's Realtime "
-             "API, Mistral's Voxtral Realtime, Deepgram, ElevenLabs Scribe Realtime, Gemini "
-             "Transcribe Live, Speechmatics or Soniox while you speak"
+             "speechmatics-realtime, soniox-realtime and assemblyai-realtime send the audio to "
+             "OpenAI's Realtime API, Mistral's Voxtral Realtime, Deepgram, ElevenLabs Scribe "
+             "Realtime, Gemini Transcribe Live, Speechmatics, Soniox or AssemblyAI while you speak"
     )
     parser.add_argument(
         "--stream-output",
@@ -616,8 +617,8 @@ Examples:
         default=trans.get("stream_tail", True),
         help="In Emacs, show the words a whisper or parakeet pass has not settled "
              "on yet, or deepgram-realtime's interim result, elevenlabs-realtime's "
-             "or speechmatics-realtime's partial transcript or soniox-realtime's "
-             "provisional words, dimmed after the settled "
+             "or speechmatics-realtime's or assemblyai-realtime's partial transcript or "
+             "soniox-realtime's provisional words, dimmed after the settled "
              "text, rewritten every pass (default: on)"
     )
     parser.add_argument(
@@ -837,6 +838,24 @@ Examples:
         help=f"WebSocket URL for --stream-engine soniox-realtime (default: {soniox.DEFAULT_URL})"
     )
     parser.add_argument(
+        "--assemblyai-realtime-model",
+        default=(
+            assemblyai.DEFAULT_MODEL
+            if trans.get("assemblyai_realtime_model") is None
+            else trans.get("assemblyai_realtime_model")
+        ),
+        help=f"Model (speech_model) for --stream-engine assemblyai-realtime (default: {assemblyai.DEFAULT_MODEL})"
+    )
+    parser.add_argument(
+        "--assemblyai-realtime-url",
+        default=(
+            assemblyai.DEFAULT_URL
+            if trans.get("assemblyai_realtime_url") is None
+            else trans.get("assemblyai_realtime_url")
+        ),
+        help=f"WebSocket URL for --stream-engine assemblyai-realtime (default: {assemblyai.DEFAULT_URL})"
+    )
+    parser.add_argument(
         "--gemini-realtime-model",
         default=(
             gemini.DEFAULT_MODEL
@@ -868,8 +887,8 @@ Examples:
         action=argparse.BooleanOptionalAction,
         default=trans.get("type_interim"),
         help="For the cloud stream engines with interim results (deepgram-realtime, "
-             "elevenlabs-realtime, gemini-realtime, speechmatics-realtime, soniox-realtime) "
-             "outside Emacs: type the interim words "
+             "elevenlabs-realtime, gemini-realtime, speechmatics-realtime, soniox-realtime, "
+             "assemblyai-realtime) outside Emacs: type the interim words "
              "that two interim results agree on before the final text arrives; typed words "
              "are never corrected (default: off; for gemini-realtime "
              "--gemini-type-interim when unset)"
@@ -970,6 +989,7 @@ Examples:
         "gemini_realtime_model", "gemini_realtime_url",
         "speechmatics_realtime_model", "speechmatics_realtime_url",
         "soniox_realtime_model", "soniox_realtime_url",
+        "assemblyai_realtime_model", "assemblyai_realtime_url",
     ):
         value = getattr(args, key)
         if not (isinstance(value, str) and value.strip()):
@@ -989,6 +1009,7 @@ Examples:
         "gemini-realtime": "gemini_realtime_url",
         "speechmatics-realtime": "speechmatics_realtime_url",
         "soniox-realtime": "soniox_realtime_url",
+        "assemblyai-realtime": "assemblyai_realtime_url",
     }
     if args.stream_engine in url_key:
         key = url_key[args.stream_engine]
@@ -1053,7 +1074,13 @@ Examples:
         args.spellings = replacements.vocabulary(args.vocabulary)
         # Prices of each dictation's usage record, and the balance keys (#138).
         args.cost_per_min = capabilities.cost_overrides(file_config)
-        args.usage = usage.settings(file_config)
+        # The stream in effect (flags over the file), for the Soniox key.
+        args.usage = usage.settings(file_config, {
+            "stream_engine": args.stream_engine,
+            "soniox_realtime_url": args.soniox_realtime_url,
+            "api_key_env": args.api_key_env,
+            "api_key_command": args.api_key_command,
+        })
     except ValueError as e:
         print(f"Config error: {e}")
         sys.exit(1)
@@ -1829,6 +1856,7 @@ def start_recording():
             "gemini-realtime": GeminiRealtimeSession,
             "speechmatics-realtime": SpeechmaticsRealtimeSession,
             "soniox-realtime": SonioxRealtimeSession,
+            "assemblyai-realtime": AssemblyAIRealtimeSession,
         }.get(config.stream_engine, StreamingSession)()
     beep_start()
     set_terminal_title("🎤 RECORDING...")
@@ -2312,6 +2340,18 @@ def soniox_vocabulary_line(terms: list[str]) -> str:
     return f"Realtime vocabulary: {sent} terms as context terms{rest}"
 
 
+def assemblyai_vocabulary_line(terms: list[str]) -> str:
+    """The start-up line for text.api_vocabulary with AssemblyAI: the terms
+    sent as keyterms_prompt."""
+    if not terms:
+        return "Realtime vocabulary: none sent, text.vocabulary is empty"
+    sent = len(assemblyai.keyterms_that_fit(terms))
+    if not sent:
+        return "Realtime vocabulary: none sent, every term is over 50 characters"
+    rest = f"; the other {len(terms) - sent} don't fit" if sent < len(terms) else ""
+    return f"Realtime vocabulary: {sent} terms as keyterms_prompt{rest}"
+
+
 def wav_seconds(wav_buffer: io.BytesIO) -> float:
     """The length of the WAV in `wav_buffer`, 0 if it doesn't read as one."""
     position = wav_buffer.tell()
@@ -2345,6 +2385,8 @@ def stream_entry() -> capabilities.Capability:
         "speechmatics_realtime_model",
         "soniox_realtime_url",
         "soniox_realtime_model",
+        "assemblyai_realtime_url",
+        "assemblyai_realtime_model",
     )
     settings = {key: getattr(config, key, None) for key in keys}
     return capabilities.entry(config.stream_engine, settings)
@@ -4804,6 +4846,67 @@ class SonioxRealtimeSession(DeepgramRealtimeSession):
                 api_key.forget()  # 401: read the key again next time
 
 
+class AssemblyAIRealtimeSession(DeepgramRealtimeSession):
+    """Types what AssemblyAI transcribes while you speak (#215).
+
+    DeepgramRealtimeSession (the open turn's partial text as the Emacs
+    tail, typed ahead with type_interim) with AssemblyAI's protocol: the
+    settings in the URL's query, the key as the `Authorization` header
+    alone (no scheme), 16 kHz PCM16 as binary messages of 100 ms, and a
+    `Terminate` message at the stop, which finalizes the open turn and is
+    answered by `Termination`. A turn's final text is typed whole and ends
+    the turn, which releases a held number (assemblyai.Transcript).
+    """
+
+    ENGINE = "assemblyai-realtime"
+    RATE = assemblyai.RATE
+    _secret = ""
+
+    def _url(self) -> str:
+        return assemblyai.stream_url(
+            config.assemblyai_realtime_url,
+            config.assemblyai_realtime_model,
+            config.language,
+            self._prompt(),
+        )
+
+    def _connect(self, url: str, key: str):
+        self._secret = key  # cut from every failure text, whatever its form
+        return realtime.connect(url, key, header="Authorization")
+
+    def _fail(self, reason: str):
+        # A close reason may echo the key; "Unauthorized Connection" (close
+        # code 1008, no HTTP status) means the key: read it again next time.
+        if assemblyai.refused_text(reason):
+            api_key.forget()
+        super()._fail(assemblyai.scrub(reason, self._secret))
+
+    def _new_transcript(self):
+        return assemblyai.Transcript(log=log_stream)
+
+    def _setup(self) -> None:
+        return None  # the URL carries the settings
+
+    def _is_interim(self, event: dict) -> bool:
+        return assemblyai.is_interim(event)
+
+    def _appends(self, pcm: bytes) -> list[bytes]:
+        return assemblyai.chunks(pcm)
+
+    def _last(self) -> dict:
+        return assemblyai.terminate()
+
+    def _prompt(self) -> list[str]:
+        """The vocabulary as keyterms, with text.api_vocabulary."""
+        return assemblyai.keyterms_that_fit(api_vocabulary_terms())
+
+    def _handle(self, event: dict):
+        with self._changed:
+            super()._handle(event)
+            if self._transcript.refused:
+                api_key.forget()  # the key was refused: read it again next time
+
+
 GEMINI_SETUP_S = 10.0  # from the setup message to setupComplete
 # After the end of the stream, a final piece may be followed by its turn's
 # end; this long we wait for it, and this long for any answer at all when
@@ -6062,6 +6165,8 @@ def print_banner(engine_warning: str | None = None):
             )
         elif realtime_streams and config.stream_engine == "soniox-realtime":
             print(soniox_vocabulary_line(api_vocabulary_terms()))
+        elif realtime_streams and config.stream_engine == "assemblyai-realtime":
+            print(assemblyai_vocabulary_line(api_vocabulary_terms()))
         elif realtime_streams:
             print(realtime_vocabulary_line(api_vocabulary_terms()))
         if uses_api_after_stop():
@@ -6120,6 +6225,11 @@ def print_banner(engine_warning: str | None = None):
         print(
             f"Streaming: types while you speak (soniox-realtime, {config.soniox_realtime_model} "
             f"at {redacted(config.soniox_realtime_url)})"
+        )
+    elif config.stream and config.stream_engine == "assemblyai-realtime":
+        print(
+            f"Streaming: types while you speak (assemblyai-realtime, {config.assemblyai_realtime_model} "
+            f"at {redacted(config.assemblyai_realtime_url)})"
         )
     elif config.stream:
         print(f"Streaming: types while you speak, every {config.stream_interval:g} s ({config.stream_engine})")
