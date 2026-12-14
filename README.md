@@ -2455,31 +2455,31 @@ your choice (`p` profile, `l` language, `t` toggle language, `u` usage,
 lighter: regexps and their replacements, applied in order to the last
 part of the profile's path, each to what the rules before it left. By
 default `-live` is dropped, `-after-stop` becomes `·stop`, and the
-vendors and engines become `11L`, `DG`, `Gem`, `Mis`, `OAI`, `Nem` and
-`Pk`, also inside other names (`my-openai-proxy` shows as
-`my-OAI-proxy`): `api/elevenlabs-live` is ` TT:11L/de`,
-`mixed/nemotron-openai` ` TT:Nem-OAI/de`. A replacement may be an
-icon. A name the rules leave empty, or a rule that isn't a valid
-regexp, shows the full name; without a profile the lighter says
-`none`. nil shows the full names:
+vendors and engines become `11L`, `DG`, `Gem`, `Mis`, `OAI`, `Nem`,
+`Pk`, `SM` and `Snx`, also inside other names (`my-openai-proxy` shows
+as `my-OAI-proxy`): `api/elevenlabs-live` is ` TT:11L/de`,
+`mixed/nemotron-openai` ` TT:Nem-OAI/de`. A replacement may be an icon.
+A name the rules leave empty, or a rule that isn't a valid regexp, shows
+the full name; without a profile the lighter says `none`. nil shows the
+full names:
 
 ```elisp
 (setq talktype-status-abbreviations nil)
 ```
 
 In a graphical frame the lighter can show the providers' logos instead
-of `11L`, `DG`, `Gem`, `Mis`, `OAI`, `Nem` and `Pk`. The logos are the
-vendors' marks, so TalkType ships none: `M-x talktype-fetch-icons`
-downloads them once, from each vendor's own site
+of `11L`, `DG`, `Gem`, `Mis`, `OAI`, `Nem`, `Pk`, `SM` and `Snx`. The
+logos are the vendors' marks, so TalkType ships none: `M-x
+talktype-fetch-icons` downloads them once, from each vendor's own site
 (`talktype-status-icon-urls`, over https only, each URL once, a whole
 PNG or SVG only, and no SVG using CSS variables, `var(--x)`, which
 librsvg may draw empty), into `talktype-icon-directory`
-(`$XDG_CACHE_HOME/talktype/icons/`, else `~/.cache/talktype/icons/`)
-and names in the echo area which worked. It is the only command that
-goes to the network; the mode line never does. Emacs waits for it, up
-to `talktype-icon-timeout` (15) seconds per URL; `C-g` stops it. Run it
-again when a URL changed. The lighter reads each logo once and keeps
-it: after putting files into the directory by hand, `M-x
+(`$XDG_CACHE_HOME/talktype/icons/`, else `~/.cache/talktype/icons/`) and
+names in the echo area which worked. It is the only command that goes to
+the network; the mode line never does. Emacs waits for it, up to
+`talktype-icon-timeout` (15) seconds per URL; `C-g` stops it. Run it
+again when a URL changed. The lighter reads each logo once and keeps it:
+after putting files into the directory by hand, `M-x
 talktype-reload-icons` shows them. A logo is drawn at the line height
 (`talktype-status-icon-height` sets pixels) over its abbreviation,
 matched as a whole part of the name (`Gem` gets one, `Gemini` doesn't),

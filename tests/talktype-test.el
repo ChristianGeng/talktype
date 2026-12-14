@@ -1506,6 +1506,9 @@ stub: no test reads the user's files or asks the real systemd."
                   ("mixed/nemotron-openai" . " TT:Nem-OAI/de")
                   ("local/parakeet" . " TT:Pk/de")
                   ("local/nemotron" . " TT:Nem/de")
+                  ("api/speechmatics-live" . " TT:SM/de")
+                  ("api/soniox-live" . " TT:Snx/de")
+                  ("api/speechmatics-after-stop" . " TT:SM·stop/de")
                   ("work/custom" . " TT:custom/de")))
     (should (equal (talktype-test--lighter-for (car case)) (cdr case)))))
 
@@ -1772,7 +1775,14 @@ which needs CSS variables."
     (should (string-match-p "\\.\\(?:png\\|svg\\)\\'" (cdr entry))))
   (should (equal (alist-get "OAI" (default-value 'talktype-status-icon-urls)
                             nil nil #'equal)
-                 "https://openai.com/apple-icon.png")))
+                 "https://openai.com/apple-icon.png"))
+  ;; Every vendor abbreviation the defaults produce has a logo (#201,
+  ;; #200), read from the abbreviations so a new vendor can't be missed.
+  (dolist (rule (default-value 'talktype-status-abbreviations))
+    (let ((short (cdr rule)))
+      (unless (member short '("" "·stop"))
+        (should (alist-get short (default-value 'talktype-status-icon-urls)
+                           nil nil #'equal))))))
 
 (ert-deftest talktype-test-fetch-icons-reports-an-svg-with-css-variables ()
   "A downloaded SVG using var( is reported as failed and not written."
