@@ -82,7 +82,12 @@ jobs:
       # thread's text is in Claude's prompt: text from a stranger could steer
       # them. So Claude gets them only on a thread that the owner, members,
       # collaborators and the installed apps (bots) alone wrote; on any
-      # other it runs without them, as before.
+      # other it runs without them, as before. On a trusted thread it may
+      # also read the web (WebFetch, WebSearch): a new engine needs the
+      # vendor's API docs (#200 and #201 could not be built here without
+      # them). A fetched page is untrusted text too, which is why this is
+      # on the trusted path only and every change still goes through a
+      # pull request that a person reviews and merges.
       - name: Trusted thread
         id: trust
         env:
@@ -105,7 +110,7 @@ jobs:
             echo "::notice::Text by others in #$N: Claude runs without shell tools."
             echo 'args=' >> "$GITHUB_OUTPUT"
           else
-            echo 'args=--allowedTools "Bash(uv:*),Bash(xvfb-run:*),Bash(emacs:*),Bash(TALKTYPE_EXPECT_BEAUPY=*),Bash(TALKTYPE_REQUIRE_E2E=*),Bash(bash -n:*),Bash(shellcheck:*)"' >> "$GITHUB_OUTPUT"
+            echo 'args=--allowedTools "Bash(uv:*),Bash(xvfb-run:*),Bash(emacs:*),Bash(TALKTYPE_EXPECT_BEAUPY=*),Bash(TALKTYPE_REQUIRE_E2E=*),Bash(bash -n:*),Bash(shellcheck:*),WebFetch,WebSearch"' >> "$GITHUB_OUTPUT"
           fi
           rm authors.txt
       - name: Run Claude
