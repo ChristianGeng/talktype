@@ -482,6 +482,68 @@ Point is at the end of CONTENT."
                         (default-value 'global-mode-string)))
     (should (equal global-mode-string '("local")))))
 
+;; A list whose first element is a symbol is a conditional in a mode
+;; line: (SYMBOL THEN ELSE) shows one branch and drops the rest.  EMMS's
+;; `emms-mode-line-string' first made the lighter vanish that way.
+
+(defvar talktype-test--emms-string nil
+  "Stands for `emms-mode-line-string', nil while nothing plays.")
+
+(defun talktype-test--shows (element)
+  "Non-nil if the default `global-mode-string' is a plain list holding ELEMENT.
+Batch Emacs renders no mode line (`format-mode-line' gives \"\"), so
+this checks the rule instead: a list whose first element is a
+non-keyword symbol is a conditional and drops what follows."
+  (let ((global (default-value 'global-mode-string)))
+    (and (consp global)
+         (not (and (symbolp (car global)) (not (keywordp (car global)))))
+         (member element global))))
+
+(ert-deftest talktype-test-global-add-survives-a-leading-symbol ()
+  (let ((saved (default-value 'global-mode-string)))
+    (unwind-protect
+        (progn
+          (set-default 'global-mode-string
+                       '(talktype-test--emms-string " BADGE "))
+          (talktype--global-add " TT:x")
+          (should (talktype-test--shows " TT:x"))
+          (should (talktype-test--shows " BADGE ")))
+      (set-default 'global-mode-string saved))))
+
+(ert-deftest talktype-test-rec-indicator-survives-a-leading-symbol ()
+  (let ((saved (default-value 'global-mode-string))
+        (talktype-mode-line t))
+    (unwind-protect
+        (progn
+          (set-default 'global-mode-string
+                       '(talktype-test--emms-string " BADGE "))
+          (talktype--mode-line-show)
+          (should (talktype-test--shows " BADGE "))
+          (should (talktype-test--shows talktype--mode-line-indicator)))
+      (set-default 'global-mode-string saved))))
+
+(ert-deftest talktype-test-status-tick-repairs-a-leading-symbol ()
+  ;; Something added a symbol in front after `talktype-mode' started.
+  (let ((saved (default-value 'global-mode-string)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'talktype--status-refresh) #'ignore)
+                  ((symbol-function 'talktype--status-watch-start) #'ignore))
+          (set-default 'global-mode-string
+                       '(talktype-test--emms-string " BADGE " " TT:x"))
+          (should-not (talktype-test--shows " TT:x"))
+          (talktype--status-tick)
+          (should (talktype-test--shows " TT:x")))
+      (set-default 'global-mode-string saved))))
+
+(ert-deftest talktype-test-global-guard-leaves-other-lists-alone ()
+  (let ((saved (default-value 'global-mode-string)))
+    (unwind-protect
+        (dolist (value '(nil ("" a) ((:eval (x)) "b") " s"))
+          (set-default 'global-mode-string (copy-tree value))
+          (talktype--global-guard)
+          (should (equal (default-value 'global-mode-string) value)))
+      (set-default 'global-mode-string saved))))
+
 ;; The tail: unsettled words at the end of the open dictation.
 
 (defun talktype-test--tail ()

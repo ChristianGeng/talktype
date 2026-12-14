@@ -157,7 +157,8 @@ The indicator goes on the default value, so a buffer-local
         (setq global (list global)))
       (unless (member talktype--mode-line-indicator global)
         (set-default 'global-mode-string
-                     (append global (list talktype--mode-line-indicator)))))))
+                     (append global (list talktype--mode-line-indicator))))
+      (talktype--global-guard))))
 
 (defun talktype--mode-line-hide ()
   "Remove the REC indicator from `global-mode-string'."
@@ -1409,7 +1410,11 @@ Nil when it does not exist or cannot be watched."
 
 (defun talktype--status-tick ()
   "The timer's check: the service; the profile too when no watch tells.
-A directory made since, or a watch that died, is watched again."
+A directory made since, or a watch that died, is watched again.
+Also puts back the empty string `talktype--global-guard' keeps in
+front of `global-mode-string', in case a package put a symbol there
+since."
+  (talktype--global-guard)
   (talktype--status-refresh (and (talktype--status-watch-start) t)))
 
 (defun talktype--status-file-changed (event)
@@ -1421,13 +1426,29 @@ A directory made since, or a watch that died, is watched again."
                   (nthcdr 2 event))
     (talktype--status-refresh)))
 
+(defun talktype--global-guard ()
+  "Keep the default `global-mode-string' a plain list of elements.
+A mode-line list whose first element is a symbol is a conditional,
+\(SYMBOL THEN ELSE): it shows one branch and drops everything after
+it.  A package that puts its variable first (EMMS's
+`emms-mode-line-string' after a reload) thus hides TalkType's
+elements.  An empty string in front keeps the list a list and shows
+nothing.  A keyword in front (`:eval', `:propertize') is a construct
+someone set on purpose and is left alone."
+  (let ((global (default-value 'global-mode-string)))
+    (when (and (consp global)
+               (symbolp (car global))
+               (not (keywordp (car global))))
+      (set-default 'global-mode-string (cons "" global)))))
+
 (defun talktype--global-add (element)
   "Add ELEMENT to the default `global-mode-string', once."
   (let ((global (default-value 'global-mode-string)))
     (unless (listp global)
       (setq global (list global)))
     (unless (member element global)
-      (set-default 'global-mode-string (append global (list element))))))
+      (set-default 'global-mode-string (append global (list element)))))
+  (talktype--global-guard))
 
 (defun talktype--global-remove (element)
   "Remove ELEMENT from the default `global-mode-string'."
