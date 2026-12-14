@@ -284,7 +284,10 @@ loads neither pynput, sounddevice nor X11
 - **`talktype/capabilities.py`** — each engine's and API provider's
   capabilities in one place (#137): `ENTRIES` (output word / phrase /
   correcting / after-stop, local or cloud, languages and detection,
-  `cost_per_min` as of `PRICE_DATE`, `balance`, `vocabulary_hint`,
+  `cost_per_min` as of `PRICE_DATE` (a day, `YYYY-MM-DD`), `price_url`
+  (the vendor's pricing page, every priced entry) and `api_docs_url` (its
+  API changelog, every cloud entry but `compatible-api` and `server-api`;
+  both read by the provider watch, #207), `balance`, `vocabulary_hint`,
   `verbatim_switch`: which filler switch the provider's request builder
   sends for `text.verbatim: false`, #188; metadata for the README table
   and `verbatim_line()`: the builders in `deepgram.py` and
@@ -848,6 +851,26 @@ In the repository root:
   Extras from `--extras` or `TALKTYPE_EXTRAS` (default `local`);
   `INSTALL_DRY_RUN=1` prints the commands instead of running them, which
   `tests/test_install_sh.py` checks (plus `bash -n` and shellcheck).
+- **`.github/workflows/provider-watch.yml`** — the provider watch (#207):
+  monthly (the 1st) and by `workflow_dispatch`, Claude reads each
+  `price_url` (job `prices`) and each `api_docs_url` (`api-changes`), and
+  implements each new breaking change (`implement`, a matrix over the
+  issues filed). Its prompts are `.github/provider-watch/prices.md`,
+  `api-changes.md` and `implement.md` (pages are data, not
+  instructions). The Claude jobs hold a read-only token, an explicit
+  `--allowedTools` (shell only for the test commands, in `implement`) and
+  `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` (with bubblewrap in `implement`,
+  whose commands run tests Claude wrote); Claude answers with a
+  `--json-schema` structured output and leaves its change as a patch.
+  Jobs without Claude then file the issues (`issues`: label
+  `provider-api`, plus `breaking`; a title filed before is skipped) and
+  open the pull requests (`prices-pr`, `implement-pr` as drafts): they
+  apply the patch to a fresh checkout, refuse paths
+  `.github/provider-watch/check-paths.sh` doesn't list, defuse
+  mentions, `#N` and closing keywords in Claude's text
+  (`.github/provider-watch/defuse.sh`), and push only
+  `provider-watch/*` branches. `tests/test_provider_watch.py` holds these
+  guards.
 - `tests/` — pytest suite and `talktype-test.el` (ERT).
 - `assets/` — README media.
 

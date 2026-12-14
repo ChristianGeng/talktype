@@ -239,9 +239,10 @@ sent no `EndOfTranscript`. TalkType then ends 0.3 s after a final that
 reaches the end of the audio, or 1.5 s after the last final, and keeps
 the recording for the retry key. The retry goes to the batch jobs API
 in the same region, which waits for the text in one request (1.5-5.5 s
-for a few seconds of audio) and is then deleted. $0.54 an hour
-real-time with `enhanced`, $0.30 `standard`, $0.27 `melia-1`, billed
-per second; no balance API. Accounts made before August 2026 got a
+for a few seconds of audio) and is then deleted. $0.80 an hour
+real-time with `enhanced`, $0.45 `standard`, $0.40 `melia-1`, billed
+per second (list rates, 2026-12-14; 33% less with the opt-in to model
+training); no balance API. Accounts made before August 2026 got a
 one-time $25 credit, new ones $100.
 
 ### Gemini Transcribe Live (`gemini-realtime`)

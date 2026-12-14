@@ -785,7 +785,7 @@ def test_the_stream_usage_is_priced_as_speechmatics(cloud):
     entry = t.stream_entry()
     assert entry.name == "speechmatics-realtime" and entry.location == "cloud"
     assert (
-        capabilities.cost_per_min(entry, {"transcription": {"language": "de"}}) == 0.009
+        capabilities.cost_per_min(entry, {"transcription": {"language": "de"}}) == 0.0133
     )
     cloud.speechmatics_realtime_url = "ws://127.0.0.1:9000/v2"
     assert t.stream_entry().location == "local"

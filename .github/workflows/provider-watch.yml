@@ -1,0 +1,499 @@
+name: Provider watch
+# Once a month (the 1st, 06:17 UTC) and by hand, Claude checks the
+# providers TalkType sends audio to (#207):
+#
+#   prices       reads each priced entry's price_url (talktype/capabilities.py);
+#                a changed price → prices-pr opens a pull request
+#                provider-watch/prices-YYYY-MM with old → new and the quoted line.
+#   api-changes  reads each vendor's api_docs_url for changes to what TalkType
+#                uses; issues files one issue per new change (label
+#                provider-api, plus breaking), skipping titles filed before.
+#   implement    runs Claude on each breaking issue filed in this run;
+#                implement-pr opens a draft pull request "Closes #N".
+#
+# By hand: gh workflow run provider-watch.yml -R ChristianGeng/talktype
+# (-f only=prices or -f only=api for one part; --ref BRANCH to try a branch,
+# whose pull requests then target that branch, the prices one named after
+# it; the issues it files are real ones).
+#
+# Guards. Pages on the web are untrusted: the prompts (.github/provider-watch/)
+# say so, and the jobs that run Claude hold a read-only token, get only the
+# tools in their --allowedTools (no shell but the test commands), and run
+# with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, which keeps the Claude token out of
+# the commands' environment (in implement, which runs tests Claude writes,
+# also in a PID namespace of their own). Claude's answer reaches GitHub only
+# through the jobs after it, which run no code from the change: they apply
+# its patch to a fresh checkout, refuse paths outside check-paths.sh's list,
+# defuse @mentions, #references and closing keywords (defuse.sh), and push
+# only provider-watch/* branches. Nothing merges and nothing pushes to main; a
+# person reviews every pull request, and a draft one is tried with a real
+# key first (CI has none).
+#
+# Pull requests opened with GITHUB_TOKEN start no workflow, so tests.yml
+# doesn't run on them (the jobs here ran the tests); close and reopen one,
+# or push to it, to run CI. Opening them needs the repository setting
+# "Allow GitHub Actions to create and approve pull requests"; without it
+# the branch is pushed and the run's summary links to it.
+on:
+  schedule:
+    - cron: "17 6 1 * *"
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Run one part only"
+        type: choice
+        options: [all, prices, api]
+        default: all
+
+permissions: {}
+
+concurrency:
+  group: provider-watch
+  cancel-in-progress: false
+
+jobs:
+  prices:
+    if: inputs.only != 'api'
+    runs-on: ubuntu-26.04  # as tests.yml: PortAudio 19.7 and its sound server
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
+    outputs:
+      changed: ${{ steps.patch.outputs.changed }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          # Code from Claude's change runs in this job: it must not leave a
+          # cache other workflows (claude.yml, tests.yml) restore.
+          enable-cache: false
+      - name: System packages
+        run: sudo apt-get update && sudo apt-get install -y libportaudio2 xvfb emacs-nox sakura xdotool xclip x11-utils shellcheck
+      - name: Sound server
+        run: |
+          sudo apt-get install -y --no-install-recommends pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          pactl info
+      - name: Prompt
+        id: prompt
+        run: |
+          {
+            echo 'text<<PROVIDER_WATCH_EOF'
+            cat .github/provider-watch/prices.md
+            echo
+            echo "Today's date: $(date -u +%F)"
+            echo 'PROVIDER_WATCH_EOF'
+          } >> "$GITHUB_OUTPUT"
+      - name: Run Claude
+        id: claude
+        uses: anthropics/claude-code-action@c0949c50a78c1ec8ce2647db36629b870e715d0c # v1.0.268
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: ${{ steps.prompt.outputs.text }}
+          claude_args: >-
+            --max-turns 80
+            --allowedTools "WebFetch,WebSearch,Read,Edit,Glob,Grep"
+            --json-schema '{"type":"object","properties":{"changed":{"type":"boolean"},"summary":{"type":"string"},"pr_body":{"type":"string"}},"required":["changed","summary","pr_body"]}'
+      - name: Summary
+        if: always()
+        env:
+          OUT: ${{ steps.claude.outputs.structured_output }}
+        run: |
+          echo "## Prices ($(date -u +%F))" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$OUT" ]; then
+            jq -r '.summary' <<< "$OUT" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Claude gave no answer; see the log." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      # Before any code from the change runs.
+      - name: Paths
+        run: |
+          git add -A
+          bash .github/provider-watch/check-paths.sh prices
+      # The table follows capabilities.py; Claude has no shell to run it.
+      - name: Comparison table
+        run: uv run python -m talktype.comparison README.md
+      - name: Patch
+        id: patch
+        env:
+          OUT: ${{ steps.claude.outputs.structured_output }}
+        run: |
+          git add -A
+          mkdir -p "$RUNNER_TEMP/out"
+          git diff --cached --binary > "$RUNNER_TEMP/out/changes.patch"
+          if [ ! -s "$RUNNER_TEMP/out/changes.patch" ]; then
+            echo "No price changed: no pull request." >> "$GITHUB_STEP_SUMMARY"
+            echo changed=false >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          bash .github/provider-watch/check-paths.sh prices
+          jq -r '.pr_body' <<< "$OUT" > "$RUNNER_TEMP/out/body.md"
+          echo changed=true >> "$GITHUB_OUTPUT"
+      - name: Tests
+        if: steps.patch.outputs.changed == 'true'
+        run: |
+          xvfb-run -a uv run --python 3.13 pytest -q -p no:cacheprovider
+          emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.patch.outputs.changed == 'true'
+        with:
+          name: prices
+          path: ${{ runner.temp }}/out/
+          retention-days: 7
+
+  prices-pr:
+    needs: prices
+    if: needs.prices.outputs.changed == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: prices
+          path: ${{ runner.temp }}/out
+      - name: Apply
+        run: |
+          git apply --index "$RUNNER_TEMP/out/changes.patch"
+          bash .github/provider-watch/check-paths.sh prices
+      - name: Pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          branch="provider-watch/prices-$(date -u +%Y-%m)"
+          if [ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ]; then
+            branch="$branch-for-${GITHUB_REF_NAME//[^A-Za-z0-9._-]/-}"  # a trial run's own
+          fi
+          if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
+            echo "::error::$branch exists already: delete it (closing its pull request) to propose again."
+            exit 1
+          fi
+          git switch -c "$branch"
+          git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -q -m "Update provider prices" \
+              -m "Read from the vendors' pricing pages by provider-watch.yml: $RUN_URL"
+          git push origin "HEAD:refs/heads/$branch"
+          {
+            bash .github/provider-watch/defuse.sh < "$RUNNER_TEMP/out/body.md"
+            echo
+            echo "---"
+            echo "Opened by [provider-watch.yml]($RUN_URL); the tests passed there."
+            echo "Check each price on its page before merging: these prices go into the usage records."
+            echo "CI doesn't start on a pull request opened by the workflow: close and reopen it to run tests.yml."
+          } > body.md
+          if ! gh pr create --base "$GITHUB_REF_NAME" --head "$branch" \
+              --title "Update provider prices ($(date -u +%Y-%m))" --body-file body.md; then
+            echo "::warning::Could not open the pull request (repository setting?); the branch is pushed."
+            echo "Pushed [$branch]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$GITHUB_REF_NAME...$branch)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  api-changes:
+    if: inputs.only != 'prices'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      issues: read
+    env:
+      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
+    outputs:
+      changes: ${{ steps.claude.outputs.structured_output }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      # The issues filed before, for Claude to skip: it has no shell.
+      - name: Known issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p .provider-watch-input
+          gh issue list --label provider-api --state all --limit 500 \
+            --json number,title,state,body > .provider-watch-input/known-issues.json
+      - name: Prompt
+        id: prompt
+        run: |
+          {
+            echo 'text<<PROVIDER_WATCH_EOF'
+            cat .github/provider-watch/api-changes.md
+            echo
+            echo "Today's date: $(date -u +%F)"
+            echo 'PROVIDER_WATCH_EOF'
+          } >> "$GITHUB_OUTPUT"
+      - name: Run Claude
+        id: claude
+        uses: anthropics/claude-code-action@c0949c50a78c1ec8ce2647db36629b870e715d0c # v1.0.268
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: ${{ steps.prompt.outputs.text }}
+          claude_args: >-
+            --max-turns 80
+            --allowedTools "WebFetch,WebSearch,Read,Glob,Grep"
+            --json-schema '{"type":"object","properties":{"summary":{"type":"string"},"changes":{"type":"array","maxItems":10,"items":{"type":"object","properties":{"vendor":{"type":"string"},"title":{"type":"string"},"breaking":{"type":"boolean"},"body":{"type":"string"}},"required":["vendor","title","breaking","body"]}}},"required":["summary","changes"]}'
+      - name: Summary
+        if: always()
+        env:
+          OUT: ${{ steps.claude.outputs.structured_output }}
+        run: |
+          echo "## API changes ($(date -u +%F))" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$OUT" ]; then
+            jq -r '.summary' <<< "$OUT" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Claude gave no answer; see the log." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  issues:
+    needs: api-changes
+    if: needs.api-changes.outputs.changes != ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      breaking: ${{ steps.file.outputs.breaking }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: File issues
+        id: file
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CHANGES: ${{ needs.api-changes.outputs.changes }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -o pipefail
+          for label in provider-api breaking; do
+            if ! gh api "repos/$GH_REPO/labels/$label" > /dev/null 2>&1; then
+              case $label in
+                provider-api) gh label create provider-api --color 5319e7 --description "A provider changes an API TalkType uses" ;;
+                breaking) gh label create breaking --color b60205 --description "Breaks or will break TalkType" ;;
+              esac
+            fi
+          done
+          gh issue list --label provider-api --state all --limit 500 --json title --jq '.[].title' > known.txt
+          breaking=()
+          n=$(jq '.changes | length' <<< "$CHANGES")
+          for ((i = 0; i < n && i < 10; i++)); do
+            vendor=$(jq -r ".changes[$i].vendor" <<< "$CHANGES" | tr -d '\r\n' | cut -c1-30)
+            what=$(jq -r ".changes[$i].title" <<< "$CHANGES" | tr -d '\r\n' | cut -c1-100)
+            title=$(printf '%s: %s\n' "$vendor" "$what" | bash .github/provider-watch/defuse.sh)
+            if grep -Fxq -- "$title" known.txt; then
+              echo "Filed before: $title" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            {
+              jq -r ".changes[$i].body" <<< "$CHANGES" | bash .github/provider-watch/defuse.sh
+              echo
+              echo "---"
+              echo "Filed by [provider-watch.yml]($RUN_URL) from the vendor's pages; check the source before acting on it."
+            } > body.md
+            labels=(--label provider-api)
+            if [ "$(jq -r ".changes[$i].breaking" <<< "$CHANGES")" = true ]; then
+              labels+=(--label breaking)
+            fi
+            url=$(gh issue create --title "$title" --body-file body.md "${labels[@]}")
+            printf '%s\n' "$title" >> known.txt  # a title twice in one answer
+            echo "Filed $url: $title" >> "$GITHUB_STEP_SUMMARY"
+            if [ "${#labels[@]}" -gt 2 ]; then
+              breaking+=("${url##*/}")
+            fi
+          done
+          echo "breaking=$(jq -cn '$ARGS.positional | map(tonumber)' --args "${breaking[@]}")" >> "$GITHUB_OUTPUT"
+
+  implement:
+    needs: issues
+    if: needs.issues.outputs.breaking != '' && needs.issues.outputs.breaking != '[]'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      issues: read
+    env:
+      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        issue: ${{ fromJSON(needs.issues.outputs.breaking) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          # Code from Claude's change runs in this job: it must not leave a
+          # cache other workflows (claude.yml, tests.yml) restore.
+          enable-cache: false
+      - name: System packages
+        run: sudo apt-get update && sudo apt-get install -y libportaudio2 xvfb emacs-nox sakura xdotool xclip x11-utils shellcheck
+      - name: Sound server
+        run: |
+          sudo apt-get install -y --no-install-recommends pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          pactl info
+      # Claude writes tests and runs them: its commands run in a PID
+      # namespace of their own (bubblewrap), so they can't read the Claude
+      # token from its process either, as claude-code-action does for
+      # untrusted input.
+      - name: Subprocess isolation
+        run: |
+          sudo apt-get install -y --no-install-recommends bubblewrap socat
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      # The issue, for Claude to read: it has no gh.
+      - name: Issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE: ${{ matrix.issue }}
+        run: |
+          mkdir -p .provider-watch-input
+          echo .provider-watch-input/ >> .git/info/exclude
+          gh issue view "$ISSUE" --json number,title,body,labels > .provider-watch-input/issue.json
+      - name: Prompt
+        id: prompt
+        env:
+          ISSUE: ${{ matrix.issue }}
+        run: |
+          {
+            echo 'text<<PROVIDER_WATCH_EOF'
+            cat .github/provider-watch/implement.md
+            echo
+            echo "The issue: #$ISSUE. Today's date: $(date -u +%F)"
+            echo 'PROVIDER_WATCH_EOF'
+          } >> "$GITHUB_OUTPUT"
+      - name: Run Claude
+        id: claude
+        uses: anthropics/claude-code-action@c0949c50a78c1ec8ce2647db36629b870e715d0c # v1.0.268
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: ${{ steps.prompt.outputs.text }}
+          claude_args: >-
+            --max-turns 150
+            --allowedTools "WebFetch,WebSearch,Read,Edit,Write,Glob,Grep,Bash(xvfb-run -a uv run --python 3.13 pytest -q -p no:cacheprovider:*),Bash(emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit),Bash(uv run python -m talktype.comparison README.md),Bash(git diff:*),Bash(git status:*)"
+            --json-schema '{"type":"object","properties":{"pr_title":{"type":"string"},"pr_body":{"type":"string"},"summary":{"type":"string"}},"required":["pr_title","pr_body","summary"]}'
+      - name: Summary
+        if: always()
+        env:
+          OUT: ${{ steps.claude.outputs.structured_output }}
+          ISSUE: ${{ matrix.issue }}
+        run: |
+          echo "## Implement #$ISSUE" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$OUT" ]; then
+            jq -r '.summary' <<< "$OUT" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Claude gave no answer; see the log." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Patch
+        id: patch
+        env:
+          OUT: ${{ steps.claude.outputs.structured_output }}
+        run: |
+          git add -A
+          mkdir -p "$RUNNER_TEMP/out"
+          git diff --cached --binary > "$RUNNER_TEMP/out/changes.patch"
+          if [ ! -s "$RUNNER_TEMP/out/changes.patch" ]; then
+            echo "No change: no pull request." >> "$GITHUB_STEP_SUMMARY"
+            echo changed=false >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          bash .github/provider-watch/check-paths.sh implement
+          jq -r '.pr_title' <<< "$OUT" > "$RUNNER_TEMP/out/title.txt"
+          jq -r '.pr_body' <<< "$OUT" > "$RUNNER_TEMP/out/body.md"
+          echo changed=true >> "$GITHUB_OUTPUT"
+      # A draft pull request is opened either way; its body says how this went.
+      - name: Tests
+        if: steps.patch.outputs.changed == 'true'
+        run: |
+          if xvfb-run -a uv run --python 3.13 pytest -q -p no:cacheprovider &&
+             emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit; then
+            echo passed > "$RUNNER_TEMP/out/tests.txt"
+          else
+            echo failed > "$RUNNER_TEMP/out/tests.txt"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.patch.outputs.changed == 'true'
+        with:
+          name: implement-${{ matrix.issue }}
+          path: ${{ runner.temp }}/out/
+          retention-days: 7
+
+  implement-pr:
+    needs: [issues, implement]
+    if: ${{ !cancelled() && needs.issues.outputs.breaking != '' && needs.issues.outputs.breaking != '[]' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    strategy:
+      fail-fast: false
+      matrix:
+        issue: ${{ fromJSON(needs.issues.outputs.breaking) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        id: download
+        continue-on-error: true  # no artifact: Claude changed nothing
+        with:
+          name: implement-${{ matrix.issue }}
+          path: ${{ runner.temp }}/out
+      - name: Apply
+        id: apply
+        if: steps.download.outcome == 'success'
+        run: |
+          git apply --index "$RUNNER_TEMP/out/changes.patch"
+          bash .github/provider-watch/check-paths.sh implement
+      - name: Draft pull request
+        if: steps.apply.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ matrix.issue }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          branch="provider-watch/issue-$ISSUE"
+          if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
+            echo "::error::$branch exists already: delete it (closing its pull request) to propose again."
+            exit 1
+          fi
+          title=$(tr -d '\r\n' < "$RUNNER_TEMP/out/title.txt" | cut -c1-72 | bash .github/provider-watch/defuse.sh)
+          title=${title:-"Follow the provider API change in #$ISSUE"}
+          git switch -c "$branch"
+          git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -q -m "$title" -m "Closes #$ISSUE. Written by provider-watch.yml: $RUN_URL"
+          git push origin "HEAD:refs/heads/$branch"
+          {
+            echo "Closes #$ISSUE"
+            echo
+            bash .github/provider-watch/defuse.sh < "$RUNNER_TEMP/out/body.md"
+            echo
+            echo "---"
+            echo "Written by Claude in [provider-watch.yml]($RUN_URL); tests there: **$(cat "$RUNNER_TEMP/out/tests.txt")**."
+            echo
+            echo "**Before merging, check it live with a real key on a developer machine**: CI has no provider keys, and the tests run against fake servers."
+            echo "CI doesn't start on a pull request opened by the workflow: close and reopen it, or push to it, to run tests.yml."
+          } > body.md
+          if ! gh pr create --draft --base "$GITHUB_REF_NAME" --head "$branch" \
+              --title "$title" --body-file body.md; then
+            echo "::warning::Could not open the pull request (repository setting?); the branch is pushed."
+            echo "Pushed [$branch]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$GITHUB_REF_NAME...$branch)." >> "$GITHUB_STEP_SUMMARY"
+          fi

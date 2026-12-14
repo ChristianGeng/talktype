@@ -77,8 +77,10 @@ HINTS = (
 # none TalkType sends.
 VERBATIM_SWITCHES = ("no_verbatim", "filler_words", "remove_disfluencies")
 
-# The list prices below, in USD per minute of audio, as of this month.
-PRICE_DATE = "2026-12"
+# The list prices below, in USD per minute of audio, as of this day (read
+# from each entry's price_url); .github/workflows/provider-watch.yml checks
+# them monthly and proposes a new date with any change.
+PRICE_DATE = "2026-12-14"
 CONFIG_KEY = "cost_per_min"
 
 # A provider's remaining credit, given a key that may read it (balance.py;
@@ -118,6 +120,11 @@ class Capability:
     verbatim_switch: str | None = None  # VERBATIM_SWITCHES
     # Whether text.prompt (#192) is sent: a real prompt, not a term list.
     takes_prompt: bool = False
+    # The vendor's pricing page the prices come from (every priced entry).
+    price_url: str | None = None
+    # The vendor's changelog for its API (every cloud entry with a vendor),
+    # where provider-watch.yml looks for changes to what TalkType uses.
+    api_docs_url: str | None = None
 
 
 def _local(name, label, output, languages, hint=None, prompt=False) -> Capability:
@@ -138,20 +145,35 @@ def _local(name, label, output, languages, hint=None, prompt=False) -> Capabilit
 # What apiprompt.form asks an OpenAI-form API for without transcription.api_model.
 OPENAI_FORM_MODEL = "whisper-1"
 
-# Prices: https://developers.openai.com/api/docs/pricing (realtime
-# transcription is billed at the transcription model's rate; the defaults
-# are gpt-4o-mini-transcribe live and whisper-1 for the API),
-# https://docs.mistral.ai/inference/pricing (Voxtral Mini Transcribe
-# Realtime 3, Voxtral Mini Transcribe 3), https://deepgram.com/pricing
-# (Nova-3 pay as you go; streaming at a promotional price, monolingual,
-# multilingual for `multi`), https://elevenlabs.io/pricing/api (Scribe v2
-# Realtime and v3 Live $0.22 an hour, Scribe v2 and v3 $0.20 an hour;
-# keyterms cost extra, which these prices leave out),
-# https://www.speechmatics.com/pricing (self-serve rates per hour, billed
-# per second: real-time Enhanced $0.54, Standard $0.30, Melia 1 $0.27,
-# Oak 1 $0.31; pre-recorded $0.50, $0.30, $0.16, $0.20),
-# https://soniox.com/pricing (real-time $0.12 an hour, billed for the
-# stream's whole duration).
+# Each vendor's pricing page and API changelog (price_url, api_docs_url).
+OPENAI_PRICES = "https://developers.openai.com/api/docs/pricing"
+OPENAI_CHANGES = "https://developers.openai.com/api/docs/changelog"
+MISTRAL_PRICES = "https://docs.mistral.ai/inference/pricing"
+MISTRAL_CHANGES = "https://docs.mistral.ai/resources/release-notes"
+DEEPGRAM_PRICES = "https://deepgram.com/pricing"
+DEEPGRAM_CHANGES = "https://developers.deepgram.com/changelog"
+ELEVENLABS_PRICES = "https://elevenlabs.io/pricing/api"
+ELEVENLABS_CHANGES = "https://elevenlabs.io/docs/changelog"
+GEMINI_PRICES = "https://aistudio.google.com/docs/pricing"
+GEMINI_CHANGES = "https://aistudio.google.com/docs/changelog"
+SPEECHMATICS_PRICES = "https://www.speechmatics.com/pricing.md"  # the page as Markdown
+SPEECHMATICS_CHANGES = "https://speechmatics.featurebase.app/en/changelog"
+SONIOX_PRICES = "https://soniox.com/pricing"
+SONIOX_CHANGES = "https://docs.soniox.com/stt/models"  # models, changelog, deprecations
+OPENROUTER_CHANGES = "https://openrouter.ai/docs/changelog"
+
+# How the prices are read: OpenAI bills realtime transcription at the
+# transcription model's rate (the defaults are gpt-4o-mini-transcribe live
+# and whisper-1 for the API); Mistral's are Voxtral Mini Transcribe
+# Realtime 3 and Voxtral Mini Transcribe 3; Deepgram's Nova-3 pay as you go
+# (streaming at a promotional price, monolingual, multilingual for
+# `multi`); ElevenLabs' Scribe v2 Realtime and v3 Live $0.22 an hour, Scribe
+# v2 and v3 $0.20 an hour (keyterms cost extra, which these prices leave
+# out); Speechmatics' self-serve list rates per hour, billed per second,
+# without the opt-in model-training discount (33% off): real-time Enhanced
+# $0.80, Standard $0.45, Melia 1 $0.40, Oak 1 $0.46; pre-recorded $0.75,
+# $0.45, $0.24, $0.30; Soniox's real-time $0.12 an
+# hour, billed for the stream's whole duration.
 ENTRIES: dict[str, Capability] = {
     c.name: c
     for c in (
@@ -183,6 +205,8 @@ ENTRIES: dict[str, Capability] = {
             model_key="realtime_model",
             vocabulary_hint="prompt",
             takes_prompt=True,
+            price_url=OPENAI_PRICES,
+            api_docs_url=OPENAI_CHANGES,
         ),
         # Deltas, never corrected.
         Capability(
@@ -198,6 +222,8 @@ ENTRIES: dict[str, Capability] = {
             default_model=mistral_realtime.DEFAULT_MODEL,
             model_key="mistral_realtime_model",
             vocabulary_hint="context_bias",
+            price_url=MISTRAL_PRICES,
+            api_docs_url=MISTRAL_CHANGES,
         ),
         # Final results per stretch of speech; interim ones only to the Emacs tail.
         Capability(
@@ -216,6 +242,8 @@ ENTRIES: dict[str, Capability] = {
             balance=balance.deepgram,
             vocabulary_hint="keyterm",
             verbatim_switch="filler_words",
+            price_url=DEEPGRAM_PRICES,
+            api_docs_url=DEEPGRAM_CHANGES,
         ),
         # Committed transcripts per stretch of speech (VAD); partial ones
         # only to the Emacs tail.
@@ -234,6 +262,8 @@ ENTRIES: dict[str, Capability] = {
             balance=balance.elevenlabs,
             vocabulary_hint="keyterms",
             verbatim_switch="no_verbatim",
+            price_url=ELEVENLABS_PRICES,
+            api_docs_url=ELEVENLABS_CHANGES,
         ),
         # Final pieces per stretch of speech; interim hypotheses only to the
         # Emacs tail. $0.0038 audio in plus $0.0026 text out a minute.
@@ -250,6 +280,8 @@ ENTRIES: dict[str, Capability] = {
             default_model=gemini.DEFAULT_MODEL,
             model_key="gemini_realtime_model",
             vocabulary_hint="customVocabulary",
+            price_url=GEMINI_PRICES,
+            api_docs_url=GEMINI_CHANGES,
         ),
         # Final transcripts within max_delay (1 s by default); partials only
         # to the Emacs tail. Enhanced and standard take a language; without
@@ -262,18 +294,20 @@ ENTRIES: dict[str, Capability] = {
             None,
             True,
             "multi",
-            0.009,
-            auto_cost_per_min=0.0045,
+            0.0133,
+            auto_cost_per_min=0.00667,
             model_prices={
-                "enhanced": 0.009,
-                "standard": 0.005,
-                "melia-1": 0.0045,
-                "oak-1": 0.00517,
+                "enhanced": 0.0133,
+                "standard": 0.0075,
+                "melia-1": 0.00667,
+                "oak-1": 0.00767,
             },
             default_model=speechmatics.DEFAULT_MODEL,
             model_key="speechmatics_realtime_model",
             vocabulary_hint="additional_vocab",
             verbatim_switch="remove_disfluencies",
+            price_url=SPEECHMATICS_PRICES,
+            api_docs_url=SPEECHMATICS_CHANGES,
         ),
         # Final tokens typed as whole words, an endpoint after a pause ends
         # a turn; provisional tokens only to the Emacs tail.
@@ -290,6 +324,8 @@ ENTRIES: dict[str, Capability] = {
             default_model=soniox.DEFAULT_MODEL,
             model_key="soniox_realtime_model",
             vocabulary_hint="context",
+            price_url=SONIOX_PRICES,
+            api_docs_url=SONIOX_CHANGES,
         ),
         Capability(
             "openai-api",
@@ -309,6 +345,8 @@ ENTRIES: dict[str, Capability] = {
             model_key="api_model",
             vocabulary_hint="prompt",
             takes_prompt=True,
+            price_url=OPENAI_PRICES,
+            api_docs_url=OPENAI_CHANGES,
         ),
         Capability(
             "mistral-api",
@@ -329,6 +367,8 @@ ENTRIES: dict[str, Capability] = {
             default_model=OPENAI_FORM_MODEL,
             model_key="api_model",
             vocabulary_hint="context_bias",
+            price_url=MISTRAL_PRICES,
+            api_docs_url=MISTRAL_CHANGES,
         ),
         Capability(
             "deepgram-api",
@@ -346,6 +386,8 @@ ENTRIES: dict[str, Capability] = {
             balance=balance.deepgram,
             vocabulary_hint="keyterm",
             verbatim_switch="filler_words",
+            price_url=DEEPGRAM_PRICES,
+            api_docs_url=DEEPGRAM_CHANGES,
         ),
         Capability(
             "elevenlabs-api",
@@ -362,6 +404,8 @@ ENTRIES: dict[str, Capability] = {
             balance=balance.elevenlabs,
             vocabulary_hint="keyterms",
             verbatim_switch="no_verbatim",
+            price_url=ELEVENLABS_PRICES,
+            api_docs_url=ELEVENLABS_CHANGES,
         ),
         # Batch detects the language without one (`auto`).
         Capability(
@@ -372,17 +416,19 @@ ENTRIES: dict[str, Capability] = {
             None,
             True,
             None,
-            0.00833,
+            0.0125,
             model_prices={
-                "enhanced": 0.00833,
-                "standard": 0.005,
-                "melia-1": 0.00267,
-                "oak-1": 0.00333,
+                "enhanced": 0.0125,
+                "standard": 0.0075,
+                "melia-1": 0.004,
+                "oak-1": 0.005,
             },
             default_model=speechmatics.DEFAULT_MODEL,
             model_key="api_model",
             vocabulary_hint="additional_vocab",
             verbatim_switch="remove_disfluencies",
+            price_url=SPEECHMATICS_PRICES,
+            api_docs_url=SPEECHMATICS_CHANGES,
         ),
         # The price depends on the model routed to.
         Capability(
@@ -398,6 +444,7 @@ ENTRIES: dict[str, Capability] = {
             model_key="api_model",
             vocabulary_hint="prompt",
             takes_prompt=True,
+            api_docs_url=OPENROUTER_CHANGES,
         ),
         # Another OpenAI-compatible API (Groq, a local server with that form);
         # local when its host is this machine (capabilities_for).
