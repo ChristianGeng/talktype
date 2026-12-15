@@ -180,6 +180,7 @@ def test_an_endpoint_releases_a_held_number(api, monkeypatch):
 
 
 def test_a_server_error_ends_the_stream_and_says_so(api, capsys):
+    api.env.config.credit_fallback = False  # 402 is a used-up credit otherwise (#153)
     session = t.SonioxRealtimeSession()
     api.conn.push(
         {

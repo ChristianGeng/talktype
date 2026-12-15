@@ -51,6 +51,7 @@ import re
 import urllib.parse
 from dataclasses import dataclass, field
 
+from talktype import credit
 from talktype.interim import Segment
 from talktype.realtime import clean
 
@@ -167,6 +168,7 @@ class Transcript:
     interim: str = ""  # the open turn's partial text
     error: str | None = None  # the first error, which ends the session
     refused: bool = False  # the key was refused: read it again
+    quota: bool = False  # the error is a used-up credit or quota (#153), not a rate limit
     final_commit: str = "no"  # "no", "sent" (Terminate), "answered"
     type_interim: bool = False
     uncertain: bool = False
@@ -183,6 +185,10 @@ class Transcript:
             text = _reason(event)
             self.error = self.error or text
             self.refused = self.refused or _refused(event)
+            # "Insufficient Funds", per
+            # https://www.assemblyai.com/docs/speech-to-text/streaming (error codes);
+            # "Too many concurrent sessions" is a limit, never credit.
+            self.quota = self.quota or credit.lacks(event.get("error"))
             return []
         self._sync()
         if kind == "Termination":

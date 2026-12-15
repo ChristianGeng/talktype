@@ -644,6 +644,7 @@ transcription:
   # final_engine: whisper  # engine after you stop (or api); default: the streaming engine
   stream_interval: 1.0     # seconds between passes (whisper, parakeet)
   stream_tail: true        # Emacs: show unsettled words dimmed (whisper, parakeet, deepgram-realtime, elevenlabs-realtime, gemini-realtime, speechmatics-realtime, soniox-realtime, assemblyai-realtime, gladia-realtime)
+  credit_fallback: true    # a cloud engine's credit used up: local Nemotron/Whisper takes over (see "When the cloud credit runs out")
   parakeet_model: nemo-parakeet-tdt-0.6b-v3
   nemotron_model: onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4
   nemotron_threads: 4
@@ -2946,6 +2947,53 @@ recording keeps it for the retry key. The key goes only over https (or plain
 http to this machine), and the start-up lines show the URL without
 credentials. With `text.api_vocabulary`, the vocabulary goes along with
 each recording ([Vocabulary](#vocabulary)).
+
+### When the cloud credit runs out
+
+Use the cloud while the credit lasts, then dictate locally. When a cloud
+stream engine says its credit or quota is used up, TalkType:
+
+1. shows `⚠️ CREDIT` (for example `elevenlabs credit used up; now nemotron`)
+   instead of `STREAM FAILED`, plays no error beep and logs one `credit:`
+   line (engine names only, never the key);
+2. transcribes **that dictation's recording** locally and writes the words
+   the stream had not typed yet, instead of keeping it for a retry the same
+   account would refuse;
+3. streams with the local engine **for the rest of the run**, until
+   TalkType restarts (a `final_engine: api` becomes the local engine too,
+   so the retry key and the final pass skip the empty account).
+
+The local engine is **Nemotron if its extra is installed, else Whisper**.
+With a profile that loads no local model (`final_engine: api`, for example
+`api/elevenlabs-live`) it is **loaded on demand**: a few seconds of delay
+once (the `⚠️ CREDIT` status reads `Loading nemotron...`), plus the model
+download on the first ever use (~790 MB Nemotron, ~150 MB Whisper). If it
+can't load, the other one is tried; if neither loads, the stream fails as
+before and the recording stays for the retry key. Top up the account and
+restart TalkType (or switch profile) to use the cloud again.
+
+Each provider's own error counts, never a rate limit (a 429 for too many
+requests, concurrent connections, a quota per minute passes by itself):
+
+| Engine | Counts as used-up credit |
+|---|---|
+| `elevenlabs-realtime` | message `quota_exceeded`; batch: `detail.status: quota_exceeded`, HTTP 402 |
+| `deepgram-realtime` | `INSUFFICIENT_CREDITS`, HTTP 402 (also the pre-recorded retry) |
+| `soniox-realtime` | error code 402 (organization balance exhausted) |
+| `speechmatics-realtime` | error type `insufficient_funds` |
+| `assemblyai-realtime` | "Insufficient Funds" |
+| `gladia-realtime` | HTTP / error status 402 |
+| `openai-realtime` | `insufficient_quota` |
+| `mistral-realtime` | HTTP 402, or an error saying the balance or quota is used up |
+| `gemini-realtime` | `RESOURCE_EXHAUSTED` saying the quota is exceeded or billing is needed (not "per minute") |
+
+The doc page each comes from is named in that engine's module. These errors
+were written from the documentation, not run against live accounts without
+credit; one that a provider words differently falls back to the ordinary
+`STREAM FAILED` and the retry key.
+
+`transcription.credit_fallback: false` (`--no-credit-fallback`) turns it off:
+a used-up credit is then an ordinary stream failure.
 
 ### Model Sizes
 

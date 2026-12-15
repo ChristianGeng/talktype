@@ -243,6 +243,7 @@ def test_a_refused_init_request_reads_the_key_again_next_time(api, monkeypatch):
 
 
 def test_other_init_failures_fail_the_stream(api):
+    api.env.config.credit_fallback = False  # a 402 is a used-up credit otherwise (#153)
     api.answer = Answer(402, {"statusCode": 402, "message": "no credit"})
     session = t.GladiaRealtimeSession()
     session.finish()

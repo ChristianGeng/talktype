@@ -50,6 +50,7 @@ from talktype import apikey
 from talktype import apiprompt
 from talktype import autostop
 from talktype import capabilities
+from talktype import credit
 from talktype import deepgram
 from talktype import elevenlabs
 from talktype import soniox
@@ -614,6 +615,15 @@ Examples:
              "Tilix or Alacritty, but not xterm or urxvt; else keystrokes, pasting "
              "chunks with non-ASCII characters), emacs (emacsclient and talktype.el), kitty, "
              "type (keystrokes via xdotool) or paste (clipboard and Ctrl+V per chunk)"
+    )
+    parser.add_argument(
+        "--credit-fallback",
+        action=argparse.BooleanOptionalAction,
+        default=trans.get("credit_fallback", True),
+        help="When a cloud stream engine's credit or quota is used up, transcribe that "
+             "recording locally (Nemotron if installed, else Whisper, loaded on demand "
+             "if nothing local runs) and stream with it until TalkType restarts "
+             "(default: on; off keeps the recording for the retry key)"
     )
     parser.add_argument(
         "--stream-tail",
@@ -2001,6 +2011,112 @@ def uses_api_after_stop() -> bool:
     return bool(config.api) or config.final_engine == "api"
 
 
+class CreditExhausted(RuntimeError):
+    """A batch API said the credit or quota is used up (#153), not that the
+    request failed: `transcribe` goes on with a local engine."""
+
+
+def credit_fallback_on() -> bool:
+    """Whether a used-up cloud credit switches to a local engine (#153)."""
+    return bool(getattr(config, "credit_fallback", True))
+
+
+def local_loaded(engine: str) -> bool:
+    return (nemotron_engine if engine == "nemotron" else whisper_model) is not None
+
+
+def load_whisper_late():
+    """Load Whisper when a used-up credit needs it and nothing local runs
+    (`final_engine: api` loads none at start)."""
+    global whisper_model
+    from faster_whisper import WhisperModel
+
+    print(f"Loading Whisper model '{config.model}'... (first run downloads ~150MB)")
+    whisper_model = WhisperModel(
+        config.model, device="auto", compute_type="auto", cpu_threads=config.cpu_threads
+    )
+    print("Model loaded.")
+    load_hotwords()
+
+
+def switch_to_local(source: str) -> str | None:
+    """A used-up credit (#153): the local engine takes over, for the rest of
+    the run. Nemotron if its extra is installed, else Whisper, loaded now if
+    it is not (a few seconds; `final_engine: api` starts without one). A
+    cloud stream engine becomes the local one, and so does an `api` final
+    engine, as the retry key would reach the same account. Returns the
+    engine, or None when none could be loaded (then nothing changes).
+    `source` is the engine or host that ran out, for the status and the log;
+    never the key."""
+    first = credit.local_engine(engines.installed("nemotron"))
+    for name in dict.fromkeys((first, "whisper")):
+        loading = not local_loaded(name)
+        log_stream_safely(credit.log_line(source, name, loading))
+        try:
+            if loading:
+                show_status("⚠️ CREDIT", f"Loading {name}...")
+                {"nemotron": load_nemotron, "whisper": load_whisper_late}[name]()
+        except (ImportError, SystemExit, Exception) as error:
+            reason = str(error).splitlines()[0] if str(error) else type(error).__name__
+            log_stream_safely(f"credit: local {name} could not be loaded: {reason}")
+            continue
+        if config.stream and config.stream_engine in engines.CLOUD:
+            config.stream_engine = name
+        if config.final_engine == "api":
+            config.final_engine = name
+        show_status("⚠️ CREDIT", credit.status_detail(source, name))
+        return name
+    return None
+
+
+def transcribe_locally(audio: np.ndarray, engine: str) -> str:
+    """The whole recording through the local `engine` (Nemotron or Whisper)."""
+    if engine == "nemotron":
+        return nemotron.transcribe(nemotron_engine, audio, config.language)
+    segments, _ = whisper_model.transcribe(
+        audio.astype(np.float32), language=whisper_language(), hotwords=hotwords,
+        initial_prompt=whisper_prompt(),
+    )
+    return " ".join(seg.text for seg in segments).strip()
+
+
+def rescue_credit(live, audio: np.ndarray, text: str) -> bool:
+    """The cloud stream ran out of credit (#153): transcribe this recording
+    locally and write what the stream had not. `text` is what it wrote.
+    False (the stream-failure path goes on, the recording kept for the
+    retry key) when no local engine loads or transcribes."""
+    local = switch_to_local(live.ENGINE)
+    if local is None:
+        return False
+    heard = ""
+    if len(audio) >= SAMPLE_RATE * 0.5 and has_speech(audio):
+        try:
+            heard = realtime.clean(transcribe_locally(audio, local))
+        except Exception as e:
+            log_stream_safely(f"credit: local {local} failed: {type(e).__name__}")
+            return False
+        record_usage("final", capabilities.ENTRIES[local], len(audio) / SAMPLE_RATE)
+        if heard and local == "whisper" and made_up(heard, False):
+            heard = ""
+    rest = streaming.final_remainder(live.raw.split(), heard.split()) if heard else []
+    written = written_form(" ".join(rest)) if rest else ""
+    if written:
+        live.late = True
+        live.write(" " + written)
+    full = f"{text} {written}".strip()
+    if history:
+        history.clear_pending_audio()
+        if full:
+            history.add(full, raw=f"{live.raw.strip()} {' '.join(rest)}".strip())
+    if full:
+        report_done(live, full)
+    else:
+        beep_error()
+        set_terminal_title("TalkType")
+        show_status("❌ NO SPEECH", autostop.silence_reason(audio, SAMPLE_RATE))
+    return True
+
+
 def transcribe_api(wav_buffer: io.BytesIO, kind: str = "final") -> str:
     """Transcribe using API (supports OpenAI-compatible and custom APIs).
 
@@ -2077,13 +2193,14 @@ def transcribe_deepgram(url: str, wav_buffer: io.BytesIO, kind: str = "final") -
         resp = requests.post(request_url, data=wav_buffer.read(), headers=headers, auth=auth, timeout=240)
     except requests.RequestException as e:
         raise RuntimeError(f"API request to {redacted(url)} failed: {type(e).__name__}") from None
-    if resp.status_code in (401, 403):
+    out_of_credit = deepgram.batch_quota(resp.status_code, resp.text)
+    if resp.status_code in (401, 403) and not out_of_credit:
         api_key.forget()  # read it again next time
         raise RuntimeError(f"API refused the key (HTTP {resp.status_code}) from {api_key.describe()}")
     if resp.status_code >= 400:
         # Deepgram says which setting it refused (the query may come from api_url).
         reason = deepgram.error_message(resp.text.replace(api_key.get(), "[redacted]"))
-        raise RuntimeError(
+        raise (CreditExhausted if out_of_credit else RuntimeError)(
             f"API at {redacted(url)} answered HTTP {resp.status_code}" + (f": {reason}" if reason else "")
         )
     record_usage(kind, capabilities.for_api(url), wav_seconds(wav_buffer))
@@ -2113,13 +2230,14 @@ def transcribe_elevenlabs(url: str, wav_buffer: io.BytesIO, kind: str = "final")
         resp = requests.post(url, files=files, data=data, auth=auth, timeout=240, allow_redirects=False)
     except requests.RequestException as e:
         raise RuntimeError(f"API request to {redacted(url)} failed: {type(e).__name__}") from None
-    if resp.status_code in (401, 403):
+    out_of_credit = elevenlabs.batch_quota(resp.status_code, resp.text)
+    if resp.status_code in (401, 403) and not out_of_credit:
         api_key.forget()  # read it again next time
         raise RuntimeError(f"API refused the key (HTTP {resp.status_code}) from {api_key.describe()}")
     if resp.status_code >= 300:
         # ElevenLabs says why (quota, a refused setting) in `detail`.
         reason = elevenlabs.error_message(resp.text.replace(key, "[redacted]") if key else resp.text)
-        raise RuntimeError(
+        raise (CreditExhausted if out_of_credit else RuntimeError)(
             f"API at {redacted(url)} answered HTTP {resp.status_code}" + (f": {reason}" if reason else "")
         )
     record_usage(kind, capabilities.for_api(url), wav_seconds(wav_buffer))
@@ -2545,6 +2663,13 @@ def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = Non
         try:
             text = transcribe_api(wav_buffer)
             hosted = api_hosted()
+        except CreditExhausted as e:
+            host = urllib.parse.urlsplit(api_endpoint() or "").hostname or "api"
+            local = switch_to_local(host) if credit_fallback_on() and not config.api else None
+            if local is None:
+                raise
+            log_stream(f"{e}; this recording and the rest of the run go to local {local}")
+            engine = local
         except Exception as e:
             # final_engine api beside a local engine: the local Whisper
             # finishes instead, so an outage doesn't lose the end (#91).
@@ -4146,6 +4271,7 @@ class RealtimeSession:
         self.raw = ""  # everything transcribed in this recording
         self.text = ""  # the same with the replacements, as written
         self.failure: str | None = None  # why the stream stopped, if it did
+        self.quota = False  # the stream failed because the credit is used up (#153)
         self._replacing = text_stream()
         self._transcript = self._new_transcript()
         self._resampler = realtime.Resampler(SAMPLE_RATE, self.RATE)
@@ -4218,6 +4344,7 @@ class RealtimeSession:
         except realtime.RealtimeError as e:
             if e.refused:
                 api_key.forget()  # read it again next time
+            self.quota = self.quota or e.quota
             self._fail(str(e))
         except Exception as e:  # a bug must not leave finish() waiting
             self._fail(f"unexpected {type(e).__name__}")
@@ -4374,6 +4501,13 @@ class RealtimeSession:
             self.failure = reason
             self._changed.notify_all()
         log_stream_safely(f"{self.ENGINE} failed: {reason}")  # the beep must still come
+        self.quota = self.quota or bool(getattr(self._transcript, "quota", False))
+        if self.quota and credit_fallback_on():
+            # A used-up credit is no error (#153): a local engine takes over
+            # after the stop, so no error beep; the status says so.
+            local = credit.local_engine(engines.installed("nemotron"))
+            show_status("⚠️ CREDIT", credit.status_detail(self.ENGINE, local))
+            return
         beep_error()
         self.error_beeped = True
         detail = "Kept for the retry key" if self._stop.is_set() else "Recording goes on, for the retry key"
@@ -4941,6 +5075,7 @@ class GladiaRealtimeSession(DeepgramRealtimeSession):
             raise realtime.RealtimeError(
                 f"{redacted(url)} answered HTTP {status}" + (f": {why}" if why else ""),
                 refused=status in gladia.REFUSED,
+                quota=credit.payment_required(status),
             )
         try:
             return gladia.websocket_url(response.json())
@@ -5401,6 +5536,11 @@ def transcribe_and_paste(
             # Everything decoded is final; only the last chunk is missing.
             text = live.finish()
             failure = getattr(live, "failure", None)
+            if failure and getattr(live, "quota", False) and credit_fallback_on():
+                # Out of credit (#153): not the retry key (the same account
+                # would refuse it), not the API: a local engine, from now on too.
+                if rescue_credit(live, audio, text):
+                    return
             if not text and loud and config.final_engine == "api" and not live.wrote_any:
                 # Sound, but Nemotron heard no words: the API gets a go (#91).
                 # So does a recording the Realtime stream failed on before

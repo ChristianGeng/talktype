@@ -36,6 +36,7 @@ import re
 import urllib.parse
 from dataclasses import dataclass, field
 
+from talktype import credit
 from talktype.interim import Segment
 from talktype.realtime import clean
 
@@ -205,6 +206,7 @@ class Transcript:
 
     interim: str = ""  # the latest partial, "" after a final
     error: str | None = None  # the first error, which ends the session
+    quota: bool = False  # the error is a used-up credit or quota (#153), not a rate limit
     refused: bool = False  # not_authorised: the key was refused
     acked: int = 0  # the last sequence number the server acknowledged
     # "no", "sent" (EndOfStream), then "answered" (EndOfTranscript)
@@ -250,6 +252,10 @@ class Transcript:
             self.uncertain = self.uncertain or self.segment.typed_ahead
         elif kind == "Error":
             self.refused = self.refused or event.get("type") == "not_authorised"
+            # `insufficient_funds`, one of the Error types of
+            # https://docs.speechmatics.com/api-ref/realtime-transcription-websocket
+            # (`quota_exceeded` there is the concurrent-connection limit: not credit).
+            self.quota = self.quota or event.get("type") == "insufficient_funds"
             self.error = self.error or _reason(event)
         elif kind == "Warning" and self.log:
             # The type only: a reason may quote what was said.
