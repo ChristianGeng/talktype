@@ -1,4 +1,5 @@
 from talktype.streaming import (
+    aligned_rest,
     final_pass,
     final_remainder,
     remainder,
@@ -208,3 +209,20 @@ def test_final_pass_offset_boundaries():
     # Offset 0 is "no offset", even for Whisper; 1 sample is an offset.
     assert final_pass("whisper", 0, ["Hi.", "How"], ["How"]) == (0, ["Hi.", "How"])
     assert final_pass("whisper", 1, ["Hi.", "How"], ["How"]) == (1, ["How"])
+
+
+def test_aligned_rest_finds_typed_words_after_a_repeated_phrase():
+    # Devin Review on #237: the first "want to go" must not hide the match.
+    typed = "I want to go home.".split()
+    transcript = "Want to go? I really want to go straight home before dark.".split()
+    assert aligned_rest(typed, transcript) == ["before", "dark."]
+
+
+def test_aligned_rest_refuses_a_cut_that_could_fall_at_two_places():
+    assert aligned_rest(["go"], "go go home".split()) is None
+
+
+def test_aligned_rest_refuses_digits_against_words():
+    assert aligned_rest("I need 22".split(), "I need twenty two for tomorrow".split()) is None
+    assert aligned_rest(["a", "b"], ["a", "b", "c"]) == ["c"]
+    assert aligned_rest([], ["x"]) == ["x"]

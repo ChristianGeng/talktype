@@ -122,18 +122,30 @@ def aligned_rest(typed: list[str], transcript: list[str]) -> list[str] | None:
     """The words of `transcript` after the `typed` ones, or None when no
     reliable boundary exists (#153): another engine's transcript of the same
     audio, where `remainder`'s guess of one word per unmatched typed word
-    fails ("22" against "twenty two"). Every typed word must find its
-    counterpart in order; then the cut is right after the last one."""
+    fails ("22" against "twenty two"). The typed words must be an ordered
+    subsequence of the transcript's, and every such match must end at the
+    same word (earliest and latest match agree), else the cut is a guess
+    and None is returned."""
     if not typed:
         return transcript
     a = [normalize(w) for w in typed]
     b = [normalize(w) for w in transcript]
-    matcher = difflib.SequenceMatcher(a=a, b=b, autojunk=False)
-    blocks = [m for m in matcher.get_matching_blocks() if m.size]
-    if sum(m.size for m in blocks) != len(a):
+    first = _subsequence_end(a, b)
+    # A later occurrence of the last typed word also ends a valid match.
+    if first is None or a[-1] in b[first + 1 :]:
         return None
-    last = blocks[-1]
-    return transcript[last.b + last.size :]
+    return transcript[first + 1 :]
+
+
+def _subsequence_end(a: list[str], b: list[str]) -> int | None:
+    """Index in `b` of the last word of the earliest in-order match of `a`."""
+    at = 0
+    for i, word in enumerate(b):
+        if word == a[at]:
+            at += 1
+            if at == len(a):
+                return i
+    return None
 
 
 def shares_words(typed: list[str], transcript: list[str]) -> bool:

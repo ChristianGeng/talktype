@@ -388,3 +388,16 @@ def test_same_vendor_compares_hosts():
     assert not capabilities.same_vendor("elevenlabs-realtime", "https://evil.example/api.elevenlabs.io")
     assert not capabilities.same_vendor("elevenlabs-realtime", None)
     assert not capabilities.same_vendor("whisper", "https://api.elevenlabs.io")
+
+
+def test_same_vendor_knows_the_batch_hosts():
+    # Devin Review on #237: the batch hosts are not the stream's hosts.
+    from talktype import capabilities
+
+    same = capabilities.same_vendor
+    assert same("speechmatics-realtime", "https://eu1.asr.api.speechmatics.com/v2")
+    assert same("speechmatics-realtime", "https://asr.api.speechmatics.com/v2")
+    assert same("deepgram-realtime", "https://api.eu.deepgram.com/v1/listen")
+    assert same("deepgram-realtime", "https://api.deepgram.com/v1/listen")
+    assert not same("deepgram-realtime", "https://asr.api.speechmatics.com/v2")
+    assert not same("speechmatics-realtime", "https://evil.example/speechmatics.com")
