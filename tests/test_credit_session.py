@@ -188,6 +188,15 @@ def test_a_number_the_stream_wrote_as_digits_is_not_written_again(local):
     assert local.history.pending is not None
 
 
+def test_a_phrase_stitched_from_other_sentences_keeps_the_recording(local):
+    # Devin Review on #237: "I need to go" is not found across three sentences.
+    local.local_text = "Need to go now. I need some time to think. Please go home."
+    t.transcribe_and_paste(LOUD, out_of_credit(local, "I need to go"))
+    assert "home" not in typed(local)
+    assert "❌ STREAM FAILED" in statuses(local)
+    assert local.history.pending is not None
+
+
 def test_a_quiet_recording_is_not_sent_to_the_local_engine(local):
     session = t.ElevenLabsRealtimeSession()
     local.conn.push(QUOTA, None)

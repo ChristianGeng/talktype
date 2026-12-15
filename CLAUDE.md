@@ -327,14 +327,24 @@ loads neither pynput, sounddevice nor X11
   sets `config.stream_engine` (a cloud one) to it for the rest of the run
   and `credit_local` (the engine the retry key then uses, Nemotron maybe
   being the only one loaded); `final_engine` (`api`) follows only if the
-  API is the vendor that ran out (`capabilities.same_vendor`, by host; the
-  batch path, where the API itself refused, always), and
+  API is the vendor that ran out (`capabilities.same_vendor`, by host: the
+  stream's `vendor_hosts` or the vendor's batch-host test in
+  `BATCH_VENDOR`, `speechmatics.is_speechmatics`, `deepgram.is_deepgram`,
+  `elevenlabs.is_elevenlabs`; the WebSocket host validation is
+  unchanged; the batch path, where the API itself refused, always), and
   `transcribe_locally()` transcribes the whole recording, of which
   `streaming.aligned_rest` writes the words not typed. `rescue_credit`
   returns False (STREAM FAILED, recording kept for the retry key) when the
   local engine hears nothing, only what `dropped()` calls made up, or when
-  `aligned_rest` finds no boundary (None: every typed word must find its
-  counterpart, "22" against "twenty two" does not). The batch APIs raise
+  `aligned_rest` finds no boundary (None). `aligned_rest` accepts only a
+  tight span (`_span_ends`): typed words in order, the last matched, at
+  most `max(1, len(typed) // 5)` transcript words skipped and as many
+  typed words unmatched, no skipped word ending a sentence, the span
+  starting within that many words of the transcript's start, the first
+  typed word allowed to be missing; all matches must end at one word and
+  the last typed word must not occur again after it. So "22" against
+  "twenty two" passes only in a long phrase, and a phrase stitched from
+  other sentences never does. The batch APIs raise
   `CreditExhausted` (a `RuntimeError`, the old message), which
   `transcribe()`, the retry key and the empty-stream recovery turn into the
   same switch (`transcribe_api_or_local`).

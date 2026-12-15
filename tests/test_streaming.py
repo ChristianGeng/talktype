@@ -212,10 +212,38 @@ def test_final_pass_offset_boundaries():
 
 
 def test_aligned_rest_finds_typed_words_after_a_repeated_phrase():
-    # Devin Review on #237: the first "want to go" must not hide the match.
-    typed = "I want to go home.".split()
-    transcript = "Want to go? I really want to go straight home before dark.".split()
-    assert aligned_rest(typed, transcript) == ["before", "dark."]
+    # Devin Review on #237: the first "go to the" must not hide the match.
+    typed = "go to the shop and then go to the park".split()
+    transcript = "go to the shop and then go to the park today".split()
+    assert aligned_rest(typed, transcript) == ["today"]
+
+
+def test_aligned_rest_refuses_a_phrase_stitched_across_sentences():
+    # Devin Review on #237: untyped speech started at "now.".
+    typed = "I need to go".split()
+    transcript = "Need to go now. I need some time to think. Please go home.".split()
+    assert aligned_rest(typed, transcript) is None
+    # Even without the later "go", the stitched span is not tight.
+    assert aligned_rest(typed, "Need now. I need some time to think. Go on.".split()) is None
+
+
+def test_aligned_rest_takes_a_missing_first_typed_word():
+    assert aligned_rest("I need to go".split(), "Need to go now".split()) == ["now"]
+
+
+def test_aligned_rest_tolerates_one_word_differing_in_a_long_phrase():
+    # "22" typed, "twenty two" heard: two skipped words and one unmatched
+    # typed word fit the budget of ten typed words.
+    typed = "I need 22 apples and some pears for the big party".split()
+    transcript = "I need twenty two apples and some pears for the big party tonight".split()
+    assert aligned_rest(typed, transcript) == ["tonight"]
+    # A short phrase has no such room.
+    assert aligned_rest("I need 22".split(), "I need twenty two".split()) is None
+
+
+def test_aligned_rest_allows_sentence_ends_on_matched_words():
+    typed = "Hello there. How are you".split()
+    assert aligned_rest(typed, "Hello there. How are you doing".split()) == ["doing"]
 
 
 def test_aligned_rest_refuses_a_cut_that_could_fall_at_two_places():

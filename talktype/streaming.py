@@ -122,30 +122,58 @@ def aligned_rest(typed: list[str], transcript: list[str]) -> list[str] | None:
     """The words of `transcript` after the `typed` ones, or None when no
     reliable boundary exists (#153): another engine's transcript of the same
     audio, where `remainder`'s guess of one word per unmatched typed word
-    fails ("22" against "twenty two"). The typed words must be an ordered
-    subsequence of the transcript's, and every such match must end at the
-    same word (earliest and latest match agree), else the cut is a guess
-    and None is returned."""
+    fails ("22" against "twenty two"). Losing words is worse than a retry,
+    so the typed words must match a tight span of the transcript: in order,
+    the last typed word matched, at most `budget = max(1, len(typed) // 5)`
+    transcript words skipped inside the span and as many typed words
+    unmatched, no skipped word ending a sentence (a match stitched across
+    sentences), the span starting within `budget` words of the
+    transcript's start, and the first typed word may be missing (the other
+    engine did not hear it). All such matches must end at the same word,
+    and the last typed word must not occur again after it, else the cut is
+    a guess and None is returned."""
     if not typed:
         return transcript
     a = [normalize(w) for w in typed]
     b = [normalize(w) for w in transcript]
-    first = _subsequence_end(a, b)
-    # A later occurrence of the last typed word also ends a valid match.
-    if first is None or a[-1] in b[first + 1 :]:
+    ends = _span_ends(a, b, transcript, max(1, len(a) // 5))
+    if len(ends) != 1:
         return None
-    return transcript[first + 1 :]
+    end = next(iter(ends))
+    if a[-1] in b[end + 1 :]:
+        return None
+    return transcript[end + 1 :]
 
 
-def _subsequence_end(a: list[str], b: list[str]) -> int | None:
-    """Index in `b` of the last word of the earliest in-order match of `a`."""
-    at = 0
-    for i, word in enumerate(b):
-        if word == a[at]:
-            at += 1
-            if at == len(a):
-                return i
-    return None
+def _span_ends(a: list[str], b: list[str], raw: list[str], budget: int) -> set[int]:
+    """The transcript indices where a tight match of `a` can end (see
+    `aligned_rest`). A state is (typed words used, last matched index or -1,
+    typed words unmatched, transcript words skipped)."""
+
+    def ends_sentence(lo: int, hi: int) -> bool:
+        return any(_SENTENCE_END.search(raw[k]) for k in range(lo, hi))
+
+    ends: set[int] = set()
+    seen: set[tuple[int, int, int, int]] = set()
+    stack = [(k, -1, 0, 0) for k in range(min(2, len(a)))]
+    while stack:
+        state = stack.pop()
+        if state in seen:
+            continue
+        seen.add(state)
+        i, last, lost, skipped = state
+        if i == len(a):
+            ends.add(last)  # the last typed word is never skipped
+            continue
+        low = last + 1
+        high = budget if last < 0 else last + budget - skipped + 1
+        for j in range(low, min(high, len(b) - 1) + 1):
+            if b[j] == a[i] and not ends_sentence(low, j):
+                gap = j - low if last >= 0 else 0
+                stack.append((i + 1, j, lost, skipped + gap))
+        if last >= 0 and lost < budget and i < len(a) - 1:
+            stack.append((i + 1, last, lost + 1, skipped))
+    return ends
 
 
 def shares_words(typed: list[str], transcript: list[str]) -> bool:
