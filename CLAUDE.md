@@ -324,11 +324,20 @@ loads neither pynput, sounddevice nor X11
   "asking" branch and the retry-key failure path: `switch_to_local()` loads
   the engine on demand (`load_nemotron`, `load_whisper_late`; the other
   one if it fails; `None` if both, and then the old failure path runs),
-  sets `config.stream_engine` (a cloud one) and `final_engine` (`api`) to
-  it for the rest of the run, and `transcribe_locally()` transcribes the
-  whole recording, of which `streaming.final_remainder` writes the words
-  not typed. The batch APIs raise `CreditExhausted` (a `RuntimeError`, the
-  old message), which `transcribe()` turns into the same switch.
+  sets `config.stream_engine` (a cloud one) to it for the rest of the run
+  and `credit_local` (the engine the retry key then uses, Nemotron maybe
+  being the only one loaded); `final_engine` (`api`) follows only if the
+  API is the vendor that ran out (`capabilities.same_vendor`, by host; the
+  batch path, where the API itself refused, always), and
+  `transcribe_locally()` transcribes the whole recording, of which
+  `streaming.aligned_rest` writes the words not typed. `rescue_credit`
+  returns False (STREAM FAILED, recording kept for the retry key) when the
+  local engine hears nothing, only what `dropped()` calls made up, or when
+  `aligned_rest` finds no boundary (None: every typed word must find its
+  counterpart, "22" against "twenty two" does not). The batch APIs raise
+  `CreditExhausted` (a `RuntimeError`, the old message), which
+  `transcribe()`, the retry key and the empty-stream recovery turn into the
+  same switch (`transcribe_api_or_local`).
   `transcription.credit_fallback` / `--credit-fallback` (default on, read
   with `credit_fallback_on()`). `tests/test_credit.py` (pure, per provider)
   and `tests/test_credit_session.py` (fake sessions). **Written from the

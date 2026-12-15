@@ -2960,8 +2960,18 @@ stream engine says its credit or quota is used up, TalkType:
    the stream had not typed yet, instead of keeping it for a retry the same
    account would refuse;
 3. streams with the local engine **for the rest of the run**, until
-   TalkType restarts (a `final_engine: api` becomes the local engine too,
-   so the retry key and the final pass skip the empty account).
+   TalkType restarts. A `final_engine: api` becomes the local engine too
+   **if the API is the same vendor's** (by host; ElevenLabs' batch API after
+   an ElevenLabs stream), so the retry key and the final pass skip the empty
+   account; an API of another vendor has its own credit and stays in use.
+   The retry key, and the API asked after a stream that heard nothing, go
+   local the same way when a batch API says its credit is used up.
+
+If the local engine hears nothing, or only what Whisper makes up, or its text
+does not continue the words already typed (a number typed as `22` that the
+local engine hears as `twenty two` has no safe boundary), nothing more is
+written: the dictation ends as `STREAM FAILED` and the recording stays for
+the retry key, which now uses the engine that took over.
 
 The local engine is **Nemotron if its extra is installed, else Whisper**.
 With a profile that loads no local model (`final_engine: api`, for example

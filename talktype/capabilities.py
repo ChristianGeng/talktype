@@ -557,6 +557,16 @@ def vendor_hosts(engine: str) -> set[str]:
     return {_host(STREAM_URLS[engine][1]), *STREAM_HOSTS.get(engine, ())}
 
 
+def same_vendor(engine: str, url: str | None) -> bool:
+    """Whether `url` is on a host of the cloud stream `engine`'s vendor
+    (compared by host only, as providers.stream_url does): an API there
+    shares the account whose credit ran out (#153)."""
+    if engine not in STREAM_URLS:
+        return False
+    host = _host(url)
+    return bool(host) and host in vendor_hosts(engine)
+
+
 def _scheme(url: str | None) -> str:
     try:
         return urllib.parse.urlsplit(url or "").scheme.lower()

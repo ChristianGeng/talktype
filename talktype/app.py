@@ -120,6 +120,7 @@ target_lost = False
 whisper_model = None
 stream_model = None  # Parakeet model for streaming passes (--stream-engine parakeet)
 nemotron_engine = None  # Nemotron model (--stream-engine nemotron)
+credit_local = None  # the local engine a used-up credit switched to (#153), else None
 config = None
 history = None  # TranscriptionHistory instance
 replacer = replacements.Replacer()  # the config's replacements:, applied before typing
@@ -2039,15 +2040,18 @@ def load_whisper_late():
     load_hotwords()
 
 
-def switch_to_local(source: str) -> str | None:
+def switch_to_local(source: str, stream_engine: str | None = None) -> str | None:
     """A used-up credit (#153): the local engine takes over, for the rest of
     the run. Nemotron if its extra is installed, else Whisper, loaded now if
     it is not (a few seconds; `final_engine: api` starts without one). A
-    cloud stream engine becomes the local one, and so does an `api` final
-    engine, as the retry key would reach the same account. Returns the
-    engine, or None when none could be loaded (then nothing changes).
-    `source` is the engine or host that ran out, for the status and the log;
-    never the key."""
+    cloud stream engine becomes the local one. An `api` final engine does
+    too when the API is the account that ran out: always when `stream_engine`
+    is None (the API itself refused), else only if the API's host is that
+    stream engine's vendor's; an API of another vendor has its own credit
+    and stays. Returns the engine, or None when none could be loaded (then
+    nothing changes). `source` is the engine or host that ran out, for the
+    status and the log; never the key."""
+    global credit_local
     first = credit.local_engine(engines.installed("nemotron"))
     for name in dict.fromkeys((first, "whisper")):
         loading = not local_loaded(name)
@@ -2062,11 +2066,44 @@ def switch_to_local(source: str) -> str | None:
             continue
         if config.stream and config.stream_engine in engines.CLOUD:
             config.stream_engine = name
-        if config.final_engine == "api":
+        if config.final_engine == "api" and (
+            stream_engine is None or capabilities.same_vendor(stream_engine, api_endpoint())
+        ):
             config.final_engine = name
+        credit_local = name
         show_status("⚠️ CREDIT", credit.status_detail(source, name))
         return name
     return None
+
+
+def dropped(text: str, local: str | None) -> bool:
+    """Whether `text` is a made-up answer to drop: the API's (`local` None),
+    or local Whisper's; Nemotron's is not checked."""
+    if local == "nemotron":
+        return False
+    return made_up(text, False if local else api_hosted())
+
+
+def transcribe_api_or_local(
+    wav_buffer: io.BytesIO, audio: np.ndarray, kind: str
+) -> tuple[str, str | None]:
+    """The batch API's text, or, when it says the credit is used up (#153)
+    and `credit_fallback` is on, the local engine's for the whole recording
+    (the engine switch stays for the rest of the run): `(text, local)`,
+    `local` being the engine that answered, None for the API. Without
+    fallback (or in API mode, or when no local engine loads) the
+    CreditExhausted error goes on."""
+    try:
+        return transcribe_api(wav_buffer, kind), None
+    except CreditExhausted as e:
+        host = urllib.parse.urlsplit(api_endpoint() or "").hostname or "api"
+        local = switch_to_local(host) if credit_fallback_on() and not config.api else None
+        if local is None:
+            raise
+        log_stream(f"{e}; this recording goes to local {local}")
+        text = transcribe_locally(audio, local)
+        record_usage(kind, capabilities.ENTRIES[local], len(audio) / SAMPLE_RATE)
+        return text, local
 
 
 def transcribe_locally(audio: np.ndarray, engine: str) -> str:
@@ -2084,21 +2121,27 @@ def rescue_credit(live, audio: np.ndarray, text: str) -> bool:
     """The cloud stream ran out of credit (#153): transcribe this recording
     locally and write what the stream had not. `text` is what it wrote.
     False (the stream-failure path goes on, the recording kept for the
-    retry key) when no local engine loads or transcribes."""
-    local = switch_to_local(live.ENGINE)
+    retry key) when no local engine loads or transcribes, when it hears
+    nothing (or only what Whisper made up), and when the words the stream
+    wrote can't be placed in its transcript: only a transcript that
+    continues them is a rescue. The engine switch stays in any case."""
+    local = switch_to_local(live.ENGINE, live.ENGINE)
     if local is None:
         return False
-    heard = ""
-    if len(audio) >= SAMPLE_RATE * 0.5 and has_speech(audio):
-        try:
-            heard = realtime.clean(transcribe_locally(audio, local))
-        except Exception as e:
-            log_stream_safely(f"credit: local {local} failed: {type(e).__name__}")
-            return False
-        record_usage("final", capabilities.ENTRIES[local], len(audio) / SAMPLE_RATE)
-        if heard and local == "whisper" and made_up(heard, False):
-            heard = ""
-    rest = streaming.final_remainder(live.raw.split(), heard.split()) if heard else []
+    if not (len(audio) >= SAMPLE_RATE * 0.5 and has_speech(audio)):
+        return False
+    try:
+        heard = realtime.clean(transcribe_locally(audio, local))
+    except Exception as e:
+        log_stream_safely(f"credit: local {local} failed: {type(e).__name__}")
+        return False
+    record_usage("final", capabilities.ENTRIES[local], len(audio) / SAMPLE_RATE)
+    if not heard or dropped(heard, local):
+        return False
+    rest = streaming.aligned_rest(live.raw.split(), heard.split())
+    if rest is None:
+        log_stream_safely(f"credit: local {local} does not continue the words written; recording kept")
+        return False
     written = written_form(" ".join(rest)) if rest else ""
     if written:
         live.late = True
@@ -5552,10 +5595,12 @@ def transcribe_and_paste(
                 else:
                     log_stream("nemotron heard no words; asking the API")
                 # No line breaks into a terminal route, as for the stream.
-                heard = realtime.clean(transcribe_api(to_wav(audio)))
+                # A used-up credit goes to the local engine (#153).
+                heard, answered = transcribe_api_or_local(to_wav(audio), audio, "final")
+                heard = realtime.clean(heard)
                 # The recording was loud, but a Whisper server still makes
                 # up a "Thank you."; a dropped one stays for the retry key.
-                if heard and not made_up(heard, api_hosted()):
+                if heard and not dropped(heard, answered):
                     raw, written = heard, written_form(heard)
                     # Through the session's route (Emacs, kitty, terminal),
                     # which also records it for the undo key.
@@ -5987,22 +6032,25 @@ def create_retry_handler(retry_key):
             try:
                 wav_buffer = io.BytesIO(pending)
                 api = uses_api_after_stop()
+                # Skip the WAV header (44 bytes), convert to float32
+                audio = np.frombuffer(pending[44:], dtype=np.int16).astype(np.float32) / 32767
+                local = None  # the local engine that answered, None for the API
                 if api:
                     # No line breaks into a terminal, as for the stream (#126).
-                    text = realtime.clean(transcribe_api(wav_buffer, kind="retry"))
+                    # A used-up credit goes to the local engine (#153).
+                    text, local = transcribe_api_or_local(wav_buffer, audio, "retry")
+                    text = realtime.clean(text)
+                    api = local is None
                 else:
-                    # Load audio from WAV for local transcription
-                    wav_buffer.seek(0)
-                    # Skip WAV header (44 bytes) and convert to float32
-                    audio = np.frombuffer(wav_buffer.read()[44:], dtype=np.int16).astype(np.float32) / 32767
-                    segments, _ = whisper_model.transcribe(
-                        audio, language=whisper_language(), hotwords=hotwords,
-                        initial_prompt=whisper_prompt(),
-                    )
-                    text = " ".join(seg.text for seg in segments).strip()
-                    record_usage("retry", capabilities.ENTRIES["whisper"], len(audio) / SAMPLE_RATE)
+                    # After a used-up credit the engine that took over
+                    # (Nemotron may be the only one loaded); else Whisper.
+                    local = credit_local or "whisper"
+                    if local == "nemotron" and nemotron_engine is None:
+                        local = "whisper"
+                    text = transcribe_locally(audio, local)
+                    record_usage("retry", capabilities.ENTRIES[local], len(audio) / SAMPLE_RATE)
 
-                if text and not made_up(text, api and api_hosted()):
+                if text and not dropped(text, local):
                     raw, text = text, written_form(text)
                     last_dictation.begin()
                     try:

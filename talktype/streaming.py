@@ -118,6 +118,24 @@ def final_remainder(typed: list[str], transcript: list[str]) -> list[str]:
     return remainder(typed, transcript)
 
 
+def aligned_rest(typed: list[str], transcript: list[str]) -> list[str] | None:
+    """The words of `transcript` after the `typed` ones, or None when no
+    reliable boundary exists (#153): another engine's transcript of the same
+    audio, where `remainder`'s guess of one word per unmatched typed word
+    fails ("22" against "twenty two"). Every typed word must find its
+    counterpart in order; then the cut is right after the last one."""
+    if not typed:
+        return transcript
+    a = [normalize(w) for w in typed]
+    b = [normalize(w) for w in transcript]
+    matcher = difflib.SequenceMatcher(a=a, b=b, autojunk=False)
+    blocks = [m for m in matcher.get_matching_blocks() if m.size]
+    if sum(m.size for m in blocks) != len(a):
+        return None
+    last = blocks[-1]
+    return transcript[last.b + last.size :]
+
+
 def shares_words(typed: list[str], transcript: list[str]) -> bool:
     """Whether any word of `transcript` is one of `typed`."""
     words = {normalize(w) for w in typed}
