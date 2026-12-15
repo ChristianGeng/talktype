@@ -1530,7 +1530,9 @@ value `has_speech()` compares with 0.01):
   the last word (`of loud audio, no word at all` without any word).
 
 The times are those at which the session picks the audio up, which is
-within 50 ms of its arrival unless the decoder is busy.
+within 50 ms of its arrival unless the decoder is busy. Audio recorded
+while the model is still loading is picked up only once it has loaded, so
+a first sound reported after that long may be the load, not the microphone.
 
 ### OpenAI Realtime: streaming from the cloud
 
