@@ -1506,6 +1506,34 @@ The model itself emits its first word about 1.4 s into speech; the rest is
 the paste and setting up the recording. It writes fillers such as "uh", and
 it always punctuates.
 
+**When a word is missing.** Nemotron sometimes drops a word, and the
+recording is gone after a successful dictation. The log tells loud input
+that gave no words from input that never arrived (seconds and levels,
+never text, no audio kept; the level is the loudest 50 ms segment, the
+value `has_speech()` compares with 0.01):
+
+```
+[stream] first sound after 4.8 s, first word after 5.2 s
+[stream] 3.4 s loud, no words (peak 0.0820)
+[stream] 1.2 s of loud audio after the last word (peak 0.0640)
+```
+
+- The first line comes once per recording: the delay from the start to the
+  first audio above the threshold, and to the first word. A late first
+  sound means the microphone woke late (a wireless headset's suspended
+  source); a late word after an early sound means Nemotron held it.
+  Without a word it reads `first sound after 1.5 s, no word`.
+- The second comes once per run of 3 s or more of loud audio without
+  words (the first word normally takes 1.6-2.7 s, so shorter stretches
+  are not reported).
+- The third comes when you stop, if 0.5 s or more of loud audio followed
+  the last word (`of loud audio, no word at all` without any word).
+
+The times are those at which the session picks the audio up, which is
+within 50 ms of its arrival unless the decoder is busy. Audio recorded
+while the model is still loading is picked up only once it has loaded, so
+a first sound reported after that long may be the load, not the microphone.
+
 ### OpenAI Realtime: streaming from the cloud
 
 `--stream-engine openai-realtime` sends the recording to

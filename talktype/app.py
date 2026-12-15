@@ -4015,6 +4015,9 @@ class NemotronSession:
         self._replacing = text_stream()
         self._pause = streaming.Pause(NUMBER_PAUSE_S)  # decoded audio without words
         self._fed = 0  # entries of audio_chunks already fed to the model
+        # Loud audio without words, and the delays to the first sound and
+        # word (#124): seconds and levels in the log, no audio, no text.
+        self._watch = autostop.DecodeWatch(now=stream_clock())
         self._stop = threading.Event()
         self._queue: queue.Queue[str | None] = queue.Queue()
         self.clipboard = None  # saved once the route is known
@@ -4042,9 +4045,12 @@ class NemotronSession:
         self._fed += len(chunks)
         if chunks:
             audio = np.concatenate(chunks).flatten()
+            arrived = stream_clock()  # before decoding, which may take a while
             started = time.monotonic()
             buffered = getattr(self._stream, "buffered", 0)
             text = self._stream.feed(audio)
+            for line in self._watch.feed(audio, bool(text.strip()), arrived):
+                log_stream_safely(line)
             took = time.monotonic() - started
             seconds = len(audio) / SAMPLE_RATE
             if took > max(SLOW_DECODE_S, seconds):
@@ -4097,7 +4103,10 @@ class NemotronSession:
         self._stop.set()
         self._thread.join()
         self._feed_new()
-        self._emit(self._stream.flush())
+        rest = self._stream.flush()
+        for line in self._watch.finish(stream_clock(), bool(rest.strip())):
+            log_stream_safely(line)
+        self._emit(rest)
         self._put(self._replacing.flush())
         self._queue.put(None)
         self._paster.join()

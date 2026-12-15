@@ -408,7 +408,12 @@ loads neither pynput, sounddevice nor X11
   `talktype/app.py` asks it once per second and stops through the record
   key's stop path, never from the audio callback. Also `peak_level`
   (the loudest 50 ms segment, as `has_speech()` measures it) and
-  `silence_reason`, the cause in every NO SPEECH line.
+  `silence_reason`, the cause in every NO SPEECH line. `DecodeWatch`
+  (#124) is `NemotronSession`'s diagnostic: from each batch of audio fed
+  and whether it gave words it returns the log lines (first sound and
+  first word delays, a run of `LOUD_RUN_S` loud audio without words, loud
+  audio after the last word at `finish()`); seconds and levels only, no
+  text, no audio kept; times come from `stream_clock`.
 - **`talktype/undo.py`** — `LastDictation`, what the undo key removes: the last
   dictation's routes, kitty window, the text written (after
   replacements; its length is the DEL count, a line break refuses),
