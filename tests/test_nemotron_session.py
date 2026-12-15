@@ -63,3 +63,44 @@ def test_audio_recorded_during_setup_still_reaches_the_stream(session_env):
     text = session.finish()
     assert text == "word end"
     assert "".join(session_env).strip() == "word end"
+
+
+class MuteStream:
+    """Decodes everything to no words, as a model that drops loud audio."""
+
+    buffered = 0
+
+    def __init__(self, engine, language):
+        pass
+
+    def feed(self, audio):
+        return ""
+
+    def flush(self):
+        return ""
+
+
+def test_loud_audio_without_words_is_logged_with_seconds_and_levels_only(session_env, monkeypatch, capsys):
+    monkeypatch.setattr(t.nemotron, "Stream", MuteStream)
+    now = [50.0]
+    monkeypatch.setattr(t, "stream_clock", lambda: now[0])
+    session = t.NemotronSession()
+    now[0] = 52.0
+    t.audio_chunks.append(np.full((16000 * 4, 1), 0.1, dtype=np.float32))  # 4 s, loud
+    session.finish()
+    lines = [l for l in capsys.readouterr().out.splitlines() if l.startswith("[stream]")]
+    assert [l for l in lines if "loud" in l or "first sound" in l] == [
+        "[stream] 4.0 s loud, no words (peak 0.1000)",
+        "[stream] first sound after 2.0 s, no word",
+        "[stream] 4.0 s of loud audio, no word at all (peak 0.1000)",
+    ]
+
+
+def test_first_sound_and_first_word_delays_are_logged(session_env, monkeypatch, capsys):
+    now = [10.0]
+    monkeypatch.setattr(t, "stream_clock", lambda: now[0])
+    session = t.NemotronSession()
+    now[0] = 14.8
+    t.audio_chunks.append(np.full((16000, 1), 0.1, dtype=np.float32))
+    session.finish()  # SlowStream gives " word" for the audio
+    assert "[stream] first sound after 4.8 s, first word after 4.8 s" in capsys.readouterr().out
