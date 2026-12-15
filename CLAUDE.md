@@ -156,7 +156,7 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
 - New behaviour comes with tests (pytest, and ERT for `talktype.el`).
   Keep logic that can be tested without audio or X11 in its own module in
   `talktype/`, as
-  `apikey.py`, `engines.py`, `capabilities.py`, `comparison.py`, `balance.py`, `usage.py`, `profiles.py`, `profile_cli.py`, `providers.py`, `language.py`, `streaming.py`, `numerals.py`,
+  `apikey.py`, `engines.py`, `capabilities.py`, `credit.py`, `comparison.py`, `balance.py`, `usage.py`, `profiles.py`, `profile_cli.py`, `providers.py`, `language.py`, `streaming.py`, `numerals.py`,
   `replacements.py`, `interim.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py`, `elevenlabs.py`, `gemini.py`, `speechmatics.py`, `soniox.py`, `gladia.py`, `emacssocket.py`, `emacstext.py`,
   `modifiers.py` and `wizard_config.py` do.
 - `requirements.txt` is the older all-in-one list: the core dependencies
@@ -308,6 +308,59 @@ loads neither pynput, sounddevice nor X11
   `tests/test_capabilities.py`
   checks the entries against the
   modules that build the requests, and `capabilities_for` against the app.
+- **`talktype/credit.py`** — a cloud stream engine whose credit or quota is
+  used up (#153; README's [When the cloud credit runs out](README.md#when-the-cloud-credit-runs-out)).
+  Each provider's own module decides which of its errors that is, as a
+  `quota` flag on its `Transcript` (and `realtime.RealtimeError.quota` for
+  an HTTP 402 handshake; `elevenlabs.batch_quota`, `deepgram.batch_quota`,
+  `gladia.quota_error`), with the doc page named in a comment. Shared here:
+  `lacks` / `error_lacks` (words of a spent balance, never a rate limit:
+  429, concurrency, "per minute", "retry in" exclude), `payment_required`
+  (HTTP 402), `local_engine` (Nemotron if installed, else Whisper) and the
+  status / log wording (names only, never a key or text). In
+  `talktype/app.py`, `RealtimeSession._fail` sets `quota` (from the
+  transcript or `RealtimeError`), shows `⚠️ CREDIT` and plays no error beep;
+  `transcribe_and_paste` then calls `rescue_credit()` before the API
+  "asking" branch and the retry-key failure path: `switch_to_local()` loads
+  the engine on demand (`load_nemotron`, `load_whisper_late`; the other
+  one if it fails; `None` if both, and then the old failure path runs),
+  sets `config.stream_engine` (a cloud one) to it for the rest of the run
+  and `credit_local` (the engine the retry key then uses, Nemotron maybe
+  being the only one loaded); `final_engine` (`api`) follows only if the
+  API is the vendor that ran out (`capabilities.same_vendor`, by host: the
+  stream's `vendor_hosts` or the vendor's batch-host test in
+  `BATCH_VENDOR`, `speechmatics.is_speechmatics`, `deepgram.is_deepgram`,
+  `elevenlabs.is_elevenlabs`; the WebSocket host validation is
+  unchanged; the batch path, where the API itself refused, always), and
+  `transcribe_locally()` transcribes the whole recording, of which
+  `streaming.aligned_rest` writes the words not typed. `rescue_credit`
+  returns False (STREAM FAILED, recording kept for the retry key) when the
+  local engine hears nothing, only what `dropped()` calls made up, or when
+  `aligned_rest` finds no boundary (None). `aligned_rest` accepts only a
+  tight span (`_span_ends`): typed words in order, the last matched, at
+  most `max(1, len(typed) // 5)` transcript words skipped and as many
+  typed words unmatched, no skipped word ending a sentence, the span
+  starting within that many words of the transcript's start, the first
+  typed word allowed to be missing; all matches must end at one word and
+  the last typed word must not occur again after it. So "22" against
+  "twenty two" passes only in a long phrase, and a phrase stitched from
+  other sentences never does. The search is bounded: a best-first search
+  over matched words (heap on typed words used, then lost + skipped), a
+  state dominated by one with no more lost and skipped words at the same
+  (typed words used, last index) dropped, a stop at a second distinct end,
+  and `ALIGN_MAX_STATES` expansions (and `ALIGN_MADE_PER_STATE` times as
+  many queued) before it gives up with None, so a few minutes of agreeing
+  text is a few hundred states and a pathological one keeps the recording.
+  `rescue_credit` catches any exception from the alignment, `MemoryError`
+  too, logs its type and returns False, so the pending audio is cleared
+  only after a rescue that worked. The batch APIs raise
+  `CreditExhausted` (a `RuntimeError`, the old message), which
+  `transcribe()`, the retry key and the empty-stream recovery turn into the
+  same switch (`transcribe_api_or_local`).
+  `transcription.credit_fallback` / `--credit-fallback` (default on, read
+  with `credit_fallback_on()`). `tests/test_credit.py` (pure, per provider)
+  and `tests/test_credit_session.py` (fake sessions). **Written from the
+  docs, never run against an account without credit.**
 - **`talktype/comparison.py`** — the README's engine comparison table
   ([Choosing an engine](README.md#choosing-an-engine), #140), generated
   from `capabilities.ENTRIES` (plus `engines.ENGINE_EXTRA` and

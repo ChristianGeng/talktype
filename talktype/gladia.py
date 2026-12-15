@@ -41,6 +41,7 @@ import re
 import urllib.parse
 from dataclasses import dataclass, field
 
+from talktype import credit
 from talktype.interim import Segment
 from talktype.realtime import clean
 
@@ -162,6 +163,16 @@ def websocket_url(answer) -> str:
     return url
 
 
+def quota_error(error) -> bool:
+    """Whether an error object (a message's, or a refused request's body)
+    says the credit is gone: status 402 or its words, never a 429."""
+    if not isinstance(error, dict):
+        return False
+    return credit.payment_required(_status(error)) or credit.lacks(
+        error.get("exception"), error.get("message")
+    )
+
+
 def error_message(body: str) -> str:
     """Why the init request was refused, for the log: the error body's
     `message` (text), shortened, tokens and key-like runs and control
@@ -235,6 +246,7 @@ class Transcript:
     interim: str = ""  # the latest partial utterance, "" after a final
     error: str | None = None  # the first error, which ends the session
     refused: bool = False  # the error is 401 or 403: read the key again
+    quota: bool = False  # the error is a used-up credit or quota (#153), not a rate limit
     final_commit: str = "no"  # "no", "sent" (stop_recording), "answered"
     type_interim: bool = False
     uncertain: bool = False
@@ -249,6 +261,9 @@ class Transcript:
         if isinstance(error, dict):
             self.error = self.error or self._reason(error)
             self.refused = self.refused or _status(error) in REFUSED
+            # 402 Payment Required, or its words: https://docs.gladia.io/api-reference/v2/live/init
+            # and https://docs.gladia.io/chapters/limits-and-specifications (429: not credit).
+            self.quota = self.quota or quota_error(error)
             return []
         kind = event.get("type")
         if kind == "transcript":

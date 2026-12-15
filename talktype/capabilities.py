@@ -552,9 +552,32 @@ STREAM_HOSTS = {
 }
 
 
+# Each vendor's own test for its batch API's hosts, wider than the stream's.
+BATCH_VENDOR = {
+    "deepgram-realtime": deepgram.is_deepgram,
+    "elevenlabs-realtime": elevenlabs.is_elevenlabs,
+    "speechmatics-realtime": speechmatics.is_speechmatics,
+}
+
+
 def vendor_hosts(engine: str) -> set[str]:
     """The hosts of `engine`'s vendor: its default URL's and its regions'."""
     return {_host(STREAM_URLS[engine][1]), *STREAM_HOSTS.get(engine, ())}
+
+
+def same_vendor(engine: str, url: str | None) -> bool:
+    """Whether `url` is on a host of the cloud stream `engine`'s vendor
+    (compared by host only, as providers.stream_url does): an API there
+    shares the account whose credit ran out (#153)."""
+    if engine not in STREAM_URLS:
+        return False
+    host = _host(url)
+    if not host:
+        return False
+    # The batch API sits on hosts the stream's list lacks (Speechmatics'
+    # eu1.asr.api, Deepgram's regional hosts): the vendor's own predicate.
+    batch = BATCH_VENDOR.get(engine)
+    return host in vendor_hosts(engine) or bool(batch and batch(url))
 
 
 def _scheme(url: str | None) -> str:
