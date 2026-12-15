@@ -344,7 +344,16 @@ loads neither pynput, sounddevice nor X11
   typed word allowed to be missing; all matches must end at one word and
   the last typed word must not occur again after it. So "22" against
   "twenty two" passes only in a long phrase, and a phrase stitched from
-  other sentences never does. The batch APIs raise
+  other sentences never does. The search is bounded: a best-first search
+  over matched words (heap on typed words used, then lost + skipped), a
+  state dominated by one with no more lost and skipped words at the same
+  (typed words used, last index) dropped, a stop at a second distinct end,
+  and `ALIGN_MAX_STATES` expansions (and `ALIGN_MADE_PER_STATE` times as
+  many queued) before it gives up with None, so a few minutes of agreeing
+  text is a few hundred states and a pathological one keeps the recording.
+  `rescue_credit` catches any exception from the alignment, `MemoryError`
+  too, logs its type and returns False, so the pending audio is cleared
+  only after a rescue that worked. The batch APIs raise
   `CreditExhausted` (a `RuntimeError`, the old message), which
   `transcribe()`, the retry key and the empty-stream recovery turn into the
   same switch (`transcribe_api_or_local`).

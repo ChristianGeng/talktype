@@ -1,4 +1,8 @@
+import random
+
 from talktype.streaming import (
+    ALIGN_MAX_STATES,
+    _span_ends,
     aligned_rest,
     final_pass,
     final_remainder,
@@ -254,3 +258,36 @@ def test_aligned_rest_refuses_digits_against_words():
     assert aligned_rest("I need 22".split(), "I need twenty two for tomorrow".split()) is None
     assert aligned_rest(["a", "b"], ["a", "b", "c"]) == ["c"]
     assert aligned_rest([], ["x"]) == ["x"]
+
+
+def test_aligned_rest_of_a_long_dictation_stays_under_the_state_cap():
+    # Devin Review on #237: a few minutes of agreeing text visited millions
+    # of states. No timing: the count of states expanded is the bound.
+    typed = [f"w{i}" for i in range(420)]
+    transcript = typed + "and six more words here".split()
+    ends, expanded = _span_ends(typed, transcript, transcript, max(1, len(typed) // 5))
+    assert ends == {419}
+    assert expanded < ALIGN_MAX_STATES // 10
+    assert aligned_rest(typed, transcript) == "and six more words here".split()
+
+
+def test_aligned_rest_of_a_long_dictation_with_repeated_words():
+    rng = random.Random(1)
+    typed = [f"w{rng.randrange(300)}" for _ in range(420)]
+    transcript = typed + ["tail"]
+    ends, expanded = _span_ends(typed, transcript, transcript, 84)
+    assert ends == {419} and expanded < ALIGN_MAX_STATES
+    assert aligned_rest(typed, transcript) == ["tail"]
+
+
+def test_aligned_rest_gives_up_at_the_state_cap():
+    typed = ["the"] * 400
+    transcript = typed + ["x"]
+    ends, expanded = _span_ends(typed, transcript, transcript, 80, limit=50)
+    assert ends is None and expanded <= 50
+    assert aligned_rest(typed, transcript) is None
+
+
+def test_aligned_rest_stops_at_a_second_end():
+    ends, _ = _span_ends(["go"], ["go", "go"], ["go", "go"], 1)
+    assert ends == {0, 1}

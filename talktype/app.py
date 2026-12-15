@@ -2138,11 +2138,16 @@ def rescue_credit(live, audio: np.ndarray, text: str) -> bool:
     record_usage("final", capabilities.ENTRIES[local], len(audio) / SAMPLE_RATE)
     if not heard or dropped(heard, local):
         return False
-    rest = streaming.aligned_rest(live.raw.split(), heard.split())
+    try:
+        rest = streaming.aligned_rest(live.raw.split(), heard.split())
+        if rest is not None:
+            written = written_form(" ".join(rest)) if rest else ""
+    except Exception as e:  # MemoryError too: the audio must stay for retry
+        log_stream_safely(f"credit: aligning with local {local} failed: {type(e).__name__}; recording kept")
+        return False
     if rest is None:
         log_stream_safely(f"credit: local {local} does not continue the words written; recording kept")
         return False
-    written = written_form(" ".join(rest)) if rest else ""
     if written:
         live.late = True
         live.write(" " + written)

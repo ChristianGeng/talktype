@@ -9,11 +9,18 @@ later transcript is aligned against what has already been typed.
 No audio or X11 dependencies, so it can be tested on its own.
 """
 
+import bisect
 import difflib
+import heapq
 import re
 
 _NOT_WORD = re.compile(r"[^\w']+")
 _SENTENCE_END = re.compile(r"[.?!][\"')\]]*$")
+# Most states `aligned_rest` expands before it gives up (None: keep the audio).
+ALIGN_MAX_STATES = 20_000
+# Successor states it may queue per state it may expand (a dominated one is
+# queued before its better twin is known, so this is above 1 by a long way).
+ALIGN_MADE_PER_STATE = 10
 
 
 def normalize(word: str) -> str:
@@ -136,8 +143,8 @@ def aligned_rest(typed: list[str], transcript: list[str]) -> list[str] | None:
         return transcript
     a = [normalize(w) for w in typed]
     b = [normalize(w) for w in transcript]
-    ends = _span_ends(a, b, transcript, max(1, len(a) // 5))
-    if len(ends) != 1:
+    ends, _ = _span_ends(a, b, transcript, max(1, len(a) // 5))
+    if ends is None or len(ends) != 1:
         return None
     end = next(iter(ends))
     if a[-1] in b[end + 1 :]:
@@ -145,35 +152,68 @@ def aligned_rest(typed: list[str], transcript: list[str]) -> list[str] | None:
     return transcript[end + 1 :]
 
 
-def _span_ends(a: list[str], b: list[str], raw: list[str], budget: int) -> set[int]:
+def _span_ends(
+    a: list[str], b: list[str], raw: list[str], budget: int, limit: int | None = None
+) -> tuple[set[int] | None, int]:
     """The transcript indices where a tight match of `a` can end (see
-    `aligned_rest`). A state is (typed words used, last matched index or -1,
-    typed words unmatched, transcript words skipped)."""
+    `aligned_rest`), and the number of states expanded. A state is (typed
+    words used, last matched index or -1, typed words unmatched, transcript
+    words skipped). Of the states sharing the first two, one with no fewer
+    unmatched and no fewer skipped words than another can end nowhere the
+    other cannot, so only the non-dominated ones are expanded. The search
+    stops at a second distinct end (the cut is ambiguous anyway) and gives
+    None for the ends when `limit` (default `ALIGN_MAX_STATES`) states were
+    expanded, or `ALIGN_MADE_PER_STATE` times as many were queued: the
+    caller keeps the recording."""
+    limit = ALIGN_MAX_STATES if limit is None else limit
 
-    def ends_sentence(lo: int, hi: int) -> bool:
-        return any(_SENTENCE_END.search(raw[k]) for k in range(lo, hi))
+    # sentence_ends[k]: sentence-final words among raw[:k]
+    sentence_ends = [0]
+    for word in raw:
+        sentence_ends.append(sentence_ends[-1] + bool(_SENTENCE_END.search(word)))
+    positions: dict[str, list[int]] = {}
+    for k, word in enumerate(b):
+        positions.setdefault(word, []).append(k)
 
     ends: set[int] = set()
-    seen: set[tuple[int, int, int, int]] = set()
-    stack = [(k, -1, 0, 0) for k in range(min(2, len(a)))]
-    while stack:
-        state = stack.pop()
-        if state in seen:
+    best: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    visited = made = 0
+    # Best first: fewer typed words used, then fewer lost + skipped, so a
+    # dominating state is always expanded before the ones it dominates.
+    heap = [(k, 0, -1, 0, 0) for k in range(min(2, len(a)))]
+    while heap:
+        i, _, last, lost, skipped = heapq.heappop(heap)
+        front = best.setdefault((i, last), [])
+        if any(l <= lost and s <= skipped for l, s in front):
             continue
-        seen.add(state)
-        i, last, lost, skipped = state
+        front[:] = [(l, s) for l, s in front if not (lost <= l and skipped <= s)]
+        front.append((lost, skipped))
+        visited += 1
+        if visited > limit:
+            return None, visited
         if i == len(a):
             ends.add(last)  # the last typed word is never skipped
+            if len(ends) > 1:
+                return ends, visited
             continue
         low = last + 1
         high = budget if last < 0 else last + budget - skipped + 1
-        for j in range(low, min(high, len(b) - 1) + 1):
-            if b[j] == a[i] and not ends_sentence(low, j):
+        # Typed word i + d is the next one matched; the d before it are lost
+        # (never at the start, where the first word may be missing instead).
+        for d in range((0 if last < 0 else min(budget - lost, len(a) - 1 - i)) + 1):
+            where = positions.get(a[i + d], ())
+            for j in where[bisect.bisect_left(where, low):]:
+                if j > high or j >= len(b):
+                    break
+                if sentence_ends[j] - sentence_ends[low]:
+                    break
                 gap = j - low if last >= 0 else 0
-                stack.append((i + 1, j, lost, skipped + gap))
-        if last >= 0 and lost < budget and i < len(a) - 1:
-            stack.append((i + 1, last, lost + 1, skipped))
-    return ends
+                new = (lost + d, skipped + gap)
+                heapq.heappush(heap, (i + d + 1, sum(new), j, *new))
+                made += 1  # the work and the memory stay bounded too
+                if made > limit * ALIGN_MADE_PER_STATE:
+                    return None, visited
+    return ends, visited
 
 
 def shares_words(typed: list[str], transcript: list[str]) -> bool:

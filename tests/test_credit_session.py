@@ -197,6 +197,27 @@ def test_a_phrase_stitched_from_other_sentences_keeps_the_recording(local):
     assert local.history.pending is not None
 
 
+@pytest.mark.parametrize("error", [MemoryError, RuntimeError])
+def test_an_error_in_the_alignment_keeps_the_recording(local, monkeypatch, error):
+    # Devin Review on #237: a MemoryError there cleared the retry audio.
+    def broken(typed, transcript):
+        raise error("boom")
+
+    monkeypatch.setattr(t.streaming, "aligned_rest", broken)
+    t.transcribe_and_paste(LOUD, out_of_credit(local))
+    assert "❌ STREAM FAILED" in statuses(local)
+    assert local.history.pending is not None
+    assert local.history.entries[-1][0] == "Written."  # the partial text stays too
+
+
+def test_a_long_dictation_is_aligned_and_its_rest_written(local):
+    words = [f"w{i}" for i in range(420)]
+    local.local_text = " ".join(words + ["and", "more"])
+    t.transcribe_and_paste(LOUD, out_of_credit(local, " ".join(words)))
+    assert typed(local).endswith("and more")
+    assert local.history.pending is None
+
+
 def test_a_quiet_recording_is_not_sent_to_the_local_engine(local):
     session = t.ElevenLabsRealtimeSession()
     local.conn.push(QUOTA, None)
