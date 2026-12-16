@@ -357,8 +357,24 @@ loads neither pynput, sounddevice nor X11
   `CreditExhausted` (a `RuntimeError`, the old message), which
   `transcribe()`, the retry key and the empty-stream recovery turn into the
   same switch (`transcribe_api_or_local`).
-  `transcription.credit_fallback` / `--credit-fallback` (default on, read
-  with `credit_fallback_on()`). `tests/test_credit.py` (pure, per provider)
+  `transcription.credit_fallback` / `--credit-fallback` (#238): `local`
+  (default; `true`), `error` or `off` (`false`, `--no-credit-fallback`),
+  normalised by `credit.mode` in `parse_args()` (else a config error naming
+  the three) and read with `credit_mode()` (`credit_fallback_on()` is
+  `local`). The status carries the provider's message: `credit.reason`
+  scrubs it (given secrets, URLs, `key=`, key-like runs; the session's
+  `_secret` and `credit_secrets()`, the API key), `status_detail` /
+  `error_detail` shorten it into 50 characters, `now <engine>` always kept;
+  `RealtimeSession._fail` stores it as `credit_why`. Under `error`:
+  `_fail` shows `❌ CREDIT` with a beep and `block_credit()` records the
+  engine (stream) or host (batch: `refuse_credit`, which also puts the
+  status on `CreditExhausted.detail`) in `credit_blocked`; no switch, no
+  asking the API after the stream; the recording stays for the retry key;
+  `credit_refusal()` (the record key's `on_press`, before `RecordKey`
+  moves) refuses a dictation that would use that engine or a same-vendor
+  API (`capabilities.same_vendor`, by host) until restart; the retry key is
+  never refused and shows `❌ CREDIT` for a refusal. `tests/conftest.py`
+  resets `credit_blocked`. `tests/test_credit.py` (pure, per provider)
   and `tests/test_credit_session.py` (fake sessions). **Written from the
   docs, never run against an account without credit.**
 - **`talktype/comparison.py`** — the README's engine comparison table

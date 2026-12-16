@@ -215,3 +215,54 @@ def test_gemini_resource_exhausted():
 def test_realtime_error_carries_quota():
     assert realtime.RealtimeError("x", quota=True).quota
     assert not realtime.RealtimeError("x").quota
+
+
+# --- credit_fallback: local, error or off (#238)
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        ("local", "local"), ("error", "error"), ("off", "off"),
+        (True, "local"), (False, "off"), (None, "local"),
+    ],
+)
+def test_mode_takes_the_three_values_and_the_old_bools(value, expected):
+    assert credit.mode(value) == expected
+
+
+@pytest.mark.parametrize("value", ["on", "Local", "", 1, 0, [], "no"])
+def test_mode_refuses_anything_else_naming_the_values(value):
+    with pytest.raises(ValueError, match="local, error or off"):
+        credit.mode(value)
+
+
+def test_the_local_status_names_the_reason_and_keeps_now_engine():
+    detail = credit.status_detail("soniox-realtime", "nemotron", "balance exhausted (402)")
+    assert detail == "soniox: balance exhausted (402); now nemotron"
+    long = credit.status_detail("elevenlabs-realtime", "nemotron", "x" * 200 + " quota")
+    assert len(long) <= credit.STATUS_CHARS and long.endswith("; now nemotron")
+    assert long.startswith("elevenlabs: ")
+    assert credit.status_detail("soniox-realtime", "whisper", "") == "soniox credit used up; now whisper"
+
+
+def test_the_error_status_names_the_provider_and_reason():
+    assert credit.error_detail("soniox-realtime", "balance exhausted (402)") == (
+        "soniox: balance exhausted (402)"
+    )
+    assert credit.error_detail("soniox-realtime", "") == "soniox credit used up"
+    assert len(credit.error_detail("elevenlabs-realtime", "word " * 40)) <= credit.STATUS_CHARS
+
+
+def test_the_reason_is_scrubbed_before_it_is_shortened():
+    key = "sk-test-not-a-real-key"
+    text = f"bad key {key} at wss://api.x.com/v1?key=abcdef&token=zz Quota exceeded.  \n (quota_exceeded)"
+    got = credit.reason(text, key)
+    assert key not in got and "wss://" not in got and "abcdef" not in got
+    assert "Quota exceeded" in got and "\n" not in got
+    assert "AbCdEfGhIjKlMnOpQrStUvWx12" not in credit.reason("see AbCdEfGhIjKlMnOpQrStUvWx12 here")
+    assert credit.reason(None) == "" and credit.reason("  ") == ""
+
+
+def test_a_secret_of_any_length_is_cut_even_when_shortened():
+    assert "abc" not in credit.reason("oops abc oops", "abc")

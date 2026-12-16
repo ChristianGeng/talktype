@@ -619,12 +619,23 @@ Examples:
     )
     parser.add_argument(
         "--credit-fallback",
-        action=argparse.BooleanOptionalAction,
-        default=trans.get("credit_fallback", True),
-        help="When a cloud stream engine's credit or quota is used up, transcribe that "
-             "recording locally (Nemotron if installed, else Whisper, loaded on demand "
-             "if nothing local runs) and stream with it until TalkType restarts "
-             "(default: on; off keeps the recording for the retry key)"
+        nargs="?",
+        const="local",
+        default=trans.get("credit_fallback", "local"),
+        metavar="{local,error,off}",
+        help="When a cloud engine's credit or quota is used up: local (default) transcribes "
+             "that recording locally (Nemotron if installed, else Whisper, loaded on demand "
+             "if nothing local runs) and streams with it until TalkType restarts; error shows "
+             "a clear ❌ CREDIT status, keeps the recording for the retry key and refuses "
+             "further dictations with that engine; off is an ordinary stream failure. "
+             "true means local, false off"
+    )
+    parser.add_argument(
+        "--no-credit-fallback",
+        dest="credit_fallback",
+        action="store_const",
+        const="off",
+        help="The same as --credit-fallback off"
     )
     parser.add_argument(
         "--stream-tail",
@@ -992,6 +1003,10 @@ Examples:
         value = getattr(args, key)
         if value is not None and value not in allowed:
             parser.error(f"transcription.{key} must be one of {', '.join(allowed)}, got {value!r}")
+    try:
+        args.credit_fallback = credit.mode(args.credit_fallback)  # true: local, false: off (#238)
+    except ValueError as e:
+        parser.error(str(e))
     # The API's address also without mode: api, for final_engine: api (#91).
     args.api_url = trans.get("api_url")
     provider_after_args(parser, args, trans)
@@ -2014,12 +2029,71 @@ def uses_api_after_stop() -> bool:
 
 class CreditExhausted(RuntimeError):
     """A batch API said the credit or quota is used up (#153), not that the
-    request failed: `transcribe` goes on with a local engine."""
+    request failed: `transcribe` goes on with a local engine. Under
+    `credit_fallback: error` `detail` is the `❌ CREDIT` status's text (#238)."""
+
+    detail = ""
+
+
+credit_blocked = None  # under credit_fallback: error, the engine or host refused after it ran out (#238)
+
+
+def credit_mode() -> str:
+    """`transcription.credit_fallback`: local, error or off (#238)."""
+    try:
+        return credit.mode(getattr(config, "credit_fallback", True))
+    except ValueError:  # parse_args checked it; a test may set anything
+        return "local"
 
 
 def credit_fallback_on() -> bool:
     """Whether a used-up cloud credit switches to a local engine (#153)."""
-    return bool(getattr(config, "credit_fallback", True))
+    return credit_mode() == "local"
+
+
+def credit_secrets() -> tuple:
+    """What the status must never show: the API key, when one is loaded."""
+    try:
+        return (api_key.get(),) if api_key else ()
+    except Exception:
+        return ()
+
+
+def block_credit(detail: str, engine: str | None = None, host: str | None = None):
+    """Under `error`: remember the account that ran out, so the dictations
+    that would use it are refused at their start until TalkType restarts
+    (a profile switch restarts it)."""
+    global credit_blocked
+    credit_blocked = {"engine": engine, "host": host, "detail": detail}
+
+
+def credit_refusal() -> str | None:
+    """Under `credit_fallback: error`, the status detail when this dictation
+    would use the account that ran out, else None. By host (#153's
+    same-vendor rule): another vendor's API still has credit."""
+    blocked = credit_blocked
+    if not blocked or credit_mode() != "error":
+        return None
+    endpoint = api_endpoint() if uses_api_after_stop() else None
+    stream = config.stream_engine if getattr(config, "stream", False) else None
+    if blocked["engine"]:
+        engine = blocked["engine"]
+        hit = stream == engine or bool(endpoint and capabilities.same_vendor(engine, endpoint))
+    else:
+        host = blocked["host"]
+        hit = bool(endpoint and (urllib.parse.urlsplit(endpoint).hostname or "") == host) or bool(
+            stream in engines.CLOUD and capabilities.same_vendor(stream, f"https://{host}/")
+        )
+    return blocked["detail"] if hit else None
+
+
+def refuse_credit(error: "CreditExhausted"):
+    """A batch API's used-up credit under `error`: block its host and put the
+    status detail on the exception (key and URLs scrubbed)."""
+    host = urllib.parse.urlsplit(api_endpoint() or "").hostname or "api"
+    detail = credit.error_detail(credit.vendor_name(host), credit.reason(str(error), *credit_secrets()))
+    error.detail = detail
+    block_credit(detail, host=host)
 
 
 def local_loaded(engine: str) -> bool:
@@ -2040,7 +2114,7 @@ def load_whisper_late():
     load_hotwords()
 
 
-def switch_to_local(source: str, stream_engine: str | None = None) -> str | None:
+def switch_to_local(source: str, stream_engine: str | None = None, why: str = "") -> str | None:
     """A used-up credit (#153): the local engine takes over, for the rest of
     the run. Nemotron if its extra is installed, else Whisper, loaded now if
     it is not (a few seconds; `final_engine: api` starts without one). A
@@ -2050,8 +2124,10 @@ def switch_to_local(source: str, stream_engine: str | None = None) -> str | None
     stream engine's vendor's; an API of another vendor has its own credit
     and stays. Returns the engine, or None when none could be loaded (then
     nothing changes). `source` is the engine or host that ran out, for the
-    status and the log; never the key."""
+    status and the log; never the key. `why` is the provider's message, shown
+    shortened in the status (scrubbed again here)."""
     global credit_local
+    why = credit.reason(why, *credit_secrets())
     first = credit.local_engine(engines.installed("nemotron"))
     for name in dict.fromkeys((first, "whisper")):
         loading = not local_loaded(name)
@@ -2071,7 +2147,7 @@ def switch_to_local(source: str, stream_engine: str | None = None) -> str | None
         ):
             config.final_engine = name
         credit_local = name
-        show_status("⚠️ CREDIT", credit.status_detail(source, name))
+        show_status("⚠️ CREDIT", credit.status_detail(source, name, why))
         return name
     return None
 
@@ -2097,7 +2173,13 @@ def transcribe_api_or_local(
         return transcribe_api(wav_buffer, kind), None
     except CreditExhausted as e:
         host = urllib.parse.urlsplit(api_endpoint() or "").hostname or "api"
-        local = switch_to_local(host) if credit_fallback_on() and not config.api else None
+        if credit_mode() == "error":
+            refuse_credit(e)
+        local = (
+            switch_to_local(credit.vendor_name(host), why=str(e))
+            if credit_fallback_on() and not config.api
+            else None
+        )
         if local is None:
             raise
         log_stream(f"{e}; this recording goes to local {local}")
@@ -2125,7 +2207,7 @@ def rescue_credit(live, audio: np.ndarray, text: str) -> bool:
     nothing (or only what Whisper made up), and when the words the stream
     wrote can't be placed in its transcript: only a transcript that
     continues them is a rescue. The engine switch stays in any case."""
-    local = switch_to_local(live.ENGINE, live.ENGINE)
+    local = switch_to_local(live.ENGINE, live.ENGINE, getattr(live, "credit_why", ""))
     if local is None:
         return False
     if not (len(audio) >= SAMPLE_RATE * 0.5 and has_speech(audio)):
@@ -2713,7 +2795,13 @@ def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = Non
             hosted = api_hosted()
         except CreditExhausted as e:
             host = urllib.parse.urlsplit(api_endpoint() or "").hostname or "api"
-            local = switch_to_local(host) if credit_fallback_on() and not config.api else None
+            if credit_mode() == "error":
+                refuse_credit(e)
+            local = (
+                switch_to_local(credit.vendor_name(host), why=str(e))
+                if credit_fallback_on() and not config.api
+                else None
+            )
             if local is None:
                 raise
             log_stream(f"{e}; this recording and the rest of the run go to local {local}")
@@ -4329,6 +4417,8 @@ class RealtimeSession:
         self.text = ""  # the same with the replacements, as written
         self.failure: str | None = None  # why the stream stopped, if it did
         self.quota = False  # the stream failed because the credit is used up (#153)
+        self.credit_why = ""  # the provider's message for the status, key scrubbed (#238)
+        self.credit_detail = ""  # the `❌ CREDIT` status detail under credit_fallback: error
         self._replacing = text_stream()
         self._transcript = self._new_transcript()
         self._resampler = realtime.Resampler(SAMPLE_RATE, self.RATE)
@@ -4559,11 +4649,25 @@ class RealtimeSession:
             self._changed.notify_all()
         log_stream_safely(f"{self.ENGINE} failed: {reason}")  # the beep must still come
         self.quota = self.quota or bool(getattr(self._transcript, "quota", False))
-        if self.quota and credit_fallback_on():
+        if self.quota:
+            # The provider's own words, scrubbed of the key (also this
+            # session's own, of any form) before they reach a status (#238).
+            self.credit_why = credit.reason(reason, getattr(self, "_secret", ""), *credit_secrets())
+        mode = credit_mode()
+        if self.quota and mode == "local":
             # A used-up credit is no error (#153): a local engine takes over
             # after the stop, so no error beep; the status says so.
             local = credit.local_engine(engines.installed("nemotron"))
-            show_status("⚠️ CREDIT", credit.status_detail(self.ENGINE, local))
+            show_status("⚠️ CREDIT", credit.status_detail(self.ENGINE, local, self.credit_why))
+            return
+        if self.quota and mode == "error":
+            # A clear error (#238): no switch, the recording kept, and the
+            # next dictation with this engine refused at its start.
+            self.credit_detail = credit.error_detail(self.ENGINE, self.credit_why)
+            block_credit(self.credit_detail, engine=self.ENGINE)
+            beep_error()
+            self.error_beeped = True
+            show_status("❌ CREDIT", self.credit_detail)
             return
         beep_error()
         self.error_beeped = True
@@ -5598,7 +5702,8 @@ def transcribe_and_paste(
                 # would refuse it), not the API: a local engine, from now on too.
                 if rescue_credit(live, audio, text):
                     return
-            if not text and loud and config.final_engine == "api" and not live.wrote_any:
+            out_of_credit = bool(failure) and getattr(live, "quota", False) and credit_mode() == "error"
+            if not text and loud and config.final_engine == "api" and not live.wrote_any and not out_of_credit:
                 # Sound, but Nemotron heard no words: the API gets a go (#91).
                 # So does a recording the Realtime stream failed on before
                 # it wrote anything (#126).
@@ -5644,6 +5749,11 @@ def transcribe_and_paste(
                     detail = f"{key} retries all of it" if text else f"{key} retries it"
                 else:
                     detail = failure
+                if getattr(live, "quota", False) and credit_mode() == "error":
+                    # The account ran out (#238): its own status, the recording
+                    # kept for the retry key.
+                    show_status("❌ CREDIT", getattr(live, "credit_detail", "") or credit.error_detail(live.ENGINE))
+                    return
                 show_status("❌ STREAM FAILED", detail[:50])
                 return
             if text:
@@ -5746,7 +5856,10 @@ def transcribe_and_paste(
     except Exception as e:
         beep_error()
         set_terminal_title("TalkType ❌")
-        show_status("❌ FAILED", str(e)[:50])
+        if isinstance(e, CreditExhausted) and e.detail:  # credit_fallback: error (#238)
+            show_status("❌ CREDIT", e.detail)
+        else:
+            show_status("❌ FAILED", str(e)[:50])
         # Keep pending audio for retry, unless part of the text reached the
         # window already: retry would write that part a second time.
         if history and getattr(live, "wrote_any", False):
@@ -5941,6 +6054,14 @@ def create_hotkey_handler(hotkey, record_key: RecordKey):
         with state_lock:
             if state == State.TRANSCRIBING:
                 return
+            if state == State.IDLE:
+                refused = credit_refusal()
+                if refused:
+                    # credit_fallback: error (#238): no recording, no request to
+                    # the account that ran out; the record key's own state stays.
+                    beep_error()
+                    show_status("❌ CREDIT", refused)
+                    return
             action = record_key.press(hotkey_clock(), state == State.RECORDING)
             if action == "start":
                 start()
@@ -6097,7 +6218,10 @@ def create_retry_handler(retry_key):
             except Exception as e:
                 beep_error()
                 set_terminal_title("TalkType ❌")
-                show_status("❌ RETRY FAILED", str(e)[:30])
+                if isinstance(e, CreditExhausted) and e.detail:  # credit_fallback: error (#238)
+                    show_status("❌ CREDIT", e.detail)
+                else:
+                    show_status("❌ RETRY FAILED", str(e)[:30])
                 # Keep pending audio for another retry attempt
         finally:
             with state_lock:
