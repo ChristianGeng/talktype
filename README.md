@@ -644,7 +644,7 @@ transcription:
   # final_engine: whisper  # engine after you stop (or api); default: the streaming engine
   stream_interval: 1.0     # seconds between passes (whisper, parakeet)
   stream_tail: true        # Emacs: show unsettled words dimmed (whisper, parakeet, deepgram-realtime, elevenlabs-realtime, gemini-realtime, speechmatics-realtime, soniox-realtime, assemblyai-realtime, gladia-realtime)
-  credit_fallback: true    # a cloud engine's credit used up: local Nemotron/Whisper takes over (see "When the cloud credit runs out")
+  credit_fallback: local   # a cloud engine's credit used up: local (Nemotron/Whisper takes over), error or off (see "When the cloud credit runs out")
   parakeet_model: nemo-parakeet-tdt-0.6b-v3
   nemotron_model: onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4
   nemotron_threads: 4
@@ -2981,7 +2981,7 @@ each recording ([Vocabulary](#vocabulary)).
 Use the cloud while the credit lasts, then dictate locally. When a cloud
 stream engine says its credit or quota is used up, TalkType:
 
-1. shows `⚠️ CREDIT` (for example `elevenlabs credit used up; now nemotron`)
+1. shows `⚠️ CREDIT` (for example `elevenlabs: Quota exceeded; now nemotron`)
    instead of `STREAM FAILED`, plays no error beep and logs one `credit:`
    line (engine names only, never the key);
 2. transcribes **that dictation's recording** locally and writes the words
@@ -3030,8 +3030,36 @@ were written from the documentation, not run against live accounts without
 credit; one that a provider words differently falls back to the ordinary
 `STREAM FAILED` and the retry key.
 
-`transcription.credit_fallback: false` (`--no-credit-fallback`) turns it off:
-a used-up credit is then an ordinary stream failure.
+#### `transcription.credit_fallback`: local, error or off
+
+| `credit_fallback:` | When the credit runs out |
+|---|---|
+| `local` (default) | As described above: `⚠️ CREDIT`, local Nemotron/Whisper takes over for this recording and the rest of the run. |
+| `error` | A clear error: `❌ CREDIT` status, error beep, the recording kept for the retry key. **Every further dictation is refused at its start** (no recording, no request to the empty account) with the same status, until TalkType restarts or the profile changes. No switch to a local engine. |
+| `off` | An ordinary stream failure: `STREAM FAILED` every time. |
+
+`true` still means `local` and `false` means `off` (`--no-credit-fallback`
+too); `--credit-fallback` alone is `local`, `--credit-fallback error` and
+`--credit-fallback off` set the others. Any other value is a start-up
+config error naming the three.
+
+Under `error` the retry key stays allowed (it may go to another vendor's
+API, or you topped up and want to try); a credit refusal there shows the
+same `❌ CREDIT` status. The vendor rule above applies: an `api_url` of
+another vendor still has credit, so only the exhausted vendor's engine (or
+batch API, by host) is refused. A batch API that is only a backup (beside
+Nemotron or a cloud stream engine, asked when the stream heard no words) is
+not refused at the start: that dictation streams as usual, and only when
+the backup would be asked is no request sent, `❌ CREDIT` shown and the
+recording kept for the retry key. Words typed before a final pass ran out
+of credit stay; the recording is kept for the retry key then too.
+
+The status carries the provider's own message, shortened to fit (about 50
+characters), for example `❌ CREDIT soniox: balance exhausted (402)`, and
+under `local` `⚠️ CREDIT soniox: balance exhausted; now nemotron` (the
+provider's text is shortened first, `now <engine>` always stays). The text
+is scrubbed first: URLs, `key=` values, key-like runs and the API key are
+never shown.
 
 ### Model Sizes
 

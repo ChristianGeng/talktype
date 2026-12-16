@@ -3,7 +3,9 @@
 A cloud stream engine that runs out of credit or quota fails every
 dictation the same way until the account is topped up. TalkType then
 transcribes the recording locally and streams with a local engine for the
-rest of the run (`transcription.credit_fallback`, default on).
+rest of the run (`transcription.credit_fallback: local`, the default). With
+`error` it is refused with a clear status instead (#238), with `off` it is
+an ordinary stream failure.
 
 Each provider's own module says which of its errors that is (a `quota`
 flag on its `Transcript`, with the doc page named); this module holds what
@@ -72,9 +74,85 @@ def provider(engine: str) -> str:
     return engine.removesuffix("-realtime")
 
 
-def status_detail(engine: str, local: str) -> str:
-    """The detail of the `⚠️ CREDIT` status (50 characters fit)."""
-    return f"{provider(engine)} credit used up; now {local}"
+MODES = ("local", "error", "off")  # transcription.credit_fallback
+STATUS_CHARS = 50  # what the status detail shows
+_KEY_LIKE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9_\-]{24,}(?![A-Za-z0-9_\-])")
+_URL = re.compile(r"\b(?:https?|wss?)://\S+", re.IGNORECASE)
+_SECRET_PARAM = re.compile(r"\b(?:api[_-]?key|key|token|secret)=\S+", re.IGNORECASE)
+
+
+def mode(value) -> str:
+    """`credit_fallback`'s value: local, error or off; the older true is
+    local and false is off. Anything else is a config error naming the
+    three values (ValueError)."""
+    if value is None or value is True:
+        return "local"
+    if value is False:
+        return "off"
+    if isinstance(value, str) and value in MODES:
+        return value
+    raise ValueError(
+        f"transcription.credit_fallback must be local, error or off "
+        f"(true is local, false is off), got {value!r}"
+    )
+
+
+def reason(text, *secrets) -> str:
+    """The provider's error text for the status: the given secrets (the key,
+    of any length), URLs, `key=` queries and key-like runs cut out, line
+    breaks and the code's trailing full stop gone. Never the key."""
+    out = str(text or "")
+    for secret in secrets:
+        for one in (secret,) if isinstance(secret, str) else tuple(secret or ()):
+            if one:
+                out = out.replace(one, "")
+    out = _URL.sub("", out)
+    out = _SECRET_PARAM.sub("", out)
+    out = _KEY_LIKE.sub("", out)
+    return " ".join(out.split()).strip(" .;:,")
+
+
+def _fit(text: str, room: int) -> str:
+    """`text` cut to `room` characters at a word, with an ellipsis."""
+    if len(text) <= room:
+        return text
+    # A trailing "(code)" repeats the message: it goes first.
+    bare = re.sub(r"\s*\([^)]*\)$", "", text).rstrip(" .;:,")
+    if bare and len(bare) <= room:
+        return bare
+    if room < 2:
+        return ""
+    cut = text[: room - 1]
+    if " " in cut and text[room - 1] != " ":
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip(" .;:,(") + "…"
+
+
+def vendor_name(host: str) -> str:
+    """A batch API's host as the status names it: `elevenlabs` for
+    `api.elevenlabs.io`, `deepgram` for `api.eu.deepgram.com`."""
+    labels = [label for label in (host or "").split(".") if label]
+    return labels[-2] if len(labels) >= 2 else (labels[0] if labels else "api")
+
+
+def status_detail(engine: str, local: str, why: str = "") -> str:
+    """The detail of the `⚠️ CREDIT` status (50 characters fit): the
+    provider's reason, shortened first, and always `now <engine>`."""
+    name = provider(engine)
+    why = reason(why)
+    if not why:
+        return f"{name} credit used up; now {local}"
+    tail = f"; now {local}"
+    return f"{name}: {_fit(why, STATUS_CHARS - len(name) - 2 - len(tail))}{tail}"
+
+
+def error_detail(engine: str, why: str = "") -> str:
+    """The detail of the `❌ CREDIT` status under `credit_fallback: error`."""
+    name = provider(engine)
+    why = reason(why)
+    if not why:
+        return f"{name} credit used up"
+    return f"{name}: {_fit(why, STATUS_CHARS - len(name) - 2)}"
 
 
 def log_line(engine: str, local: str, loading: bool) -> str:

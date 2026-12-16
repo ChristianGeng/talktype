@@ -7,6 +7,7 @@ loads: `transcribe_locally` and the loaders are replaced.
 """
 
 import os
+import sys
 
 import numpy as np
 import pytest
@@ -16,7 +17,8 @@ if not os.environ.get("DISPLAY"):
         "talktype imports pynput, which needs an X display", allow_module_level=True
     )
 
-from test_elevenlabs_session import api, committed  # noqa: E402,F401
+from test_elevenlabs_session import api, committed, parse  # noqa: E402,F401
+from test_realtime_session import KEY  # noqa: E402
 from test_nemotron_pending import LOUD, QUIET  # noqa: E402
 from test_realtime_session import api as realtime_api  # noqa: E402,F401
 from test_realtime_session import typed  # noqa: E402
@@ -38,6 +40,7 @@ def local(api, monkeypatch):  # noqa: F811
     monkeypatch.setattr(t, "whisper_model", None)
     monkeypatch.setattr(t, "nemotron_engine", None)
     monkeypatch.setattr(t, "credit_local", None)
+    monkeypatch.setattr(t, "credit_blocked", None, raising=False)
     # final_engine api is ElevenLabs' batch API, the account that runs out.
     monkeypatch.setattr(t, "api_endpoint", lambda: "https://api.elevenlabs.io/v1/speech-to-text")
     loaded = []
@@ -100,7 +103,7 @@ def test_nemotron_loads_on_demand_without_a_local_model(local):
     t.transcribe_and_paste(LOUD, out_of_credit(local))
     assert local.loaded == ["nemotron"]
     assert ("⚠️ CREDIT", "Loading nemotron...") in local.shown
-    assert ("⚠️ CREDIT", "elevenlabs credit used up; now nemotron") in local.shown
+    assert ("⚠️ CREDIT", "elevenlabs: Quota exceeded; now nemotron") in local.shown
 
 
 def test_whisper_is_the_choice_without_the_nemotron_extra(local, monkeypatch):
@@ -431,3 +434,294 @@ def test_same_vendor_knows_the_batch_hosts():
     assert same("deepgram-realtime", "https://api.deepgram.com/v1/listen")
     assert not same("deepgram-realtime", "https://asr.api.speechmatics.com/v2")
     assert not same("speechmatics-realtime", "https://evil.example/speechmatics.com")
+
+
+# --- credit_fallback: local, error or off (#238)
+
+
+@pytest.mark.parametrize("value", ["local", True])
+def test_local_and_the_old_true_switch_to_the_local_engine(local, value):
+    local.env.config.credit_fallback = value
+    t.transcribe_and_paste(LOUD, out_of_credit(local))
+    assert t.config.stream_engine == "nemotron" and local.beeps == []
+    assert ("⚠️ CREDIT", "elevenlabs: Quota exceeded; now nemotron") in local.shown
+
+
+@pytest.mark.parametrize("value", ["off", False])
+def test_off_and_the_old_false_are_the_plain_stream_failure(local, value):
+    local.env.config.credit_fallback = value
+    t.transcribe_and_paste(LOUD, out_of_credit(local))
+    assert "❌ STREAM FAILED" in statuses(local) and "❌ CREDIT" not in statuses(local)
+    assert local.heard == [] and local.beeps == ["error"]
+    assert local.history.pending is not None
+    assert t.credit_blocked is None
+    assert t.credit_refusal() is None  # off refuses nothing at the start
+
+
+def test_error_shows_the_providers_message_and_keeps_the_recording(local):
+    local.env.config.credit_fallback = "error"
+    local.env.config.retry_hotkey = "f7"
+    t.transcribe_and_paste(LOUD, out_of_credit(local))
+    assert ("❌ CREDIT", "elevenlabs: Quota exceeded. (quota_exceeded)") in local.shown
+    assert "❌ STREAM FAILED" not in statuses(local) and "⚠️ CREDIT" not in statuses(local)
+    assert local.beeps == ["error"]  # a clear error, one beep
+    assert local.history.pending is not None  # for the retry key
+    assert local.history.entries[-1][0] == "Written."
+    # no switch, no local model, no request to the account
+    assert local.loaded == [] and local.heard == [] and local.api_calls == []
+    assert t.config.stream_engine == "elevenlabs-realtime" and t.config.final_engine == "api"
+    assert t.credit_local is None
+
+
+def test_error_refuses_the_next_dictation_at_its_start(local, monkeypatch):
+    local.env.config.credit_fallback = "error"
+    t.transcribe_and_paste(LOUD, out_of_credit(local))
+    started = []
+    monkeypatch.setattr(t, "state", t.State.IDLE)
+    monkeypatch.setattr(t, "session", None)
+    monkeypatch.setattr(t, "start_recording", lambda: started.append("start"))
+    monkeypatch.setattr(t, "_last_hotkey_time", 0.0)
+    local.shown.clear()
+    local.beeps.clear()
+    on_press, _ = t.create_hotkey_handler(t.get_hotkey("f9"), t.RecordKey("toggle"))
+    on_press(t.get_hotkey("f9"))
+    assert started == [] and t.state == t.State.IDLE  # no recording, no request
+    assert ("❌ CREDIT", "elevenlabs: Quota exceeded. (quota_exceeded)") in local.shown
+    assert local.beeps == ["error"]
+    # the next press is refused again: the key's own state did not move
+    monkeypatch.setattr(t, "_last_hotkey_time", 0.0)
+    on_press(t.get_hotkey("f9"))
+    assert started == [] and local.beeps == ["error", "error"]
+
+
+def test_the_refusal_ends_with_a_restart_or_another_vendor(local, monkeypatch):
+    local.env.config.credit_fallback = "error"
+    t.transcribe_and_paste(LOUD, out_of_credit(local))
+    assert t.credit_refusal()
+    t.config.stream_engine = "deepgram-realtime"  # a profile of another vendor
+    t.config.final_engine = "whisper"
+    assert t.credit_refusal() is None
+    t.config.stream_engine = "elevenlabs-realtime"
+    assert t.credit_refusal()
+    monkeypatch.setattr(t, "credit_blocked", None)  # a restart
+    assert t.credit_refusal() is None
+
+
+def test_the_vendor_rule_decides_by_host_under_error(local, monkeypatch):
+    local.env.config.credit_fallback = "error"
+    monkeypatch.setattr(t, "api_endpoint", lambda: "https://api.deepgram.com/v1/listen")
+    t.transcribe_and_paste(LOUD, out_of_credit(local))
+    assert t.credit_refusal()  # the stream engine's own account
+    t.config.stream = False
+    t.config.final_engine = "api"
+    assert t.credit_refusal() is None  # that API has its own credit
+
+
+def test_the_retry_key_under_error_shows_credit_for_a_refusing_api(local, monkeypatch):
+    local.env.config.credit_fallback = "error"
+    local.env.config.stream = False
+    local.env.config.api = None
+    refuse_batch(monkeypatch)
+    pasted = pending_audio(local, monkeypatch)
+    t.create_retry_handler("f7")("f7").join(5)
+    assert pasted == [] and local.heard == [] and local.loaded == []
+    assert any(s == "❌ CREDIT" for s, _ in local.shown)
+    assert "❌ RETRY FAILED" not in statuses(local)
+    assert t.config.final_engine == "api"  # no switch
+    assert t.credit_refusal()  # the dictations after it are refused too
+
+
+def test_the_retry_key_under_error_is_still_allowed_when_blocked(local, monkeypatch):
+    # The user may have topped up, or the retry goes to another vendor's API.
+    local.env.config.credit_fallback = "error"
+    t.transcribe_and_paste(LOUD, out_of_credit(local))
+    assert t.credit_refusal()
+    local.env.config.stream = False
+    monkeypatch.setattr(t, "uses_api_after_stop", lambda: True)
+    monkeypatch.setattr(t, "api_endpoint", lambda: "https://api.deepgram.com/v1/listen")
+    monkeypatch.setattr(t, "transcribe_api", lambda *a, **k: "Another vendor")
+    pasted = pending_audio(local, monkeypatch)
+    t.create_retry_handler("f7")("f7").join(5)
+    assert pasted == [" Another vendor"] and "✅ RETRIED" in statuses(local)
+
+
+def test_a_batch_refusal_under_error_is_a_credit_error_not_a_switch(local, monkeypatch):
+    local.env.config.credit_fallback = "error"
+    local.env.config.stream = False
+    local.env.config.api = None
+    monkeypatch.setattr(t, "uses_api_after_stop", lambda: True)
+
+    def refuse(*args, **kwargs):
+        raise t.CreditExhausted("API at https://api.elevenlabs.io/v1/x answered HTTP 402: quota_exceeded")
+
+    monkeypatch.setattr(t, "transcribe_api", refuse)
+    t.transcribe_and_paste(np.full(t.SAMPLE_RATE * 2, 0.05, np.float32), None)
+    assert local.loaded == [] and t.config.final_engine == "api"
+    assert t.credit_refusal()
+    detail = dict(local.shown)["❌ CREDIT"]
+    assert detail.startswith("elevenlabs:") and "402" in detail and len(detail) <= 50
+    assert "❌ FAILED" not in statuses(local)
+
+
+@pytest.mark.parametrize("mode", ["local", "error"])
+def test_the_key_never_reaches_the_status_on_the_stream_path(local, capsys, mode):
+    local.env.config.credit_fallback = mode
+    session = t.ElevenLabsRealtimeSession()
+    local.conn.push(
+        {"message_type": "quota_exceeded", "error": f"Quota exceeded for {KEY} wss://x/?xi-api-key={KEY}"},
+        None,
+    )
+    wait_for(lambda: session.failure is not None)
+    t.transcribe_and_paste(LOUD, session)
+    shown = " ".join(f"{a} {b}" for a, b in local.shown)
+    assert KEY not in shown  # the status; the provider's text in the log is its own
+    assert "CREDIT" in shown
+
+
+@pytest.mark.parametrize("mode", ["local", "error"])
+def test_the_key_never_reaches_the_status_on_the_batch_path(local, monkeypatch, mode):
+    local.env.config.credit_fallback = mode
+    local.env.config.stream = False
+    local.env.config.api = None
+    monkeypatch.setattr(t, "uses_api_after_stop", lambda: True)
+
+    def refuse(*args, **kwargs):
+        raise t.CreditExhausted(f"API refused: quota_exceeded for {KEY}")
+
+    monkeypatch.setattr(t, "transcribe_api", refuse)
+    monkeypatch.setattr(t.nemotron, "transcribe", lambda *a, **k: "Local words")
+    t.transcribe_and_paste(np.full(t.SAMPLE_RATE * 2, 0.05, np.float32), None)
+    shown = " ".join(f"{a} {b}" for a, b in local.shown)
+    assert KEY not in shown and "CREDIT" in shown
+
+
+def test_the_provider_text_is_shortened_but_now_engine_stays(local):
+    session = t.ElevenLabsRealtimeSession()
+    local.conn.push(
+        {"message_type": "quota_exceeded", "error": "Quota exceeded: " + "your plan is exhausted " * 6},
+        None,
+    )
+    wait_for(lambda: session.failure is not None)
+    t.transcribe_and_paste(LOUD, session)
+    details = [d for s, d in local.shown if s == "⚠️ CREDIT" and d.startswith("elevenlabs:")]
+    assert details and all(len(d) <= 50 and d.endswith("; now nemotron") for d in details)
+
+
+@pytest.mark.parametrize("value", ["on", "yes", "Local", 1, ["error"]])
+def test_another_value_is_a_config_error_naming_the_three(monkeypatch, capsys, value):
+    with pytest.raises(SystemExit):
+        parse(monkeypatch, {"credit_fallback": value})
+    assert "local, error or off" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "given, expected",
+    [
+        ({}, "local"),
+        ({"credit_fallback": True}, "local"),
+        ({"credit_fallback": False}, "off"),
+        ({"credit_fallback": "error"}, "error"),
+        ({"credit_fallback": "off"}, "off"),
+    ],
+)
+def test_the_config_value_is_normalised(monkeypatch, given, expected):
+    assert parse(monkeypatch, given).credit_fallback == expected
+
+
+@pytest.mark.parametrize(
+    "argv, expected",
+    [
+        (["--credit-fallback"], "local"),
+        (["--credit-fallback", "error"], "error"),
+        (["--credit-fallback", "off"], "off"),
+        (["--no-credit-fallback"], "off"),
+    ],
+)
+def test_the_flag_takes_a_value_and_keeps_the_old_forms(monkeypatch, argv, expected):
+    monkeypatch.setattr(t, "load_config_file", lambda: {"transcription": {}})
+    monkeypatch.setattr(sys, "argv", ["talktype", *argv])
+    assert t.parse_args().credit_fallback == expected
+
+
+# --- Devin Review on #239
+
+def stub_session(engine, wrote_any, written, base=object):
+    """A session that typed words already, or nothing; `base` NemotronSession
+    takes the stream-finish branch, a plain object the final pass."""
+
+    class Stub(base):
+        def __init__(self):
+            self.failure, self.wrote_any, self.raw = None, wrote_any, ""
+            self.ENGINE, self.error_beeped, self.late = engine, False, False
+            self.emacs_open, self.seconds_sent = False, 0
+            self.typed, self.offset, self.window = [], 0, []
+
+        def end(self, attempts=3):
+            pass
+
+        def restore_clipboard(self):
+            pass
+
+        def stop(self):
+            pass
+
+        def flush(self):
+            pass
+
+        def finish(self):
+            return ""
+
+        def type_words(self, words):
+            written.extend(words)
+
+        def write(self, text, *args, **kwargs):
+            written.append(text)
+
+    return Stub()
+
+
+def test_a_final_pass_out_of_credit_keeps_the_recording_after_typed_words(local, monkeypatch):
+    local.env.config.credit_fallback = "error"
+    local.env.config.stream_engine = "whisper"
+    local.env.config.api = None
+    refuse_batch(monkeypatch)
+    live = stub_session("whisper", True, [])
+    t.transcribe_and_paste(LOUD, live)
+    assert any(s == "❌ CREDIT" for s, _ in local.shown)
+    assert local.history.pending is not None  # the retry key can read it
+    assert t.credit_blocked is not None
+
+
+def test_an_exhausted_backup_api_does_not_block_a_nemotron_dictation(local, monkeypatch):
+    local.env.config.credit_fallback = "error"
+    local.env.config.stream_engine = "nemotron"
+    local.env.config.api = None
+    refuse_batch(monkeypatch)
+    t.block_credit("elevenlabs: Quota exceeded", host="api.elevenlabs.io")
+    assert t.credit_refusal() is None  # the stream finishes without the API
+    assert t.backup_refusal()  # but the backup is not asked again
+
+
+def test_a_blocked_backup_sends_no_request_and_keeps_the_recording(local, monkeypatch):
+    local.env.config.credit_fallback = "error"
+    local.env.config.stream_engine = "nemotron"
+    local.env.config.api = None
+    monkeypatch.setattr(t, "transcribe_api", lambda *a, **k: pytest.fail("the API was asked"))
+    t.block_credit("elevenlabs: Quota exceeded", host="api.elevenlabs.io")
+    written = []
+    t.transcribe_and_paste(LOUD, stub_session("nemotron", False, written, t.NemotronSession))
+    assert ("❌ CREDIT", "elevenlabs: Quota exceeded") in local.shown
+    assert written == [] and local.history.pending is not None
+    assert local.beeps == ["error"]
+
+
+def test_a_mandatory_batch_pass_is_refused_at_the_start(local, monkeypatch):
+    local.env.config.credit_fallback = "error"
+    local.env.config.api = None
+    local.env.config.stream = False
+    t.block_credit("elevenlabs: Quota exceeded", host="api.elevenlabs.io")
+    assert t.credit_refusal()
+    local.env.config.stream, local.env.config.stream_engine = True, "whisper"
+    assert t.credit_refusal()  # the final pass needs the API
+    local.env.config.stream_engine = "nemotron"
+    assert t.credit_refusal() is None  # only a backup there
