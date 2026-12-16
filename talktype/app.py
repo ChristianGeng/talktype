@@ -2067,24 +2067,53 @@ def block_credit(detail: str, engine: str | None = None, host: str | None = None
     credit_blocked = {"engine": engine, "host": host, "detail": detail}
 
 
+def _credit_hit(blocked: dict, stream: str | None, endpoint: str | None) -> bool:
+    """Whether the stream engine or the batch endpoint is the account that
+    ran out (by host, #153's same-vendor rule)."""
+    if blocked["engine"]:
+        engine = blocked["engine"]
+        return stream == engine or bool(endpoint and capabilities.same_vendor(engine, endpoint))
+    host = blocked["host"]
+    return bool(endpoint and (urllib.parse.urlsplit(endpoint).hostname or "") == host) or bool(
+        stream in engines.CLOUD and capabilities.same_vendor(stream, f"https://{host}/")
+    )
+
+
+def batch_is_mandatory() -> bool:
+    """Whether a dictation needs the batch API to finish: the API mode, or
+    final_engine api beside a stream engine that doesn't make the final text
+    itself. Beside Nemotron or a cloud stream the API is only a backup for a
+    recording the stream got no words from (#91, #126)."""
+    if config.api:
+        return True
+    if config.final_engine != "api":
+        return False
+    streaming = getattr(config, "stream", False)
+    return not (streaming and (config.stream_engine in engines.CLOUD or config.stream_engine == "nemotron"))
+
+
 def credit_refusal() -> str | None:
     """Under `credit_fallback: error`, the status detail when this dictation
-    would use the account that ran out, else None. By host (#153's
-    same-vendor rule): another vendor's API still has credit."""
+    would need the account that ran out, else None: its stream engine, or a
+    batch pass it can't finish without. An optional backup API is checked
+    only when the stop is about to call it (`backup_refusal`). By host
+    (#153's same-vendor rule): another vendor's API still has credit."""
     blocked = credit_blocked
     if not blocked or credit_mode() != "error":
         return None
-    endpoint = api_endpoint() if uses_api_after_stop() else None
+    endpoint = api_endpoint() if batch_is_mandatory() else None
     stream = config.stream_engine if getattr(config, "stream", False) else None
-    if blocked["engine"]:
-        engine = blocked["engine"]
-        hit = stream == engine or bool(endpoint and capabilities.same_vendor(engine, endpoint))
-    else:
-        host = blocked["host"]
-        hit = bool(endpoint and (urllib.parse.urlsplit(endpoint).hostname or "") == host) or bool(
-            stream in engines.CLOUD and capabilities.same_vendor(stream, f"https://{host}/")
-        )
-    return blocked["detail"] if hit else None
+    return blocked["detail"] if _credit_hit(blocked, stream, endpoint) else None
+
+
+def backup_refusal() -> str | None:
+    """Under `credit_fallback: error`, the status detail when the optional
+    backup API is the account that ran out: the stop then sends no request."""
+    blocked = credit_blocked
+    if not blocked or credit_mode() != "error":
+        return None
+    endpoint = api_endpoint()
+    return blocked["detail"] if endpoint and _credit_hit(blocked, None, endpoint) else None
 
 
 def refuse_credit(error: "CreditExhausted"):
@@ -5703,6 +5732,18 @@ def transcribe_and_paste(
                 if rescue_credit(live, audio, text):
                     return
             out_of_credit = bool(failure) and getattr(live, "quota", False) and credit_mode() == "error"
+            refused = None
+            if not text and loud and config.final_engine == "api" and not live.wrote_any and not out_of_credit:
+                refused = backup_refusal()
+            if refused:
+                # The backup API's account ran out earlier (#238): no request;
+                # the recording stays for the retry key.
+                if history and not kept and len(audio):
+                    history.save_pending_audio(to_wav(audio))
+                beep_error()
+                set_terminal_title("TalkType ❌")
+                show_status("❌ CREDIT", refused)
+                return
             if not text and loud and config.final_engine == "api" and not live.wrote_any and not out_of_credit:
                 # Sound, but Nemotron heard no words: the API gets a go (#91).
                 # So does a recording the Realtime stream failed on before
@@ -5858,8 +5899,10 @@ def transcribe_and_paste(
         set_terminal_title("TalkType ❌")
         if isinstance(e, CreditExhausted) and e.detail:  # credit_fallback: error (#238)
             show_status("❌ CREDIT", e.detail)
-        else:
-            show_status("❌ FAILED", str(e)[:50])
+            # The recording stays for the retry key, also when words were
+            # typed already (as the stream failure path keeps it).
+            return
+        show_status("❌ FAILED", str(e)[:50])
         # Keep pending audio for retry, unless part of the text reached the
         # window already: retry would write that part a second time.
         if history and getattr(live, "wrote_any", False):

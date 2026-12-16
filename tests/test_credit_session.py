@@ -641,3 +641,87 @@ def test_the_flag_takes_a_value_and_keeps_the_old_forms(monkeypatch, argv, expec
     monkeypatch.setattr(t, "load_config_file", lambda: {"transcription": {}})
     monkeypatch.setattr(sys, "argv", ["talktype", *argv])
     assert t.parse_args().credit_fallback == expected
+
+
+# --- Devin Review on #239
+
+def stub_session(engine, wrote_any, written, base=object):
+    """A session that typed words already, or nothing; `base` NemotronSession
+    takes the stream-finish branch, a plain object the final pass."""
+
+    class Stub(base):
+        def __init__(self):
+            self.failure, self.wrote_any, self.raw = None, wrote_any, ""
+            self.ENGINE, self.error_beeped, self.late = engine, False, False
+            self.emacs_open, self.seconds_sent = False, 0
+            self.typed, self.offset, self.window = [], 0, []
+
+        def end(self, attempts=3):
+            pass
+
+        def restore_clipboard(self):
+            pass
+
+        def stop(self):
+            pass
+
+        def flush(self):
+            pass
+
+        def finish(self):
+            return ""
+
+        def type_words(self, words):
+            written.extend(words)
+
+        def write(self, text, *args, **kwargs):
+            written.append(text)
+
+    return Stub()
+
+
+def test_a_final_pass_out_of_credit_keeps_the_recording_after_typed_words(local, monkeypatch):
+    local.env.config.credit_fallback = "error"
+    local.env.config.stream_engine = "whisper"
+    local.env.config.api = None
+    refuse_batch(monkeypatch)
+    live = stub_session("whisper", True, [])
+    t.transcribe_and_paste(LOUD, live)
+    assert any(s == "❌ CREDIT" for s, _ in local.shown)
+    assert local.history.pending is not None  # the retry key can read it
+    assert t.credit_blocked is not None
+
+
+def test_an_exhausted_backup_api_does_not_block_a_nemotron_dictation(local, monkeypatch):
+    local.env.config.credit_fallback = "error"
+    local.env.config.stream_engine = "nemotron"
+    local.env.config.api = None
+    refuse_batch(monkeypatch)
+    t.block_credit("elevenlabs: Quota exceeded", host="api.elevenlabs.io")
+    assert t.credit_refusal() is None  # the stream finishes without the API
+    assert t.backup_refusal()  # but the backup is not asked again
+
+
+def test_a_blocked_backup_sends_no_request_and_keeps_the_recording(local, monkeypatch):
+    local.env.config.credit_fallback = "error"
+    local.env.config.stream_engine = "nemotron"
+    local.env.config.api = None
+    monkeypatch.setattr(t, "transcribe_api", lambda *a, **k: pytest.fail("the API was asked"))
+    t.block_credit("elevenlabs: Quota exceeded", host="api.elevenlabs.io")
+    written = []
+    t.transcribe_and_paste(LOUD, stub_session("nemotron", False, written, t.NemotronSession))
+    assert ("❌ CREDIT", "elevenlabs: Quota exceeded") in local.shown
+    assert written == [] and local.history.pending is not None
+    assert local.beeps == ["error"]
+
+
+def test_a_mandatory_batch_pass_is_refused_at_the_start(local, monkeypatch):
+    local.env.config.credit_fallback = "error"
+    local.env.config.api = None
+    local.env.config.stream = False
+    t.block_credit("elevenlabs: Quota exceeded", host="api.elevenlabs.io")
+    assert t.credit_refusal()
+    local.env.config.stream, local.env.config.stream_engine = True, "whisper"
+    assert t.credit_refusal()  # the final pass needs the API
+    local.env.config.stream_engine = "nemotron"
+    assert t.credit_refusal() is None  # only a backup there

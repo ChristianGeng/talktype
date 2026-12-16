@@ -369,12 +369,19 @@ loads neither pynput, sounddevice nor X11
   `_fail` shows `❌ CREDIT` with a beep and `block_credit()` records the
   engine (stream) or host (batch: `refuse_credit`, which also puts the
   status on `CreditExhausted.detail`) in `credit_blocked`; no switch, no
-  asking the API after the stream; the recording stays for the retry key;
+  asking the API after the stream; the recording stays for the retry key,
+  also when words were typed already (the `CreditExhausted` handler of
+  `transcribe_and_paste` returns before the pending audio is cleared);
   `credit_refusal()` (the record key's `on_press`, before `RecordKey`
-  moves) refuses a dictation that would use that engine or a same-vendor
-  API (`capabilities.same_vendor`, by host) until restart; the retry key is
-  never refused and shows `❌ CREDIT` for a refusal. `tests/conftest.py`
-  resets `credit_blocked`. `tests/test_credit.py` (pure, per provider)
+  moves) refuses a dictation that needs that account until restart: its
+  stream engine, or a batch pass it can't finish without
+  (`batch_is_mandatory()`: the API mode, or `final_engine: api` beside
+  Whisper or Parakeet). Beside Nemotron or a cloud stream the API is only
+  a backup: `backup_refusal()` is checked when the stop is about to call
+  it, which then sends no request, shows `❌ CREDIT` and keeps the
+  recording. The retry key is never refused and shows `❌ CREDIT` for a
+  refusal. `tests/conftest.py` resets `credit_blocked`.
+  `tests/test_credit.py` (pure, per provider)
   and `tests/test_credit_session.py` (fake sessions). **Written from the
   docs, never run against an account without credit.**
 - **`talktype/comparison.py`** — the README's engine comparison table

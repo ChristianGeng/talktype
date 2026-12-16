@@ -3047,7 +3047,12 @@ Under `error` the retry key stays allowed (it may go to another vendor's
 API, or you topped up and want to try); a credit refusal there shows the
 same `❌ CREDIT` status. The vendor rule above applies: an `api_url` of
 another vendor still has credit, so only the exhausted vendor's engine (or
-batch API, by host) is refused.
+batch API, by host) is refused. A batch API that is only a backup (beside
+Nemotron or a cloud stream engine, asked when the stream heard no words) is
+not refused at the start: that dictation streams as usual, and only when
+the backup would be asked is no request sent, `❌ CREDIT` shown and the
+recording kept for the retry key. Words typed before a final pass ran out
+of credit stay; the recording is kept for the retry key then too.
 
 The status carries the provider's own message, shortened to fit (about 50
 characters), for example `❌ CREDIT soniox: balance exhausted (402)`, and
