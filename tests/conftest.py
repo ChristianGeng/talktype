@@ -119,6 +119,15 @@ def no_sound_on_the_desk(monkeypatch):
     return played
 
 
+@pytest.fixture(autouse=True)
+def no_credit_block_left(monkeypatch):
+    """`credit_fallback: error` (#238) remembers the account that ran out
+    for the rest of the run: no test leaves it for the next."""
+    app = sys.modules.get("talktype.app")
+    if app is not None:
+        monkeypatch.setattr(app, "credit_blocked", None)
+
+
 @pytest.fixture
 def real_sound():
     """sounddevice's real output functions, as no_sound_on_the_desk found them."""

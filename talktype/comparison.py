@@ -50,6 +50,8 @@ HINT = {
     "customVocabulary": "`customVocabulary`",
     "additional_vocab": "`additional_vocab`",
     "context": "`context` terms",
+    "keyterms_prompt": "`keyterms_prompt`",
+    "custom_vocabulary": "`custom_vocabulary`",
     None: "none",
 }
 VERBATIM = {
@@ -93,7 +95,8 @@ def local_here(entry: capabilities.Capability) -> bool:
     127.0.0.1) is local and free, as capabilities has it."""
     if entry.name in capabilities.STREAM_URLS:  # a stream URL on this machine
         key, _ = capabilities.STREAM_URLS[entry.name]
-        here = capabilities.entry(entry.name, {key: "ws://127.0.0.1:8000/"})
+        scheme = "http" if entry.name == "gladia-realtime" else "ws"  # Gladia: the init request
+        here = capabilities.entry(entry.name, {key: f"{scheme}://127.0.0.1:8000/"})
     elif entry.name in API_URLS:
         url = urllib.parse.urlsplit(API_URLS[entry.name])._replace(netloc="127.0.0.1")
         here = capabilities.for_api(url.geturl())

@@ -26,6 +26,7 @@ import re
 import urllib.parse
 from dataclasses import dataclass
 
+from talktype import credit
 from talktype.realtime import clean
 
 DEFAULT_URL = "wss://api.mistral.ai/v1/audio/transcriptions/realtime"
@@ -114,6 +115,7 @@ class Transcript:
 
     text: str = ""  # the deltas so far
     error: str | None = None  # the first error that ends the session
+    quota: bool = False  # the error is a used-up credit or quota (#153), not a rate limit
     # "no", "sent" (input_audio.end), then "answered" (transcription.done)
     final_commit: str = "no"
 
@@ -151,6 +153,9 @@ class Transcript:
             # After transcription.done nothing is lost: an error then (say,
             # to an input_audio.end that crossed it) ends nothing.
             self.error = self.error or _reason(event.get("error"))
+            # HTTP 402 or the words of a spent balance (the error object of
+            # https://docs.mistral.ai/api/endpoint/audio/transcriptions, 429: not credit).
+            self.quota = self.quota or credit.error_lacks(event.get("error"))
         return []
 
     def handle(self, event: dict) -> str:

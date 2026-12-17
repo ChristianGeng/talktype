@@ -66,6 +66,8 @@ def test_every_entry_uses_the_stated_values():
             assert entry.balance is balance.deepgram
         elif name.startswith("elevenlabs-"):
             assert entry.balance is balance.elevenlabs
+        elif name.startswith("soniox-"):
+            assert entry.balance is balance.soniox
         else:
             assert entry.balance is None
         # A price of its own only where something is sent for no language.
@@ -671,8 +673,10 @@ def test_the_app_starts_with_the_engines_capabilities_for_names(
 
 def test_a_cloud_engine_on_this_machine_is_local_and_free():
     for engine, (key, _) in capabilities.STREAM_URLS.items():
+        # Gladia's URL is the http(s) init request, the others' a WebSocket.
+        here, there = ("http", "ws") if engine == "gladia-realtime" else ("ws", "http")
         config = {"transcription": {"streaming": True, "stream_engine": engine,
-                                    key: "ws://127.0.0.1:9000/v1"}}
+                                    key: f"{here}://127.0.0.1:9000/v1"}}
         setup = capabilities_for(config)
         assert setup.stream.location == "local"
         assert capabilities.cost_per_min(setup.stream, config) == 0
@@ -684,7 +688,7 @@ def test_a_cloud_engine_on_this_machine_is_local_and_free():
         assert capabilities_for(default).stream.location == "cloud"
         # Not a WebSocket URL: the app refuses it; nothing local about it.
         other = {"transcription": {"streaming": True, "stream_engine": engine,
-                                   key: "http://127.0.0.1:9000/v1"}}
+                                   key: f"{there}://127.0.0.1:9000/v1"}}
         assert capabilities_for(other).stream.location == "cloud"
 
 

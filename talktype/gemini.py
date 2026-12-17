@@ -35,6 +35,7 @@ import re
 import urllib.parse
 from dataclasses import dataclass, field
 
+from talktype import credit
 from talktype.interim import agreed, aligned, completion  # noqa: F401  (#186: shared)
 from talktype.interim import continues as _continues
 from talktype.realtime import clean
@@ -239,6 +240,7 @@ class Transcript:
     interim: str = ""  # the latest interim hypothesis, "" after a final piece
     error: str | None = None  # the first error that ends the session
     refused: bool = False  # the server refused the key: read it again
+    quota: bool = False  # the error is a used-up credit or quota (#153), not a rate limit
     # "no", "sent" (the end), "settling" (a final piece after it), then
     # "answered"
     final_commit: str = "no"
@@ -295,6 +297,11 @@ class Transcript:
         if "error" in event:
             self.error = self.error or _reason(event.get("error"), self.secret)
             self.refused = self.refused or _refused(event.get("error"))
+            # RESOURCE_EXHAUSTED is both a rate limit and a used-up quota
+            # (https://ai.google.dev/gemini-api/docs/rate-limits,
+            # https://ai.google.dev/gemini-api/docs/troubleshooting): it counts
+            # only with the words of a spent quota or billing, not "per minute".
+            self.quota = self.quota or credit.error_lacks(event.get("error"))
             return []
         content = event.get("serverContent")
         if not isinstance(content, dict):

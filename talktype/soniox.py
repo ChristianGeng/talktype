@@ -36,6 +36,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
+from talktype import credit
 from talktype.interim import Segment
 from talktype.realtime import clean
 
@@ -177,6 +178,7 @@ class Transcript:
     held: str = ""  # final text not written yet: a word that may still grow
     error: str | None = None  # the first error, which ends the session
     refused: bool = False  # the error is 401: read the key again
+    quota: bool = False  # the error is a used-up credit or quota (#153), not a rate limit
     # "no", "sent" (the empty text frame), then "answered" (finished)
     final_commit: str = "no"
     type_interim: bool = False  # write agreed provisional words (#186)
@@ -194,6 +196,10 @@ class Transcript:
         if event.get("error_code") is not None or event.get("error_type"):
             self.error = self.error or _reason(event)
             self.refused = self.refused or event.get("error_code") in REFUSED
+            # 402: the balance is used up ("Organization balance exhausted"),
+            # https://soniox.com/docs/stt/api-reference/websocket-api (error
+            # codes); 429 is a rate limit and never counts.
+            self.quota = self.quota or credit.payment_required(event.get("error_code"))
             return []
         final, provisional, marker = _texts(event)
         finished = event.get("finished") is True
