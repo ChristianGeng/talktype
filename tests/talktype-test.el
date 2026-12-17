@@ -2116,6 +2116,8 @@ stub: no test reads the user's files or asks the real systemd."
                   ("api/speechmatics-live" . " TT:SM/de")
                   ("api/soniox-live" . " TT:Snx/de")
                   ("api/speechmatics-after-stop" . " TT:SM·stop/de")
+                  ("api/assemblyai-live" . " TT:AAI/de")
+                  ("api/gladia-live" . " TT:Gla/de")
                   ("work/custom" . " TT:custom/de")))
     (should (equal (talktype-test--lighter-for (car case)) (cdr case)))))
 
@@ -2375,12 +2377,12 @@ favicon.svg came out empty.  Such an SVG is refused, so the fetch says so."
                "<svg><path id=\"variant\" fill=\"#000\" d=\"M0 0h1\"/></svg>")
               'svg)))
 
-(ert-deftest talktype-test-default-icon-urls-are-https-png-or-svg ()
+(ert-deftest talktype-test-default-icon-urls-are-https ()
   "Every default logo URL is https; OpenAI's is the PNG, not favicon.svg,
-which needs CSS variables."
+which needs CSS variables.  The type is not read from the URL (an avatar
+URL has no extension): `talktype--icon-download' checks the content."
   (dolist (entry (default-value 'talktype-status-icon-urls))
-    (should (string-prefix-p "https://" (cdr entry)))
-    (should (string-match-p "\\.\\(?:png\\|svg\\)\\'" (cdr entry))))
+    (should (string-prefix-p "https://" (cdr entry))))
   (should (equal (alist-get "OAI" (default-value 'talktype-status-icon-urls)
                             nil nil #'equal)
                  "https://openai.com/apple-icon.png"))
@@ -2815,5 +2817,49 @@ under a mode line of BACKGROUND and FOREGROUND."
     (should (alist-get abbreviation (default-value 'talktype-status-icon-urls)
                        nil nil #'equal)))
   (should (equal (default-value 'talktype-status-icon-light-background)
-                 '("11L" "OAI" "SM" "Snx" "Nem" "Pk")))
+                 '("11L" "OAI" "SM" "Snx" "AAI" "Nem" "Pk")))
   (should (eq (default-value 'talktype-status-icon-style) 'adapt)))
+
+(ert-deftest talktype-test-assemblyai-and-gladia-logos ()
+  (let ((urls (default-value 'talktype-status-icon-urls)))
+    (should (equal (alist-get "AAI" urls nil nil #'equal)
+                   "https://avatars.githubusercontent.com/u/24515738?s=128"))
+    (should (equal (alist-get "Gla" urls nil nil #'equal)
+                   "https://www.gladia.io/favicon.svg"))
+    ;; Gladia's mark is a white mark on a dark square: not a light background.
+    (should-not (member "Gla" (default-value 'talktype-status-icon-light-background)))
+    (should (member "AAI" (default-value 'talktype-status-icon-light-background)))
+    (dolist (abbreviation '("AAI" "Gla"))
+      (should (string-prefix-p "https://" (alist-get abbreviation urls nil nil #'equal)))
+      ;; The file name comes from the abbreviation, never from the URL's query.
+      (should (equal (talktype--icon-slug abbreviation) abbreviation)))))
+
+(ert-deftest talktype-test-icon-download-takes-a-url-with-a-query ()
+  (let ((png (concat "\211PNG\r\n\032\n\0\0\0\rIHDR" (make-string 20 0)
+                     "IEND\256B`\202")))
+    (cl-letf (((symbol-function 'url-retrieve-synchronously)
+               (lambda (url &rest _)
+                 (should (equal url "https://avatars.githubusercontent.com/u/24515738?s=128"))
+                 (with-current-buffer (generate-new-buffer " *icon*")
+                   (set-buffer-multibyte nil)
+                   (insert "HTTP/1.1 200 OK\r\n\r\n" png)
+                   (setq-local url-http-response-status 200)
+                   (current-buffer)))))
+      (should (eq (car (talktype--icon-download
+                        "https://avatars.githubusercontent.com/u/24515738?s=128"))
+                  'png)))))
+
+(ert-deftest talktype-test-icon-download-refuses-other-content-for-any-url ()
+  "The type is decided by the content, whatever the URL ends in."
+  (dolist (url '("https://x.example/logo.png"
+                 "https://x.example/u/1?s=128"))
+    (dolist (body '("<!DOCTYPE html><html>nope</html>" "\0\0\1\0\1\0"))
+      (cl-letf (((symbol-function 'url-retrieve-synchronously)
+                 (lambda (&rest _)
+                   (with-current-buffer (generate-new-buffer " *icon*")
+                     (set-buffer-multibyte nil)
+                     (insert "HTTP/1.1 200 OK\r\n\r\n" body)
+                     (setq-local url-http-response-status 200)
+                     (current-buffer)))))
+        (should (equal (cadr (should-error (talktype--icon-download url)))
+                       "not a PNG or SVG image"))))))

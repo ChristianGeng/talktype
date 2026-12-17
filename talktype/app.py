@@ -2822,11 +2822,12 @@ def record_usage(kind: str, entry: capabilities.Capability, seconds: float):
 
 def record_dictation(audio: np.ndarray, live) -> None:
     """Count what the dictation's engine heard: a cloud stream the seconds
-    it sent, a local one (or a local final engine) the recording. The API
-    counts its own requests in transcribe_api."""
+    it bills (`billed_seconds()`, mostly the seconds sent), a local one (or
+    a local final engine) the recording. The API counts its own requests
+    in transcribe_api."""
     try:
         if isinstance(live, RealtimeSession):
-            record_usage("stream", stream_entry(), live.seconds_sent)
+            record_usage("stream", stream_entry(), live.billed_seconds())
         elif live is not None:
             record_usage("stream", stream_entry(), len(audio) / SAMPLE_RATE)
         elif not uses_api_after_stop() and len(audio) >= SAMPLE_RATE * 0.5 and has_speech(audio):
@@ -4620,6 +4621,11 @@ class RealtimeSession:
     def _new_transcript(self):
         return realtime.Transcript()
 
+    def billed_seconds(self) -> float:
+        """The seconds the usage file counts: the audio sent, unless an
+        engine's server reports what it bills (AssemblyAI's session time)."""
+        return self.seconds_sent
+
     def _connect(self, url: str, key: str):
         return realtime.connect(url, key)
 
@@ -5445,6 +5451,12 @@ class AssemblyAIRealtimeSession(DeepgramRealtimeSession):
 
     def _new_transcript(self):
         return assemblyai.Transcript(log=log_stream)
+
+    def billed_seconds(self) -> float:
+        """AssemblyAI bills the session's duration, which its Termination
+        reports; without one (a failure, a timeout) the audio sent."""
+        billed = self._transcript.session_duration_seconds
+        return billed if billed is not None else self.seconds_sent
 
     def _setup(self) -> None:
         return None  # the URL carries the settings

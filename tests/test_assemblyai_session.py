@@ -405,6 +405,7 @@ def test_the_usage_record_never_holds_the_key(api):
     add_audio(0.5)
     api.conn.push(turn("Said.", end=True))
     wait_for(lambda: typed(api) == " Said.")
+    api.conn.at_end = [{"type": "Termination"}]  # no durations: the audio sent
     session.finish()
     t.record_dictation(LOUD, session)
     records = usage.read(usage.usage_file())
@@ -414,6 +415,67 @@ def test_the_usage_record_never_holds_the_key(api):
     assert record["kind"] == "stream" and record["seconds"] == pytest.approx(0.5)
     assert record["usd_per_min"] == capabilities.ENTRIES["assemblyai-realtime"].cost_per_min
     assert KEY not in usage.usage_file().read_text()
+
+
+def test_the_usage_records_the_billed_session_time_from_termination(api):
+    session = t.AssemblyAIRealtimeSession()
+    add_audio(0.5)
+    api.conn.push(turn("Said.", end=True))
+    wait_for(lambda: typed(api) == " Said.")
+    api.conn.at_end = [
+        {"type": "Termination", "audio_duration_seconds": 7, "session_duration_seconds": 9}
+    ]
+    session.finish()
+    assert session._transcript.audio_duration_seconds == 7
+    assert session._transcript.session_duration_seconds == 9
+    t.record_dictation(LOUD, session)
+    records = usage.read(usage.usage_file())
+    assert len(records) == 1 and records[0]["seconds"] == pytest.approx(9)
+
+
+def test_without_termination_the_usage_counts_the_audio_sent(api):
+    session = t.AssemblyAIRealtimeSession()
+    add_audio(0.5)
+    api.conn.at_end = []
+    session.finish()
+    assert session._transcript.session_duration_seconds is None
+    t.record_dictation(LOUD, session)
+    records = usage.read(usage.usage_file())
+    assert len(records) == 1 and records[0]["seconds"] == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize("bad", [None, "7", True, -1, float("nan")])
+def test_a_termination_without_a_usable_duration_keeps_none(bad):
+    tr = aa.Transcript()
+    tr.committing()
+    tr.feed({"type": "Termination", "session_duration_seconds": bad, "audio_duration_seconds": bad})
+    assert tr.done()
+    assert tr.session_duration_seconds is None and tr.audio_duration_seconds is None
+
+
+def test_a_later_unusable_duration_keeps_the_earlier_one():
+    tr = aa.Transcript()
+    tr.feed({"type": "Termination", "session_duration_seconds": 4, "audio_duration_seconds": 3})
+    tr.feed({"type": "Termination", "session_duration_seconds": "x", "audio_duration_seconds": None})
+    assert tr.session_duration_seconds == 4 and tr.audio_duration_seconds == 3
+
+
+def test_other_engines_bill_the_audio_sent():
+    session = t.RealtimeSession.__new__(t.RealtimeSession)
+    session.seconds_sent = 3.5
+    assert session.billed_seconds() == 3.5
+
+
+def test_speech_started_changes_nothing():
+    # Seen live, not in the docs: {"type": "SpeechStarted", "timestamp", "confidence"}
+    tr = aa.Transcript()
+    tr.feed(turn("Hello wor"))
+    before = (tr.interim, tr.final_commit, tr.error, tr.uncertain, set(tr.done_turns), tr.gap)
+    assert tr.feed({"type": "SpeechStarted", "timestamp": 1234, "confidence": 0.9}) == []
+    assert (tr.interim, tr.final_commit, tr.error, tr.uncertain, set(tr.done_turns), tr.gap) == before
+    tr.committing()
+    assert tr.feed({"type": "SpeechStarted", "timestamp": 1, "confidence": 1}) == []
+    assert not tr.done() and tr.session_duration_seconds is None
 
 
 def test_the_start_up_line(monkeypatch, capsys):

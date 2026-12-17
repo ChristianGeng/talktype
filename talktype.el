@@ -959,7 +959,9 @@ config.yaml reads the profile and language again."
     ("nemotron" . "Nem")
     ("parakeet" . "Pk")
     ("speechmatics" . "SM")
-    ("soniox" . "Snx"))
+    ("soniox" . "Snx")
+    ("assemblyai" . "AAI")
+    ("gladia" . "Gla"))
   "How `talktype-mode' shortens the profile's name in the mode line.
 An alist of (REGEXP . REPLACEMENT), applied in order with
 `replace-regexp-in-string' to the last part of the profile's path, each
@@ -1020,7 +1022,9 @@ show keeps the text of `talktype-status-abbreviations'."
     ("Nem" . "https://www.nvidia.com/content/dam/en-zz/Solutions/about-nvidia/logo-and-brand/01-nvidia-logo-vert-500x200-2c50-d@2x.png")
     ("Pk" . "https://www.nvidia.com/content/dam/en-zz/Solutions/about-nvidia/logo-and-brand/01-nvidia-logo-vert-500x200-2c50-d@2x.png")
     ("SM" . "https://www.speechmatics.com/apple-touch-icon.png")
-    ("Snx" . "https://soniox.com/icons/apple-touch-icon.png"))
+    ("Snx" . "https://soniox.com/icons/apple-touch-icon.png")
+    ("AAI" . "https://avatars.githubusercontent.com/u/24515738?s=128")
+    ("Gla" . "https://www.gladia.io/favicon.svg"))
   "Where `talktype-fetch-icons' gets the logo for each abbreviation.
 An alist of (ABBREVIATION . URL): ABBREVIATION is text that
 `talktype-status-abbreviations' leaves in the lighter, URL a PNG or SVG
@@ -1052,7 +1056,7 @@ $XDG_CACHE_HOME/talktype/icons/, else ~/.cache/talktype/icons/."
   :group 'talktype)
 
 (defcustom talktype-status-icon-light-background
-  '("11L" "OAI" "SM" "Snx" "Nem" "Pk")
+  '("11L" "OAI" "SM" "Snx" "AAI" "Nem" "Pk")
   "Abbreviations whose logo is a PNG on a white square.
 With `talktype-status-icon-style' `adapt', their white turns
 transparent, and on a dark mode line their dark parts are lightened
