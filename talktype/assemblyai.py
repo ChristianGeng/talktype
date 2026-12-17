@@ -41,12 +41,21 @@ Connection: ...")
 https://assemblyai.com/docs/faq/language-support-for-real-time-transcription.md
 (German is one of the 32 languages every real-time model handles,
 `assemblyai-stt-3-7-realtime` included; streaming takes no `language_code`)
+https://www.assemblyai.com/docs/billing-and-pricing.md and
+https://www.assemblyai.com/docs/streaming/message-sequence.md (streaming is
+billed by session duration; seen live, 2026-12-17: `Termination` carries
+`audio_duration_seconds` and `session_duration_seconds`, which `Transcript`
+keeps and the usage file counts)
+
+Seen live and in none of these pages: `{"type": "SpeechStarted",
+"timestamp": ..., "confidence": ...}`. It changes nothing in `Transcript`.
 https://assemblyai.com/docs/streaming/select-the-speech-model.md
 (`assemblyai-stt-3-7-realtime` for notetakers and live captions, the
 `-agent` model for voice agents)
 """
 
 import json
+import math
 import re
 import urllib.parse
 from dataclasses import dataclass, field
@@ -176,6 +185,9 @@ class Transcript:
     segment: Segment = field(default_factory=lambda: Segment(name="assemblyai"))
     gap: bool = True  # a space goes before the next text: a phrase starts
     done_turns: set = field(default_factory=set)  # turn_order values written
+    # What Termination says AssemblyAI bills (None: no Termination came).
+    session_duration_seconds: float | None = None
+    audio_duration_seconds: float | None = None
 
     def feed(self, event: dict) -> list[tuple[str, bool]]:
         if self.final_commit == "answered" or not isinstance(event, dict):
@@ -192,6 +204,8 @@ class Transcript:
             return []
         self._sync()
         if kind == "Termination":
+            self.session_duration_seconds = _seconds(event.get("session_duration_seconds"))
+            self.audio_duration_seconds = _seconds(event.get("audio_duration_seconds"))
             return self._termination()
         if kind != "Turn" or not isinstance(event.get("transcript"), str):
             return []
@@ -294,6 +308,13 @@ class Transcript:
         self._sync()
         self.uncertain = True
         return self._final(text)
+
+
+def _seconds(value) -> float | None:
+    """A duration Termination reports: a finite number of at least 0, else None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) and value >= 0 else None
 
 
 def refused_text(text: str) -> bool:

@@ -2418,7 +2418,9 @@ transcription:
   per session duration: the time the connection is open, not the audio
   sent; AssemblyAI gives new accounts $50 of credit. TalkType ends the
   session as soon as the answer is there. `talktype-usage` counts the
-  audio sent. There is no balance query.
+  billed session time that AssemblyAI's last message (`Termination`)
+  reports, and the audio sent when none came (a failure, a timeout).
+  There is no balance query.
 
 A failed stream is handled as for
 [openai-realtime](#openai-realtime-streaming-from-the-cloud): the error
