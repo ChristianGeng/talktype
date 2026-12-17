@@ -50,13 +50,16 @@ from talktype import apikey
 from talktype import apiprompt
 from talktype import autostop
 from talktype import capabilities
+from talktype import credit
 from talktype import deepgram
 from talktype import elevenlabs
 from talktype import soniox
+from talktype import assemblyai
 from talktype import emacssocket
 from talktype import emacstext
 from talktype import engines
 from talktype import gemini
+from talktype import gladia
 from talktype import language as languages
 from talktype import mistral_realtime
 from talktype import modifiers
@@ -117,6 +120,7 @@ target_lost = False
 whisper_model = None
 stream_model = None  # Parakeet model for streaming passes (--stream-engine parakeet)
 nemotron_engine = None  # Nemotron model (--stream-engine nemotron)
+credit_local = None  # the local engine a used-up credit switched to (#153), else None
 config = None
 history = None  # TranscriptionHistory instance
 replacer = replacements.Replacer()  # the config's replacements:, applied before typing
@@ -523,7 +527,7 @@ Examples:
         "--api-key-env",
         default=trans.get("api_key_env"),
         help="Environment variable with the API key, sent as 'Authorization: Bearer' "
-             "('Token' to Deepgram, 'xi-api-key' to ElevenLabs) (e.g. MISTRAL_API_KEY)"
+             "('Token' to Deepgram, 'xi-api-key' to ElevenLabs, 'x-gladia-key' to Gladia) (e.g. MISTRAL_API_KEY)"
     )
     parser.add_argument(
         "--api-key-command",
@@ -592,12 +596,15 @@ Examples:
         default=trans.get("stream_engine", "whisper"),
         help="Engine for streaming (default: whisper). parakeet, nemotron, openai-realtime, "
              "mistral-realtime, deepgram-realtime, elevenlabs-realtime, gemini-realtime and "
-             "speechmatics-realtime and soniox-realtime need their extras; "
+             "speechmatics-realtime, soniox-realtime, assemblyai-realtime and gladia-realtime "
+             "need their extras; "
              "nemotron streams natively, each chunk decoded once; openai-realtime, "
              "mistral-realtime, deepgram-realtime, elevenlabs-realtime, gemini-realtime, "
-             "speechmatics-realtime and soniox-realtime send the audio to OpenAI's Realtime "
-             "API, Mistral's Voxtral Realtime, Deepgram, ElevenLabs Scribe Realtime, Gemini "
-             "Transcribe Live, Speechmatics or Soniox while you speak"
+             "speechmatics-realtime, soniox-realtime, assemblyai-realtime and gladia-realtime "
+             "send the audio to "
+             "OpenAI's Realtime API, Mistral's Voxtral Realtime, Deepgram, ElevenLabs Scribe "
+             "Realtime, Gemini Transcribe Live, Speechmatics, Soniox, AssemblyAI or Gladia "
+             "while you speak"
     )
     parser.add_argument(
         "--stream-output",
@@ -611,13 +618,34 @@ Examples:
              "type (keystrokes via xdotool) or paste (clipboard and Ctrl+V per chunk)"
     )
     parser.add_argument(
+        "--credit-fallback",
+        nargs="?",
+        const="local",
+        default=trans.get("credit_fallback", "local"),
+        metavar="{local,error,off}",
+        help="When a cloud engine's credit or quota is used up: local (default) transcribes "
+             "that recording locally (Nemotron if installed, else Whisper, loaded on demand "
+             "if nothing local runs) and streams with it until TalkType restarts; error shows "
+             "a clear ❌ CREDIT status, keeps the recording for the retry key and refuses "
+             "further dictations with that engine; off is an ordinary stream failure. "
+             "true means local, false off"
+    )
+    parser.add_argument(
+        "--no-credit-fallback",
+        dest="credit_fallback",
+        action="store_const",
+        const="off",
+        help="The same as --credit-fallback off"
+    )
+    parser.add_argument(
         "--stream-tail",
         action=argparse.BooleanOptionalAction,
         default=trans.get("stream_tail", True),
         help="In Emacs, show the words a whisper or parakeet pass has not settled "
              "on yet, or deepgram-realtime's interim result, elevenlabs-realtime's "
-             "or speechmatics-realtime's partial transcript or soniox-realtime's "
-             "provisional words, dimmed after the settled "
+             "or speechmatics-realtime's or assemblyai-realtime's or gladia-realtime's "
+             "partial transcript or "
+             "soniox-realtime's provisional words, dimmed after the settled "
              "text, rewritten every pass (default: on)"
     )
     parser.add_argument(
@@ -837,6 +865,43 @@ Examples:
         help=f"WebSocket URL for --stream-engine soniox-realtime (default: {soniox.DEFAULT_URL})"
     )
     parser.add_argument(
+        "--assemblyai-realtime-model",
+        default=(
+            assemblyai.DEFAULT_MODEL
+            if trans.get("assemblyai_realtime_model") is None
+            else trans.get("assemblyai_realtime_model")
+        ),
+        help=f"Model (speech_model) for --stream-engine assemblyai-realtime (default: {assemblyai.DEFAULT_MODEL})"
+    )
+    parser.add_argument(
+        "--assemblyai-realtime-url",
+        default=(
+            assemblyai.DEFAULT_URL
+            if trans.get("assemblyai_realtime_url") is None
+            else trans.get("assemblyai_realtime_url")
+        ),
+        help=f"WebSocket URL for --stream-engine assemblyai-realtime (default: {assemblyai.DEFAULT_URL})"
+    )
+    parser.add_argument(
+        "--gladia-realtime-model",
+        default=(
+            gladia.DEFAULT_MODEL
+            if trans.get("gladia_realtime_model") is None
+            else trans.get("gladia_realtime_model")
+        ),
+        help=f"Model for --stream-engine gladia-realtime (default: {gladia.DEFAULT_MODEL})"
+    )
+    parser.add_argument(
+        "--gladia-realtime-url",
+        default=(
+            gladia.DEFAULT_URL
+            if trans.get("gladia_realtime_url") is None
+            else trans.get("gladia_realtime_url")
+        ),
+        help="https URL of the init request for --stream-engine gladia-realtime, which "
+             f"answers with the WebSocket URL (default: {gladia.DEFAULT_URL})"
+    )
+    parser.add_argument(
         "--gemini-realtime-model",
         default=(
             gemini.DEFAULT_MODEL
@@ -868,8 +933,8 @@ Examples:
         action=argparse.BooleanOptionalAction,
         default=trans.get("type_interim"),
         help="For the cloud stream engines with interim results (deepgram-realtime, "
-             "elevenlabs-realtime, gemini-realtime, speechmatics-realtime, soniox-realtime) "
-             "outside Emacs: type the interim words "
+             "elevenlabs-realtime, gemini-realtime, speechmatics-realtime, soniox-realtime, "
+             "assemblyai-realtime, gladia-realtime) outside Emacs: type the interim words "
              "that two interim results agree on before the final text arrives; typed words "
              "are never corrected (default: off; for gemini-realtime "
              "--gemini-type-interim when unset)"
@@ -938,6 +1003,10 @@ Examples:
         value = getattr(args, key)
         if value is not None and value not in allowed:
             parser.error(f"transcription.{key} must be one of {', '.join(allowed)}, got {value!r}")
+    try:
+        args.credit_fallback = credit.mode(args.credit_fallback)  # true: local, false: off (#238)
+    except ValueError as e:
+        parser.error(str(e))
     # The API's address also without mode: api, for final_engine: api (#91).
     args.api_url = trans.get("api_url")
     provider_after_args(parser, args, trans)
@@ -970,6 +1039,8 @@ Examples:
         "gemini_realtime_model", "gemini_realtime_url",
         "speechmatics_realtime_model", "speechmatics_realtime_url",
         "soniox_realtime_model", "soniox_realtime_url",
+        "assemblyai_realtime_model", "assemblyai_realtime_url",
+        "gladia_realtime_model", "gladia_realtime_url",
     ):
         value = getattr(args, key)
         if not (isinstance(value, str) and value.strip()):
@@ -989,17 +1060,23 @@ Examples:
         "gemini-realtime": "gemini_realtime_url",
         "speechmatics-realtime": "speechmatics_realtime_url",
         "soniox-realtime": "soniox_realtime_url",
+        "assemblyai-realtime": "assemblyai_realtime_url",
+        "gladia-realtime": "gladia_realtime_url",
     }
     if args.stream_engine in url_key:
         key = url_key[args.stream_engine]
         url = getattr(args, key)
+        # Gladia's key goes with an HTTP request: https, or http to this machine.
+        schemes = ("https", "http") if args.stream_engine == "gladia-realtime" else ("wss", "ws")
         try:
             parts = urllib.parse.urlsplit(url)
-            safe = safe_for_key(url) and parts.scheme in ("wss", "ws") and bool(parts.hostname)
+            safe = safe_for_key(url) and parts.scheme in schemes and bool(parts.hostname)
         except ValueError:
             safe = False
         if not safe:
             # The key goes with the connection: wss, or ws to this machine.
+            if schemes[0] == "https":
+                parser.error(f"transcription.{key} must be an https:// URL (http:// only to this machine)")
             parser.error(f"transcription.{key} must be a wss:// URL (ws:// only to this machine)")
     # Checked only when used, like the URL: a profile with another engine
     # must not fail on it.
@@ -1053,7 +1130,13 @@ Examples:
         args.spellings = replacements.vocabulary(args.vocabulary)
         # Prices of each dictation's usage record, and the balance keys (#138).
         args.cost_per_min = capabilities.cost_overrides(file_config)
-        args.usage = usage.settings(file_config)
+        # The stream in effect (flags over the file), for the Soniox key.
+        args.usage = usage.settings(file_config, {
+            "stream_engine": args.stream_engine,
+            "soniox_realtime_url": args.soniox_realtime_url,
+            "api_key_env": args.api_key_env,
+            "api_key_command": args.api_key_command,
+        })
     except ValueError as e:
         print(f"Config error: {e}")
         sys.exit(1)
@@ -1829,6 +1912,8 @@ def start_recording():
             "gemini-realtime": GeminiRealtimeSession,
             "speechmatics-realtime": SpeechmaticsRealtimeSession,
             "soniox-realtime": SonioxRealtimeSession,
+            "assemblyai-realtime": AssemblyAIRealtimeSession,
+            "gladia-realtime": GladiaRealtimeSession,
         }.get(config.stream_engine, StreamingSession)()
     beep_start()
     set_terminal_title("🎤 RECORDING...")
@@ -1942,6 +2027,255 @@ def uses_api_after_stop() -> bool:
     return bool(config.api) or config.final_engine == "api"
 
 
+class CreditExhausted(RuntimeError):
+    """A batch API said the credit or quota is used up (#153), not that the
+    request failed: `transcribe` goes on with a local engine. Under
+    `credit_fallback: error` `detail` is the `❌ CREDIT` status's text (#238)."""
+
+    detail = ""
+
+
+credit_blocked = None  # under credit_fallback: error, the engine or host refused after it ran out (#238)
+
+
+def credit_mode() -> str:
+    """`transcription.credit_fallback`: local, error or off (#238)."""
+    try:
+        return credit.mode(getattr(config, "credit_fallback", True))
+    except ValueError:  # parse_args checked it; a test may set anything
+        return "local"
+
+
+def credit_fallback_on() -> bool:
+    """Whether a used-up cloud credit switches to a local engine (#153)."""
+    return credit_mode() == "local"
+
+
+def credit_secrets() -> tuple:
+    """What the status must never show: the API key, when one is loaded."""
+    try:
+        return (api_key.get(),) if api_key else ()
+    except Exception:
+        return ()
+
+
+def block_credit(detail: str, engine: str | None = None, host: str | None = None):
+    """Under `error`: remember the account that ran out, so the dictations
+    that would use it are refused at their start until TalkType restarts
+    (a profile switch restarts it)."""
+    global credit_blocked
+    credit_blocked = {"engine": engine, "host": host, "detail": detail}
+
+
+def _credit_hit(blocked: dict, stream: str | None, endpoint: str | None) -> bool:
+    """Whether the stream engine or the batch endpoint is the account that
+    ran out (by host, #153's same-vendor rule)."""
+    if blocked["engine"]:
+        engine = blocked["engine"]
+        return stream == engine or bool(endpoint and capabilities.same_vendor(engine, endpoint))
+    host = blocked["host"]
+    return bool(endpoint and (urllib.parse.urlsplit(endpoint).hostname or "") == host) or bool(
+        stream in engines.CLOUD and capabilities.same_vendor(stream, f"https://{host}/")
+    )
+
+
+def batch_is_mandatory() -> bool:
+    """Whether a dictation needs the batch API to finish: the API mode, or
+    final_engine api beside a stream engine that doesn't make the final text
+    itself. Beside Nemotron or a cloud stream the API is only a backup for a
+    recording the stream got no words from (#91, #126)."""
+    if config.api:
+        return True
+    if config.final_engine != "api":
+        return False
+    streaming = getattr(config, "stream", False)
+    return not (streaming and (config.stream_engine in engines.CLOUD or config.stream_engine == "nemotron"))
+
+
+def credit_refusal() -> str | None:
+    """Under `credit_fallback: error`, the status detail when this dictation
+    would need the account that ran out, else None: its stream engine, or a
+    batch pass it can't finish without. An optional backup API is checked
+    only when the stop is about to call it (`backup_refusal`). By host
+    (#153's same-vendor rule): another vendor's API still has credit."""
+    blocked = credit_blocked
+    if not blocked or credit_mode() != "error":
+        return None
+    endpoint = api_endpoint() if batch_is_mandatory() else None
+    stream = config.stream_engine if getattr(config, "stream", False) else None
+    return blocked["detail"] if _credit_hit(blocked, stream, endpoint) else None
+
+
+def backup_refusal() -> str | None:
+    """Under `credit_fallback: error`, the status detail when the optional
+    backup API is the account that ran out: the stop then sends no request."""
+    blocked = credit_blocked
+    if not blocked or credit_mode() != "error":
+        return None
+    endpoint = api_endpoint()
+    return blocked["detail"] if endpoint and _credit_hit(blocked, None, endpoint) else None
+
+
+def refuse_credit(error: "CreditExhausted"):
+    """A batch API's used-up credit under `error`: block its host and put the
+    status detail on the exception (key and URLs scrubbed)."""
+    host = urllib.parse.urlsplit(api_endpoint() or "").hostname or "api"
+    detail = credit.error_detail(credit.vendor_name(host), credit.reason(str(error), *credit_secrets()))
+    error.detail = detail
+    block_credit(detail, host=host)
+
+
+def local_loaded(engine: str) -> bool:
+    return (nemotron_engine if engine == "nemotron" else whisper_model) is not None
+
+
+def load_whisper_late():
+    """Load Whisper when a used-up credit needs it and nothing local runs
+    (`final_engine: api` loads none at start)."""
+    global whisper_model
+    from faster_whisper import WhisperModel
+
+    print(f"Loading Whisper model '{config.model}'... (first run downloads ~150MB)")
+    whisper_model = WhisperModel(
+        config.model, device="auto", compute_type="auto", cpu_threads=config.cpu_threads
+    )
+    print("Model loaded.")
+    load_hotwords()
+
+
+def switch_to_local(source: str, stream_engine: str | None = None, why: str = "") -> str | None:
+    """A used-up credit (#153): the local engine takes over, for the rest of
+    the run. Nemotron if its extra is installed, else Whisper, loaded now if
+    it is not (a few seconds; `final_engine: api` starts without one). A
+    cloud stream engine becomes the local one. An `api` final engine does
+    too when the API is the account that ran out: always when `stream_engine`
+    is None (the API itself refused), else only if the API's host is that
+    stream engine's vendor's; an API of another vendor has its own credit
+    and stays. Returns the engine, or None when none could be loaded (then
+    nothing changes). `source` is the engine or host that ran out, for the
+    status and the log; never the key. `why` is the provider's message, shown
+    shortened in the status (scrubbed again here)."""
+    global credit_local
+    why = credit.reason(why, *credit_secrets())
+    first = credit.local_engine(engines.installed("nemotron"))
+    for name in dict.fromkeys((first, "whisper")):
+        loading = not local_loaded(name)
+        log_stream_safely(credit.log_line(source, name, loading))
+        try:
+            if loading:
+                show_status("⚠️ CREDIT", f"Loading {name}...")
+                {"nemotron": load_nemotron, "whisper": load_whisper_late}[name]()
+        except (ImportError, SystemExit, Exception) as error:
+            reason = str(error).splitlines()[0] if str(error) else type(error).__name__
+            log_stream_safely(f"credit: local {name} could not be loaded: {reason}")
+            continue
+        if config.stream and config.stream_engine in engines.CLOUD:
+            config.stream_engine = name
+        if config.final_engine == "api" and (
+            stream_engine is None or capabilities.same_vendor(stream_engine, api_endpoint())
+        ):
+            config.final_engine = name
+        credit_local = name
+        show_status("⚠️ CREDIT", credit.status_detail(source, name, why))
+        return name
+    return None
+
+
+def dropped(text: str, local: str | None) -> bool:
+    """Whether `text` is a made-up answer to drop: the API's (`local` None),
+    or local Whisper's; Nemotron's is not checked."""
+    if local == "nemotron":
+        return False
+    return made_up(text, False if local else api_hosted())
+
+
+def transcribe_api_or_local(
+    wav_buffer: io.BytesIO, audio: np.ndarray, kind: str
+) -> tuple[str, str | None]:
+    """The batch API's text, or, when it says the credit is used up (#153)
+    and `credit_fallback` is on, the local engine's for the whole recording
+    (the engine switch stays for the rest of the run): `(text, local)`,
+    `local` being the engine that answered, None for the API. Without
+    fallback (or in API mode, or when no local engine loads) the
+    CreditExhausted error goes on."""
+    try:
+        return transcribe_api(wav_buffer, kind), None
+    except CreditExhausted as e:
+        host = urllib.parse.urlsplit(api_endpoint() or "").hostname or "api"
+        if credit_mode() == "error":
+            refuse_credit(e)
+        local = (
+            switch_to_local(credit.vendor_name(host), why=str(e))
+            if credit_fallback_on() and not config.api
+            else None
+        )
+        if local is None:
+            raise
+        log_stream(f"{e}; this recording goes to local {local}")
+        text = transcribe_locally(audio, local)
+        record_usage(kind, capabilities.ENTRIES[local], len(audio) / SAMPLE_RATE)
+        return text, local
+
+
+def transcribe_locally(audio: np.ndarray, engine: str) -> str:
+    """The whole recording through the local `engine` (Nemotron or Whisper)."""
+    if engine == "nemotron":
+        return nemotron.transcribe(nemotron_engine, audio, config.language)
+    segments, _ = whisper_model.transcribe(
+        audio.astype(np.float32), language=whisper_language(), hotwords=hotwords,
+        initial_prompt=whisper_prompt(),
+    )
+    return " ".join(seg.text for seg in segments).strip()
+
+
+def rescue_credit(live, audio: np.ndarray, text: str) -> bool:
+    """The cloud stream ran out of credit (#153): transcribe this recording
+    locally and write what the stream had not. `text` is what it wrote.
+    False (the stream-failure path goes on, the recording kept for the
+    retry key) when no local engine loads or transcribes, when it hears
+    nothing (or only what Whisper made up), and when the words the stream
+    wrote can't be placed in its transcript: only a transcript that
+    continues them is a rescue. The engine switch stays in any case."""
+    local = switch_to_local(live.ENGINE, live.ENGINE, getattr(live, "credit_why", ""))
+    if local is None:
+        return False
+    if not (len(audio) >= SAMPLE_RATE * 0.5 and has_speech(audio)):
+        return False
+    try:
+        heard = realtime.clean(transcribe_locally(audio, local))
+    except Exception as e:
+        log_stream_safely(f"credit: local {local} failed: {type(e).__name__}")
+        return False
+    record_usage("final", capabilities.ENTRIES[local], len(audio) / SAMPLE_RATE)
+    if not heard or dropped(heard, local):
+        return False
+    try:
+        rest = streaming.aligned_rest(live.raw.split(), heard.split())
+        if rest is not None:
+            written = written_form(" ".join(rest)) if rest else ""
+    except Exception as e:  # MemoryError too: the audio must stay for retry
+        log_stream_safely(f"credit: aligning with local {local} failed: {type(e).__name__}; recording kept")
+        return False
+    if rest is None:
+        log_stream_safely(f"credit: local {local} does not continue the words written; recording kept")
+        return False
+    if written:
+        live.late = True
+        live.write(" " + written)
+    full = f"{text} {written}".strip()
+    if history:
+        history.clear_pending_audio()
+        if full:
+            history.add(full, raw=f"{live.raw.strip()} {' '.join(rest)}".strip())
+    if full:
+        report_done(live, full)
+    else:
+        beep_error()
+        set_terminal_title("TalkType")
+        show_status("❌ NO SPEECH", autostop.silence_reason(audio, SAMPLE_RATE))
+    return True
+
+
 def transcribe_api(wav_buffer: io.BytesIO, kind: str = "final") -> str:
     """Transcribe using API (supports OpenAI-compatible and custom APIs).
 
@@ -2018,13 +2352,14 @@ def transcribe_deepgram(url: str, wav_buffer: io.BytesIO, kind: str = "final") -
         resp = requests.post(request_url, data=wav_buffer.read(), headers=headers, auth=auth, timeout=240)
     except requests.RequestException as e:
         raise RuntimeError(f"API request to {redacted(url)} failed: {type(e).__name__}") from None
-    if resp.status_code in (401, 403):
+    out_of_credit = deepgram.batch_quota(resp.status_code, resp.text)
+    if resp.status_code in (401, 403) and not out_of_credit:
         api_key.forget()  # read it again next time
         raise RuntimeError(f"API refused the key (HTTP {resp.status_code}) from {api_key.describe()}")
     if resp.status_code >= 400:
         # Deepgram says which setting it refused (the query may come from api_url).
         reason = deepgram.error_message(resp.text.replace(api_key.get(), "[redacted]"))
-        raise RuntimeError(
+        raise (CreditExhausted if out_of_credit else RuntimeError)(
             f"API at {redacted(url)} answered HTTP {resp.status_code}" + (f": {reason}" if reason else "")
         )
     record_usage(kind, capabilities.for_api(url), wav_seconds(wav_buffer))
@@ -2054,13 +2389,14 @@ def transcribe_elevenlabs(url: str, wav_buffer: io.BytesIO, kind: str = "final")
         resp = requests.post(url, files=files, data=data, auth=auth, timeout=240, allow_redirects=False)
     except requests.RequestException as e:
         raise RuntimeError(f"API request to {redacted(url)} failed: {type(e).__name__}") from None
-    if resp.status_code in (401, 403):
+    out_of_credit = elevenlabs.batch_quota(resp.status_code, resp.text)
+    if resp.status_code in (401, 403) and not out_of_credit:
         api_key.forget()  # read it again next time
         raise RuntimeError(f"API refused the key (HTTP {resp.status_code}) from {api_key.describe()}")
     if resp.status_code >= 300:
         # ElevenLabs says why (quota, a refused setting) in `detail`.
         reason = elevenlabs.error_message(resp.text.replace(key, "[redacted]") if key else resp.text)
-        raise RuntimeError(
+        raise (CreditExhausted if out_of_credit else RuntimeError)(
             f"API at {redacted(url)} answered HTTP {resp.status_code}" + (f": {reason}" if reason else "")
         )
     record_usage(kind, capabilities.for_api(url), wav_seconds(wav_buffer))
@@ -2312,6 +2648,30 @@ def soniox_vocabulary_line(terms: list[str]) -> str:
     return f"Realtime vocabulary: {sent} terms as context terms{rest}"
 
 
+def assemblyai_vocabulary_line(terms: list[str]) -> str:
+    """The start-up line for text.api_vocabulary with AssemblyAI: the terms
+    sent as keyterms_prompt."""
+    if not terms:
+        return "Realtime vocabulary: none sent, text.vocabulary is empty"
+    sent = len(assemblyai.keyterms_that_fit(terms))
+    if not sent:
+        return "Realtime vocabulary: none sent, every term is over 50 characters"
+    rest = f"; the other {len(terms) - sent} don't fit" if sent < len(terms) else ""
+    return f"Realtime vocabulary: {sent} terms as keyterms_prompt{rest}"
+
+
+def gladia_vocabulary_line(terms: list[str]) -> str:
+    """The start-up line for text.api_vocabulary with Gladia: the terms
+    sent as custom_vocabulary."""
+    if not terms:
+        return "Realtime vocabulary: none sent, text.vocabulary is empty"
+    sent = len(gladia.terms_that_fit(terms))
+    if not sent:
+        return "Realtime vocabulary: none sent, the terms are too long"
+    rest = f"; the other {len(terms) - sent} don't fit" if sent < len(terms) else ""
+    return f"Realtime vocabulary: {sent} terms as custom_vocabulary{rest}"
+
+
 def wav_seconds(wav_buffer: io.BytesIO) -> float:
     """The length of the WAV in `wav_buffer`, 0 if it doesn't read as one."""
     position = wav_buffer.tell()
@@ -2345,6 +2705,10 @@ def stream_entry() -> capabilities.Capability:
         "speechmatics_realtime_model",
         "soniox_realtime_url",
         "soniox_realtime_model",
+        "assemblyai_realtime_url",
+        "assemblyai_realtime_model",
+        "gladia_realtime_url",
+        "gladia_realtime_model",
     )
     settings = {key: getattr(config, key, None) for key in keys}
     return capabilities.entry(config.stream_engine, settings)
@@ -2370,11 +2734,12 @@ def record_usage(kind: str, entry: capabilities.Capability, seconds: float):
 
 def record_dictation(audio: np.ndarray, live) -> None:
     """Count what the dictation's engine heard: a cloud stream the seconds
-    it sent, a local one (or a local final engine) the recording. The API
-    counts its own requests in transcribe_api."""
+    it bills (`billed_seconds()`, mostly the seconds sent), a local one (or
+    a local final engine) the recording. The API counts its own requests
+    in transcribe_api."""
     try:
         if isinstance(live, RealtimeSession):
-            record_usage("stream", stream_entry(), live.seconds_sent)
+            record_usage("stream", stream_entry(), live.billed_seconds())
         elif live is not None:
             record_usage("stream", stream_entry(), len(audio) / SAMPLE_RATE)
         elif not uses_api_after_stop() and len(audio) >= SAMPLE_RATE * 0.5 and has_speech(audio):
@@ -2458,6 +2823,19 @@ def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = Non
         try:
             text = transcribe_api(wav_buffer)
             hosted = api_hosted()
+        except CreditExhausted as e:
+            host = urllib.parse.urlsplit(api_endpoint() or "").hostname or "api"
+            if credit_mode() == "error":
+                refuse_credit(e)
+            local = (
+                switch_to_local(credit.vendor_name(host), why=str(e))
+                if credit_fallback_on() and not config.api
+                else None
+            )
+            if local is None:
+                raise
+            log_stream(f"{e}; this recording and the rest of the run go to local {local}")
+            engine = local
         except Exception as e:
             # final_engine api beside a local engine: the local Whisper
             # finishes instead, so an outage doesn't lose the end (#91).
@@ -3928,6 +4306,9 @@ class NemotronSession:
         self._replacing = text_stream()
         self._pause = streaming.Pause(NUMBER_PAUSE_S)  # decoded audio without words
         self._fed = 0  # entries of audio_chunks already fed to the model
+        # Loud audio without words, and the delays to the first sound and
+        # word (#124): seconds and levels in the log, no audio, no text.
+        self._watch = autostop.DecodeWatch(now=stream_clock())
         self._stop = threading.Event()
         self._queue: queue.Queue[str | None] = queue.Queue()
         self.clipboard = None  # saved once the route is known
@@ -3955,9 +4336,12 @@ class NemotronSession:
         self._fed += len(chunks)
         if chunks:
             audio = np.concatenate(chunks).flatten()
+            arrived = stream_clock()  # before decoding, which may take a while
             started = time.monotonic()
             buffered = getattr(self._stream, "buffered", 0)
             text = self._stream.feed(audio)
+            for line in self._watch.feed(audio, bool(text.strip()), arrived):
+                log_stream_safely(line)
             took = time.monotonic() - started
             seconds = len(audio) / SAMPLE_RATE
             if took > max(SLOW_DECODE_S, seconds):
@@ -4010,7 +4394,10 @@ class NemotronSession:
         self._stop.set()
         self._thread.join()
         self._feed_new()
-        self._emit(self._stream.flush())
+        rest = self._stream.flush()
+        for line in self._watch.finish(stream_clock(), bool(rest.strip())):
+            log_stream_safely(line)
+        self._emit(rest)
         self._put(self._replacing.flush())
         self._queue.put(None)
         self._paster.join()
@@ -4059,6 +4446,9 @@ class RealtimeSession:
         self.raw = ""  # everything transcribed in this recording
         self.text = ""  # the same with the replacements, as written
         self.failure: str | None = None  # why the stream stopped, if it did
+        self.quota = False  # the stream failed because the credit is used up (#153)
+        self.credit_why = ""  # the provider's message for the status, key scrubbed (#238)
+        self.credit_detail = ""  # the `❌ CREDIT` status detail under credit_fallback: error
         self._replacing = text_stream()
         self._transcript = self._new_transcript()
         self._resampler = realtime.Resampler(SAMPLE_RATE, self.RATE)
@@ -4131,6 +4521,7 @@ class RealtimeSession:
         except realtime.RealtimeError as e:
             if e.refused:
                 api_key.forget()  # read it again next time
+            self.quota = self.quota or e.quota
             self._fail(str(e))
         except Exception as e:  # a bug must not leave finish() waiting
             self._fail(f"unexpected {type(e).__name__}")
@@ -4141,6 +4532,11 @@ class RealtimeSession:
 
     def _new_transcript(self):
         return realtime.Transcript()
+
+    def billed_seconds(self) -> float:
+        """The seconds the usage file counts: the audio sent, unless an
+        engine's server reports what it bills (AssemblyAI's session time)."""
+        return self.seconds_sent
 
     def _connect(self, url: str, key: str):
         return realtime.connect(url, key)
@@ -4195,7 +4591,10 @@ class RealtimeSession:
                     self._conn.send(event)
                     # Counted per message: what went out before a failure
                     # was heard, and is billed (#138).
-                    self.seconds_sent += len(audio) / self.RATE / len(events)
+                    if isinstance(event, bytes):  # PCM16: the message's own length
+                        self.seconds_sent += len(event) / 2 / self.RATE
+                    else:
+                        self.seconds_sent += len(audio) / self.RATE / len(events)
                 if "first audio sent" not in self._times:
                     self._backlog = len(audio) / self.RATE
                     self._mark("first audio sent")
@@ -4284,6 +4683,27 @@ class RealtimeSession:
             self.failure = reason
             self._changed.notify_all()
         log_stream_safely(f"{self.ENGINE} failed: {reason}")  # the beep must still come
+        self.quota = self.quota or bool(getattr(self._transcript, "quota", False))
+        if self.quota:
+            # The provider's own words, scrubbed of the key (also this
+            # session's own, of any form) before they reach a status (#238).
+            self.credit_why = credit.reason(reason, getattr(self, "_secret", ""), *credit_secrets())
+        mode = credit_mode()
+        if self.quota and mode == "local":
+            # A used-up credit is no error (#153): a local engine takes over
+            # after the stop, so no error beep; the status says so.
+            local = credit.local_engine(engines.installed("nemotron"))
+            show_status("⚠️ CREDIT", credit.status_detail(self.ENGINE, local, self.credit_why))
+            return
+        if self.quota and mode == "error":
+            # A clear error (#238): no switch, the recording kept, and the
+            # next dictation with this engine refused at its start.
+            self.credit_detail = credit.error_detail(self.ENGINE, self.credit_why)
+            block_credit(self.credit_detail, engine=self.ENGINE)
+            beep_error()
+            self.error_beeped = True
+            show_status("❌ CREDIT", self.credit_detail)
+            return
         beep_error()
         self.error_beeped = True
         detail = "Kept for the retry key" if self._stop.is_set() else "Recording goes on, for the retry key"
@@ -4804,6 +5224,175 @@ class SonioxRealtimeSession(DeepgramRealtimeSession):
                 api_key.forget()  # 401: read the key again next time
 
 
+GLADIA_INIT_S = 10.0  # the init request's timeout
+
+
+class GladiaRealtimeSession(DeepgramRealtimeSession):
+    """Types what Gladia transcribes while you speak (#216).
+
+    DeepgramRealtimeSession (the partial utterance as the Emacs tail, typed
+    ahead with type_interim) with Gladia's protocol: an HTTP request first
+    (`POST /v2/live`, the key as `x-gladia-key`, the settings and the
+    vocabulary in the body) that answers with a WebSocket URL carrying a
+    temporary token; the audio as binary frames over it; `stop_recording`
+    at the stop, answered by the last finals, `post_final_transcript` and a
+    clean close. Final utterances are typed, each ending a turn
+    (gladia.Transcript). The key goes only in the init request's header;
+    the token in the WebSocket URL is cut from every text like the key.
+    """
+
+    ENGINE = "gladia-realtime"
+    RATE = gladia.RATE
+
+    def _url(self) -> str:
+        return config.gladia_realtime_url
+
+    _secret: str | tuple = ""  # the key, then the WebSocket URL's token
+
+    def _init(self, url: str, key: str) -> str:
+        """POST the init request; the WebSocket URL of its answer."""
+        body = gladia.init_body(config.gladia_realtime_model, config.language, self._prompt())
+        try:
+            response = requests.post(
+                url,
+                json=body,
+                headers=gladia.headers(key),
+                timeout=GLADIA_INIT_S,
+                allow_redirects=False,
+                proxies=gladia.proxies(url),
+            )
+        except requests.RequestException as e:
+            raise realtime.RealtimeError(
+                f"could not reach {redacted(url)}: {type(e).__name__}"
+            ) from None
+        if response.status_code >= 300:
+            status = response.status_code
+            why = gladia.error_message(response.text)
+            raise realtime.RealtimeError(
+                f"{redacted(url)} answered HTTP {status}" + (f": {why}" if why else ""),
+                refused=status in gladia.REFUSED,
+                quota=credit.payment_required(status),
+            )
+        try:
+            return gladia.websocket_url(response.json())
+        except ValueError as e:
+            raise realtime.RealtimeError(f"{redacted(url)}: {e}") from None
+
+    def _connect(self, url: str, key: str):
+        self._secret = key  # cut from every failure text, whatever its form
+        self._transcript.secret = key
+        ws_url = self._init(url, key)
+        self._secret = (key, *gladia.token_values(ws_url))
+        self._transcript.secret = self._secret
+        if self._closing:  # finish() gave up while the init request ran
+            raise realtime.RealtimeError("stopped before connecting")
+        return realtime.connect(ws_url, key, in_url=True)
+
+    def _fail(self, reason: str):
+        # A server error may echo the key or the token: never in the log,
+        # the status line or the failure text.
+        super()._fail(gladia.scrub(reason, self._secret))
+
+    def _new_transcript(self):
+        return gladia.Transcript(log=log_stream_safely)
+
+    def _setup(self) -> None:
+        return None  # everything went with the init request
+
+    def _is_interim(self, event: dict) -> bool:
+        data = event.get("data")
+        return event.get("type") == "transcript" and isinstance(data, dict) and data.get("is_final") is not True
+
+    def _appends(self, pcm: bytes) -> list[bytes]:
+        return gladia.chunks(pcm)
+
+    def _last(self) -> dict:
+        return gladia.end()
+
+    def _closed_complete(self) -> bool:
+        # A clean close after stop_recording: post-processing is done.
+        self._transcript.close()
+        self._changed.notify_all()
+        return self._transcript.done()
+
+    def _prompt(self) -> list[str]:
+        """The vocabulary as custom_vocabulary, with text.api_vocabulary."""
+        return gladia.terms_that_fit(api_vocabulary_terms())
+
+    def _handle(self, event: dict):
+        with self._changed:
+            super()._handle(event)
+            if self._transcript.refused:
+                api_key.forget()  # 401/403: read the key again next time
+
+
+class AssemblyAIRealtimeSession(DeepgramRealtimeSession):
+    """Types what AssemblyAI transcribes while you speak (#215).
+
+    DeepgramRealtimeSession (the open turn's partial text as the Emacs
+    tail, typed ahead with type_interim) with AssemblyAI's protocol: the
+    settings in the URL's query, the key as the `Authorization` header
+    alone (no scheme), 16 kHz PCM16 as binary messages of 100 ms, and a
+    `Terminate` message at the stop, which finalizes the open turn and is
+    answered by `Termination`. A turn's final text is typed whole and ends
+    the turn, which releases a held number (assemblyai.Transcript).
+    """
+
+    ENGINE = "assemblyai-realtime"
+    RATE = assemblyai.RATE
+    _secret = ""
+
+    def _url(self) -> str:
+        return assemblyai.stream_url(
+            config.assemblyai_realtime_url,
+            config.assemblyai_realtime_model,
+            config.language,
+            self._prompt(),
+        )
+
+    def _connect(self, url: str, key: str):
+        self._secret = key  # cut from every failure text, whatever its form
+        return realtime.connect(url, key, header="Authorization")
+
+    def _fail(self, reason: str):
+        # A close reason may echo the key; "Unauthorized Connection" (close
+        # code 1008, no HTTP status) means the key: read it again next time.
+        if assemblyai.refused_text(reason):
+            api_key.forget()
+        super()._fail(assemblyai.scrub(reason, self._secret))
+
+    def _new_transcript(self):
+        return assemblyai.Transcript(log=log_stream)
+
+    def billed_seconds(self) -> float:
+        """AssemblyAI bills the session's duration, which its Termination
+        reports; without one (a failure, a timeout) the audio sent."""
+        billed = self._transcript.session_duration_seconds
+        return billed if billed is not None else self.seconds_sent
+
+    def _setup(self) -> None:
+        return None  # the URL carries the settings
+
+    def _is_interim(self, event: dict) -> bool:
+        return assemblyai.is_interim(event)
+
+    def _appends(self, pcm: bytes) -> list[bytes]:
+        return assemblyai.chunks(pcm)
+
+    def _last(self) -> dict:
+        return assemblyai.terminate()
+
+    def _prompt(self) -> list[str]:
+        """The vocabulary as keyterms, with text.api_vocabulary."""
+        return assemblyai.keyterms_that_fit(api_vocabulary_terms())
+
+    def _handle(self, event: dict):
+        with self._changed:
+            super()._handle(event)
+            if self._transcript.refused:
+                api_key.forget()  # the key was refused: read it again next time
+
+
 GEMINI_SETUP_S = 10.0  # from the setup message to setupComplete
 # After the end of the stream, a final piece may be followed by its turn's
 # end; this long we wait for it, and this long for any answer at all when
@@ -5149,7 +5738,25 @@ def transcribe_and_paste(
             # Everything decoded is final; only the last chunk is missing.
             text = live.finish()
             failure = getattr(live, "failure", None)
-            if not text and loud and config.final_engine == "api" and not live.wrote_any:
+            if failure and getattr(live, "quota", False) and credit_fallback_on():
+                # Out of credit (#153): not the retry key (the same account
+                # would refuse it), not the API: a local engine, from now on too.
+                if rescue_credit(live, audio, text):
+                    return
+            out_of_credit = bool(failure) and getattr(live, "quota", False) and credit_mode() == "error"
+            refused = None
+            if not text and loud and config.final_engine == "api" and not live.wrote_any and not out_of_credit:
+                refused = backup_refusal()
+            if refused:
+                # The backup API's account ran out earlier (#238): no request;
+                # the recording stays for the retry key.
+                if history and not kept and len(audio):
+                    history.save_pending_audio(to_wav(audio))
+                beep_error()
+                set_terminal_title("TalkType ❌")
+                show_status("❌ CREDIT", refused)
+                return
+            if not text and loud and config.final_engine == "api" and not live.wrote_any and not out_of_credit:
                 # Sound, but Nemotron heard no words: the API gets a go (#91).
                 # So does a recording the Realtime stream failed on before
                 # it wrote anything (#126).
@@ -5160,10 +5767,12 @@ def transcribe_and_paste(
                 else:
                     log_stream("nemotron heard no words; asking the API")
                 # No line breaks into a terminal route, as for the stream.
-                heard = realtime.clean(transcribe_api(to_wav(audio)))
+                # A used-up credit goes to the local engine (#153).
+                heard, answered = transcribe_api_or_local(to_wav(audio), audio, "final")
+                heard = realtime.clean(heard)
                 # The recording was loud, but a Whisper server still makes
                 # up a "Thank you."; a dropped one stays for the retry key.
-                if heard and not made_up(heard, api_hosted()):
+                if heard and not dropped(heard, answered):
                     raw, written = heard, written_form(heard)
                     # Through the session's route (Emacs, kitty, terminal),
                     # which also records it for the undo key.
@@ -5193,6 +5802,11 @@ def transcribe_and_paste(
                     detail = f"{key} retries all of it" if text else f"{key} retries it"
                 else:
                     detail = failure
+                if getattr(live, "quota", False) and credit_mode() == "error":
+                    # The account ran out (#238): its own status, the recording
+                    # kept for the retry key.
+                    show_status("❌ CREDIT", getattr(live, "credit_detail", "") or credit.error_detail(live.ENGINE))
+                    return
                 show_status("❌ STREAM FAILED", detail[:50])
                 return
             if text:
@@ -5295,6 +5909,11 @@ def transcribe_and_paste(
     except Exception as e:
         beep_error()
         set_terminal_title("TalkType ❌")
+        if isinstance(e, CreditExhausted) and e.detail:  # credit_fallback: error (#238)
+            show_status("❌ CREDIT", e.detail)
+            # The recording stays for the retry key, also when words were
+            # typed already (as the stream failure path keeps it).
+            return
         show_status("❌ FAILED", str(e)[:50])
         # Keep pending audio for retry, unless part of the text reached the
         # window already: retry would write that part a second time.
@@ -5490,6 +6109,14 @@ def create_hotkey_handler(hotkey, record_key: RecordKey):
         with state_lock:
             if state == State.TRANSCRIBING:
                 return
+            if state == State.IDLE:
+                refused = credit_refusal()
+                if refused:
+                    # credit_fallback: error (#238): no recording, no request to
+                    # the account that ran out; the record key's own state stays.
+                    beep_error()
+                    show_status("❌ CREDIT", refused)
+                    return
             action = record_key.press(hotkey_clock(), state == State.RECORDING)
             if action == "start":
                 start()
@@ -5595,22 +6222,25 @@ def create_retry_handler(retry_key):
             try:
                 wav_buffer = io.BytesIO(pending)
                 api = uses_api_after_stop()
+                # Skip the WAV header (44 bytes), convert to float32
+                audio = np.frombuffer(pending[44:], dtype=np.int16).astype(np.float32) / 32767
+                local = None  # the local engine that answered, None for the API
                 if api:
                     # No line breaks into a terminal, as for the stream (#126).
-                    text = realtime.clean(transcribe_api(wav_buffer, kind="retry"))
+                    # A used-up credit goes to the local engine (#153).
+                    text, local = transcribe_api_or_local(wav_buffer, audio, "retry")
+                    text = realtime.clean(text)
+                    api = local is None
                 else:
-                    # Load audio from WAV for local transcription
-                    wav_buffer.seek(0)
-                    # Skip WAV header (44 bytes) and convert to float32
-                    audio = np.frombuffer(wav_buffer.read()[44:], dtype=np.int16).astype(np.float32) / 32767
-                    segments, _ = whisper_model.transcribe(
-                        audio, language=whisper_language(), hotwords=hotwords,
-                        initial_prompt=whisper_prompt(),
-                    )
-                    text = " ".join(seg.text for seg in segments).strip()
-                    record_usage("retry", capabilities.ENTRIES["whisper"], len(audio) / SAMPLE_RATE)
+                    # After a used-up credit the engine that took over
+                    # (Nemotron may be the only one loaded); else Whisper.
+                    local = credit_local or "whisper"
+                    if local == "nemotron" and nemotron_engine is None:
+                        local = "whisper"
+                    text = transcribe_locally(audio, local)
+                    record_usage("retry", capabilities.ENTRIES[local], len(audio) / SAMPLE_RATE)
 
-                if text and not made_up(text, api and api_hosted()):
+                if text and not dropped(text, local):
                     raw, text = text, written_form(text)
                     last_dictation.begin()
                     try:
@@ -5643,7 +6273,10 @@ def create_retry_handler(retry_key):
             except Exception as e:
                 beep_error()
                 set_terminal_title("TalkType ❌")
-                show_status("❌ RETRY FAILED", str(e)[:30])
+                if isinstance(e, CreditExhausted) and e.detail:  # credit_fallback: error (#238)
+                    show_status("❌ CREDIT", e.detail)
+                else:
+                    show_status("❌ RETRY FAILED", str(e)[:30])
                 # Keep pending audio for another retry attempt
         finally:
             with state_lock:
@@ -6062,6 +6695,10 @@ def print_banner(engine_warning: str | None = None):
             )
         elif realtime_streams and config.stream_engine == "soniox-realtime":
             print(soniox_vocabulary_line(api_vocabulary_terms()))
+        elif realtime_streams and config.stream_engine == "assemblyai-realtime":
+            print(assemblyai_vocabulary_line(api_vocabulary_terms()))
+        elif realtime_streams and config.stream_engine == "gladia-realtime":
+            print(gladia_vocabulary_line(api_vocabulary_terms()))
         elif realtime_streams:
             print(realtime_vocabulary_line(api_vocabulary_terms()))
         if uses_api_after_stop():
@@ -6120,6 +6757,16 @@ def print_banner(engine_warning: str | None = None):
         print(
             f"Streaming: types while you speak (soniox-realtime, {config.soniox_realtime_model} "
             f"at {redacted(config.soniox_realtime_url)})"
+        )
+    elif config.stream and config.stream_engine == "assemblyai-realtime":
+        print(
+            f"Streaming: types while you speak (assemblyai-realtime, {config.assemblyai_realtime_model} "
+            f"at {redacted(config.assemblyai_realtime_url)})"
+        )
+    elif config.stream and config.stream_engine == "gladia-realtime":
+        print(
+            f"Streaming: types while you speak (gladia-realtime, {config.gladia_realtime_model} "
+            f"at {redacted(config.gladia_realtime_url)})"
         )
     elif config.stream:
         print(f"Streaming: types while you speak, every {config.stream_interval:g} s ({config.stream_engine})")

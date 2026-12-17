@@ -1,4 +1,9 @@
+import random
+
 from talktype.streaming import (
+    ALIGN_MAX_STATES,
+    _span_ends,
+    aligned_rest,
     final_pass,
     final_remainder,
     remainder,
@@ -208,3 +213,81 @@ def test_final_pass_offset_boundaries():
     # Offset 0 is "no offset", even for Whisper; 1 sample is an offset.
     assert final_pass("whisper", 0, ["Hi.", "How"], ["How"]) == (0, ["Hi.", "How"])
     assert final_pass("whisper", 1, ["Hi.", "How"], ["How"]) == (1, ["How"])
+
+
+def test_aligned_rest_finds_typed_words_after_a_repeated_phrase():
+    # Devin Review on #237: the first "go to the" must not hide the match.
+    typed = "go to the shop and then go to the park".split()
+    transcript = "go to the shop and then go to the park today".split()
+    assert aligned_rest(typed, transcript) == ["today"]
+
+
+def test_aligned_rest_refuses_a_phrase_stitched_across_sentences():
+    # Devin Review on #237: untyped speech started at "now.".
+    typed = "I need to go".split()
+    transcript = "Need to go now. I need some time to think. Please go home.".split()
+    assert aligned_rest(typed, transcript) is None
+    # Even without the later "go", the stitched span is not tight.
+    assert aligned_rest(typed, "Need now. I need some time to think. Go on.".split()) is None
+
+
+def test_aligned_rest_takes_a_missing_first_typed_word():
+    assert aligned_rest("I need to go".split(), "Need to go now".split()) == ["now"]
+
+
+def test_aligned_rest_tolerates_one_word_differing_in_a_long_phrase():
+    # "22" typed, "twenty two" heard: two skipped words and one unmatched
+    # typed word fit the budget of ten typed words.
+    typed = "I need 22 apples and some pears for the big party".split()
+    transcript = "I need twenty two apples and some pears for the big party tonight".split()
+    assert aligned_rest(typed, transcript) == ["tonight"]
+    # A short phrase has no such room.
+    assert aligned_rest("I need 22".split(), "I need twenty two".split()) is None
+
+
+def test_aligned_rest_allows_sentence_ends_on_matched_words():
+    typed = "Hello there. How are you".split()
+    assert aligned_rest(typed, "Hello there. How are you doing".split()) == ["doing"]
+
+
+def test_aligned_rest_refuses_a_cut_that_could_fall_at_two_places():
+    assert aligned_rest(["go"], "go go home".split()) is None
+
+
+def test_aligned_rest_refuses_digits_against_words():
+    assert aligned_rest("I need 22".split(), "I need twenty two for tomorrow".split()) is None
+    assert aligned_rest(["a", "b"], ["a", "b", "c"]) == ["c"]
+    assert aligned_rest([], ["x"]) == ["x"]
+
+
+def test_aligned_rest_of_a_long_dictation_stays_under_the_state_cap():
+    # Devin Review on #237: a few minutes of agreeing text visited millions
+    # of states. No timing: the count of states expanded is the bound.
+    typed = [f"w{i}" for i in range(420)]
+    transcript = typed + "and six more words here".split()
+    ends, expanded = _span_ends(typed, transcript, transcript, max(1, len(typed) // 5))
+    assert ends == {419}
+    assert expanded < ALIGN_MAX_STATES // 10
+    assert aligned_rest(typed, transcript) == "and six more words here".split()
+
+
+def test_aligned_rest_of_a_long_dictation_with_repeated_words():
+    rng = random.Random(1)
+    typed = [f"w{rng.randrange(300)}" for _ in range(420)]
+    transcript = typed + ["tail"]
+    ends, expanded = _span_ends(typed, transcript, transcript, 84)
+    assert ends == {419} and expanded < ALIGN_MAX_STATES
+    assert aligned_rest(typed, transcript) == ["tail"]
+
+
+def test_aligned_rest_gives_up_at_the_state_cap():
+    typed = ["the"] * 400
+    transcript = typed + ["x"]
+    ends, expanded = _span_ends(typed, transcript, transcript, 80, limit=50)
+    assert ends is None and expanded <= 50
+    assert aligned_rest(typed, transcript) is None
+
+
+def test_aligned_rest_stops_at_a_second_end():
+    ends, _ = _span_ends(["go"], ["go", "go"], ["go", "go"], 1)
+    assert ends == {0, 1}

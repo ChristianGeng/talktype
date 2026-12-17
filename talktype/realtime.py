@@ -25,6 +25,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from talktype import credit
+
 # intent=transcription without a model: the model's URL opens a
 # conversation session, which takes no transcription set-up.
 DEFAULT_URL = "wss://api.openai.com/v1/realtime?intent=transcription"
@@ -173,6 +175,7 @@ class Transcript:
     open_text: str = ""  # what was written of order[written]
     turns: int = 0  # turns written in full, in order (pauses in speech)
     error: str | None = None  # the first error that ends the session
+    quota: bool = False  # the error is a used-up credit or quota (#153), not a rate limit
     # "no", "sent", then "answered" once the last commit has its answer
     final_commit: str = "no"
     # Items the server's VAD ends (speech_stopped): their commit is not ours.
@@ -203,6 +206,7 @@ class Transcript:
             item = self.items.setdefault(item_id, _Item())
             item.done = True
             self.error = self.error or f"a turn failed: {_reason(event.get('error'))}"
+            self.quota = self.quota or credit.error_lacks(event.get("error"))
         elif kind == "error":
             error = event.get("error") or {}
             if error.get("event_id") == FINAL_COMMIT_ID and error.get("code") == EMPTY_COMMIT:
@@ -211,6 +215,10 @@ class Transcript:
             else:
                 # Any other refusal of the last commit loses its audio.
                 self.error = self.error or _reason(error)
+                # `insufficient_quota` (type and code), as in
+                # https://platform.openai.com/docs/guides/error-codes; the
+                # realtime `rate_limit_exceeded` is not credit.
+                self.quota = self.quota or credit.error_lacks(error)
         return self._advance()
 
     def handle(self, event: dict) -> str:
@@ -300,11 +308,15 @@ class RealtimeError(Exception):
 
     `refused`: the server refused the key (HTTP 401 or 403).
     `timeout`: recv(timeout) got nothing in time; the connection is fine.
+    `quota`: the server said the credit is used up (HTTP 402, #153).
     """
 
-    def __init__(self, message: str, refused: bool = False, timeout: bool = False):
+    def __init__(
+        self, message: str, refused: bool = False, timeout: bool = False, quota: bool = False
+    ):
         super().__init__(message)
         self.refused = refused
+        self.quota = quota
         self.timeout = timeout
 
 
@@ -429,7 +441,9 @@ def connect(
     except InvalidStatus as e:
         status = e.response.status_code
         raise RealtimeError(
-            f"{redacted(url)} answered HTTP {status}", refused=status in (401, 403)
+            f"{redacted(url)} answered HTTP {status}",
+            refused=status in (401, 403),
+            quota=credit.payment_required(status),
         ) from None
     except Exception as e:
         raise RealtimeError(

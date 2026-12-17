@@ -287,6 +287,7 @@ def test_no_answer_after_the_stop_keeps_the_recording(api, monkeypatch):
 
 
 def test_quota_exceeded_ends_the_stream_and_says_so(api, capsys):
+    api.env.config.credit_fallback = False  # the switch off: the old failure (#153)
     session = t.ElevenLabsRealtimeSession()
     api.conn.push(committed("Written."))
     api.conn.push({"message_type": "quota_exceeded", "error": "Quota exceeded."}, None)

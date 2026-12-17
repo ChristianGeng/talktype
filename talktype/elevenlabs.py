@@ -40,6 +40,7 @@ import re
 import urllib.parse
 from dataclasses import dataclass, field
 
+from talktype import credit
 from talktype.interim import Segment
 from talktype.realtime import clean
 
@@ -209,6 +210,7 @@ class Transcript:
     interim: str = ""  # the latest partial transcript, "" after a commit
     error: str | None = None  # the first error that ends the session
     refused: bool = False  # the error is auth_error: read the key again
+    quota: bool = False  # the error is a used-up credit or quota (#153), not a rate limit
     # "no", "sent" (the last commit), "settling" (a transcript after it),
     # then "answered"
     final_commit: str = "no"
@@ -248,6 +250,10 @@ class Transcript:
         if kind in ERRORS:
             self.error = self.error or _reason(event)
             self.refused = self.refused or kind == "auth_error"
+            # The realtime docs' own message type for a used-up quota:
+            # https://elevenlabs.io/docs/api-reference/speech-to-text/v-1-speech-to-text-realtime
+            # (rate_limited, resource_exhausted, queue_overflow are not credit).
+            self.quota = self.quota or kind == "quota_exceeded"
         return []
 
     def handle(self, event: dict) -> str:
@@ -355,6 +361,22 @@ def error_message(body: str) -> str:
     if not isinstance(detail, str):
         return ""
     return clean(_KEY_LIKE.sub("[redacted]", detail))[:120].strip()
+
+
+def batch_quota(status: int, body: str) -> bool:
+    """Whether a refused batch request says the quota is used up (#153):
+    `detail.status` is `quota_exceeded` (ElevenLabs answers it with HTTP
+    401, which is not a refused key), or HTTP 402. Docs:
+    https://elevenlabs.io/docs/api-reference/speech-to-text/convert
+    and https://elevenlabs.io/docs/api-reference/errors. A 429 is a rate
+    or concurrency limit and never counts."""
+    if credit.payment_required(status):
+        return True
+    try:
+        detail = json.loads(body).get("detail")
+    except (TypeError, ValueError, AttributeError):
+        return False
+    return isinstance(detail, dict) and detail.get("status") == "quota_exceeded"
 
 
 def transcript(body: str) -> str:

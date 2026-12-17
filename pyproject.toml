@@ -33,9 +33,10 @@ parakeet = ["onnx-asr[cpu,hub]>=0.12"]
 # onnxruntime that faster-whisper already brings.
 nemotron = ["onnxruntime-genai>=0.17; python_version >= '3.11'"]
 # Streaming through OpenAI's Realtime API, Mistral's Voxtral Realtime, Deepgram,
-# ElevenLabs, Gemini, Speechmatics or Soniox (--stream-engine openai-realtime,
-# mistral-realtime, deepgram-realtime, elevenlabs-realtime, gemini-realtime,
-# speechmatics-realtime, soniox-realtime): a WebSocket client, no model.
+# ElevenLabs, Gemini, Speechmatics, Soniox, AssemblyAI or Gladia (--stream-engine
+# openai-realtime, mistral-realtime, deepgram-realtime, elevenlabs-realtime,
+# gemini-realtime, speechmatics-realtime, soniox-realtime, assemblyai-realtime,
+# gladia-realtime): a WebSocket client, no model.
 realtime = ["websockets>=14"]
 server = ["fastapi>=0.100.0", "uvicorn>=0.22.0", "python-multipart>=0.0.6"]
 all = ["talktype[local,server,parakeet,nemotron,realtime]"]
@@ -65,6 +66,7 @@ only_mutate = [
     "talktype/apiprompt.py",
     "talktype/capabilities.py",
     "talktype/comparison.py",
+    "talktype/credit.py",
     "talktype/autostop.py",
     "talktype/balance.py",
     "talktype/deepgram.py",
@@ -85,7 +87,9 @@ only_mutate = [
     "talktype/providers.py",
     "talktype/realtime.py",
     "talktype/replacements.py",
+    "talktype/gladia.py",
     "talktype/soniox.py",
+    "talktype/assemblyai.py",
     "talktype/speechmatics.py",
     "talktype/streaming.py",
     "talktype/undo.py",
@@ -97,7 +101,9 @@ pytest_add_cli_args_test_selection = [
     "tests/test_apiprompt.py",
     "tests/test_capabilities.py",
     "tests/test_comparison.py",
+    "tests/test_credit.py",
     "tests/test_autostop.py",
+    "tests/test_decode_watch.py",
     "tests/test_balance.py",
     "tests/test_deepgram.py",
     "tests/test_elevenlabs.py",
@@ -120,7 +126,9 @@ pytest_add_cli_args_test_selection = [
     "tests/test_profiles.py",
     "tests/test_realtime.py",
     "tests/test_replacements.py",
+    "tests/test_gladia.py",
     "tests/test_soniox.py",
+    "tests/test_assemblyai.py",
     "tests/test_vocabulary.py",
     "tests/test_speechmatics.py",
     "tests/test_streaming.py",
