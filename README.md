@@ -2770,7 +2770,7 @@ lighter: regexps and their replacements, applied in order to the last
 part of the profile's path, each to what the rules before it left. By
 default `-live` is dropped, `-after-stop` becomes `·stop`, and the
 vendors and engines become `11L`, `DG`, `Gem`, `Mis`, `OAI`, `Nem`,
-`Pk`, `SM` and `Snx`, also inside other names (`my-openai-proxy` shows
+`Pk`, `SM`, `Snx`, `AAI` and `Gla`, also inside other names (`my-openai-proxy` shows
 as `my-OAI-proxy`): `api/elevenlabs-live` is ` TT:11L/de`,
 `mixed/nemotron-openai` ` TT:Nem-OAI/de`. A replacement may be an icon.
 A name the rules leave empty, or a rule that isn't a valid regexp, shows
@@ -2782,7 +2782,7 @@ full names:
 ```
 
 In a graphical frame the lighter can show the providers' logos instead
-of `11L`, `DG`, `Gem`, `Mis`, `OAI`, `Nem`, `Pk`, `SM` and `Snx`. The
+of `11L`, `DG`, `Gem`, `Mis`, `OAI`, `Nem`, `Pk`, `SM`, `Snx`, `AAI` and `Gla`. The
 logos are the vendors' marks, so TalkType ships none: `M-x
 talktype-fetch-icons` downloads them once, from each vendor's own site
 (`talktype-status-icon-urls`, over https only, each URL once, a whole
@@ -2802,7 +2802,7 @@ abbreviation without a logo stays text, as do the language and the
 tooltip. `(setq talktype-status-icons nil)` keeps the text everywhere.
 
 Some logos are a PNG on a white square (`talktype-status-icon-light-background`:
-`11L`, `OAI`, `SM`, `Snx`, `Nem`, `Pk`). The lighter draws them without
+`11L`, `OAI`, `SM`, `Snx`, `AAI`, `Nem`, `Pk`). The lighter draws them without
 the white, and on a dark mode line lightens their dark parts toward the
 mode line's foreground colour, so no bright tile shows; a theme switch
 draws them anew. Near-white inside such a logo goes see-through too.
