@@ -195,6 +195,17 @@ def test_an_invalid_profile_is_refused_before_linking(home, capsys):
     assert "must be a mapping" in capsys.readouterr().err
 
 
+def test_a_scalar_log_section_is_refused_and_the_link_kept(home, capsys):
+    # The app rejects `log: disabled` at start; the switch must not get there (#245).
+    (home / "profiles" / "bad-log.yaml").write_text("log: disabled\n")
+    os.symlink("profiles/api.yaml", link(home))
+    systemctl = Systemctl()
+    assert profile_cli.main(["bad-log"], run=systemctl) == 1
+    assert os.readlink(link(home)) == "profiles/api.yaml"
+    assert systemctl.calls == []
+    assert "log must be a mapping" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("argv", [["none"], ["api"]])
 def test_a_profile_yaml_file_is_never_replaced(home, capsys, argv):
     link(home).write_text("ui: {}\n")

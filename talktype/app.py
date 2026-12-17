@@ -482,6 +482,10 @@ def parse_args():
     hotkeys = file_config.get("hotkeys", {})
     trans = file_config.get("transcription", {})
     ui = file_config.get("ui", {})
+    log_section = file_config.get("log") or {}
+    if not isinstance(log_section, dict):
+        print(f"Config error: log must be a mapping, got {log_section!r}")
+        sys.exit(1)
     hist = file_config.get("history", {})
     rec = file_config.get("recording") or {}
     text = file_config.get("text") or {}
@@ -960,6 +964,14 @@ Examples:
         help="Minimal UI - only show status (great for demos)"
     )
     parser.add_argument(
+        "--log-dictated-text",
+        action=argparse.BooleanOptionalAction,
+        default=log_section.get("dictated_text", False),
+        help="Show the dictated words in the status lines even when stdout is not "
+             "a terminal (the systemd journal); by default only a word count "
+             "(default: off)"
+    )
+    parser.add_argument(
         "--history-limit",
         type=int,
         default=hist.get("limit", 100),
@@ -1104,6 +1116,8 @@ Examples:
             f"transcription.elevenlabs_realtime_url: {given} is not supported; "
             "TalkType types the committed transcript as it is"
         )
+    if not isinstance(args.log_dictated_text, bool):
+        parser.error(f"log.dictated_text must be true or false, got {args.log_dictated_text!r}")
     if not isinstance(args.numbers, bool):
         parser.error(f"text.numbers must be true or false, got {args.numbers!r}")
     if not isinstance(args.hotwords, bool):
@@ -1469,8 +1483,36 @@ def beep_auto_stop():
 
 
 # === Terminal Title (visual status) ===
+def stdout_is_terminal() -> bool:
+    """True when stdout is a terminal; the service and a pipe are not (#245)."""
+    try:
+        return bool(sys.stdout.isatty())
+    except (AttributeError, ValueError):  # replaced or closed stdout
+        return False
+
+
+def log_dictated_text() -> bool:
+    """`log.dictated_text`: show the dictated words where no terminal reads them."""
+    return bool(getattr(config, "log_dictated_text", False))
+
+
+def dictated(text: str, limit: int = 50) -> str:
+    """The detail of a status line that carries dictated words (#245).
+
+    A terminal shows the first `limit` characters. Elsewhere (the systemd
+    service, whose stdout lands in the journal) only a word count, unless
+    `log.dictated_text` is on.
+    """
+    if stdout_is_terminal() or log_dictated_text():
+        return text[:limit]
+    count = len(text.split())
+    return f"({count} word{'' if count == 1 else 's'})"
+
+
 def set_terminal_title(title: str):
-    """Set terminal window title for visual status."""
+    """Set terminal window title for visual status (not into a journal or pipe)."""
+    if not stdout_is_terminal():
+        return
     # ANSI escape sequence to set terminal title
     sys.stdout.write(f"\033]0;{title}\007")
     sys.stdout.flush()
@@ -1478,7 +1520,7 @@ def set_terminal_title(title: str):
 
 def show_status(status: str, detail: str = ""):
     """Show status in minimal mode (clears and centers)."""
-    if not config.minimal:
+    if not config.minimal or not stdout_is_terminal():
         if detail:
             print(f"{status} {detail}")
         else:
@@ -4087,7 +4129,7 @@ class StreamingSession:
                 self.typed.extend(new)
                 self.window.extend(new)
                 if self.route != "none":  # a stopped write's status stays
-                    show_status("📝 TYPING", " ".join(new)[:50])
+                    show_status("📝 TYPING", dictated(" ".join(new)))
             else:
                 settled = ""
             self._write_pass(settled, current)
@@ -4386,7 +4428,7 @@ class NemotronSession:
                 self.write(text)
                 # A failed stream's status stays, and so does a stopped write's.
                 if not getattr(self, "failure", None) and self.route != "none":
-                    show_status("📝 TYPING", text.strip()[:50])
+                    show_status("📝 TYPING", dictated(text.strip()))
 
     def finish(self) -> str:
         """Recording stopped: decode and paste the rest; return all text."""
@@ -5091,7 +5133,7 @@ class DeepgramRealtimeSession(RealtimeSession):
                 self.write(text, tail=tail, route=route)
                 # A failed stream's status stays, and so does a stopped write's.
                 if text and not self.failure and self.route != "none":
-                    show_status("📝 TYPING", text.strip()[:50])
+                    show_status("📝 TYPING", dictated(text.strip()))
 
 
 # After the stop, a committed transcript may answer a VAD commit that
@@ -5695,7 +5737,7 @@ def report_done(live, text: str):
         return
     beep_success()
     set_terminal_title("TalkType ✅")
-    show_status("✅ DONE", text[:50])
+    show_status("✅ DONE", dictated(text))
 
 
 def report_unpasted(error: Exception | None = None):
@@ -6185,7 +6227,7 @@ def create_recovery_handler(recovery_key):
         last_dictation.wrote(route, " " + last_text)
         beep_success()
         set_terminal_title("TalkType ↩️")
-        show_status("↩️ RECOVERED", ("The rest: " if rest_only else "") + last_text[:50])
+        show_status("↩️ RECOVERED", ("The rest: " if rest_only else "") + dictated(last_text))
 
     return on_press
 
@@ -6261,7 +6303,7 @@ def create_retry_handler(retry_key):
                         history.clear_pending_audio()
                     beep_success()
                     set_terminal_title("TalkType ✅")
-                    show_status("✅ RETRIED", text[:50])
+                    show_status("✅ RETRIED", dictated(text))
                 else:
                     beep_error()
                     show_status("❌ NO SPEECH", "" if api else autostop.silence_reason(audio, SAMPLE_RATE))

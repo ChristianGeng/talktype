@@ -188,6 +188,15 @@ loads neither pynput, sounddevice nor X11
   returns a `Transcript`, whose `hosted` is false after the Whisper
   fallback), on the retry key and in the API after a stream engine heard
   no words.
+- **Status lines and dictated text (#245)** — `show_status` prints to stdout,
+  the journal under the service. A detail holding dictated words goes through
+  `dictated(text)` in `talktype/app.py` (the first 50 characters on a
+  terminal, else `(N words)`, unless `log.dictated_text` /
+  `--log-dictated-text`, read by `log_dictated_text()`); a new status quoting
+  text must use it. `set_terminal_title` writes nothing and minimal mode
+  prints plain lines when `stdout_is_terminal()` is false. `log` is in
+  `profiles.SECTIONS`, so a profile switch refuses a non-mapping `log`.
+  `tests/test_status_privacy.py`.
 - **`talktype/apikey.py`** — `ApiKey`, the [API key](README.md#api-key) the API
   mode sends as a Bearer token, from `api_key_env` or the first line of
   `api_key_command`, read on the first request (not at start), kept in

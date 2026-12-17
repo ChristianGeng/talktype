@@ -686,6 +686,9 @@ transcription:
 ui:
   minimal: false           # show only the status
 
+log:
+  dictated_text: false     # show the dictated words in the status lines when stdout is not a terminal
+
 history:
   limit: 100               # transcriptions kept for re-paste; 0: no limit
 
@@ -703,6 +706,17 @@ replacements: {}           # heard -> written, e.g. onyx: onnx; see Replacements
 cost_per_min: {}           # USD per minute by engine, over the list prices; see Usage and cost
 usage: {}                  # balance keys and low_balance; see Usage and cost
 ```
+
+#### Dictated words in the log
+
+The status lines go to stdout. In a terminal they show the words
+(`📝 TYPING …`, `✅ DONE …`, also `↩️ RECOVERED`, `✅ RETRIED`). Where
+stdout is not a terminal, as under the systemd service where it is the
+journal, they keep their label and show only a count: `📝 TYPING (5 words)`,
+`✅ DONE (12 words)`. The terminal title escape sequences, which the journal
+shows as `[NNB blob data]`, are not written there either, and minimal mode
+(`ui.minimal`) prints plain lines. To see the words in the log anyway, for
+debugging, set `log.dictated_text: true` (or `--log-dictated-text`).
 
 ### Usage and cost
 
