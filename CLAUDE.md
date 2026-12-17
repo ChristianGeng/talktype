@@ -390,10 +390,20 @@ loads neither pynput, sounddevice nor X11
   (`stream` or `batch`): `load_config_file` records `profile_keys` (the
   linked profile's `transcription` keys) and `profile_linked` (not
   `--profile` / `$TALKTYPE_PROFILE`), `parse_args` decides
-  `profile_owns` through `decide_profile_owns(given_options)` and
+  `profile_owns` through `decide_profile_owns(given_options, args)` and
   `credit.profile_selected` (stream: `stream_engine` set by the profile,
-  no flag; batch: `api_url`, `provider`, `mode` or `final_engine`, no
-  `--api` / flag). A failure (`SwitchError`, a missing profile) only logs
+  no flag; batch: the profile's `api_url`, or its `provider` while
+  config.yaml (`base_keys`) sets no `api_url`; never `mode` or
+  `final_engine`; no `--api` or key flag, `credit.KEY_FLAGS`). It also
+  records `profile_link` (the link's target at start) and `cli_values`
+  (the stream flag, engines and `--api` the command line gave). A switch
+  needs `link_unchanged()` (a `use --no-restart` since is the user's) and
+  `fallback_start_problem(name)`, side-effect-free: the profile over
+  config.yaml (`providers.resolve`) and the language override, the engine
+  names, `engines.choose` with the installed extras; the same check is the
+  start-up warning. `credit_profile_name()` keeps a parsed `None` as off
+  (the default only for a missing attribute). A failure (`SwitchError`, a
+  profile the next start rejects) only logs
   `credit: profile not switched: …`; `credit_profile_problem()` is the
   start-up warning in `print_banner` (only when `profile_owns`). The log
   line is `credit.profile_line`, the status `status_detail(…, profile)`

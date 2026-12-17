@@ -121,6 +121,9 @@ def no_credit_block_left(monkeypatch):
         monkeypatch.setattr(app, "profile_owns", {"stream": False, "batch": False})
         monkeypatch.setattr(app, "profile_keys", set())
         monkeypatch.setattr(app, "profile_linked", False)
+        monkeypatch.setattr(app, "base_keys", set())
+        monkeypatch.setattr(app, "profile_link", None)
+        monkeypatch.setattr(app, "cli_values", {})
 
 
 @pytest.fixture

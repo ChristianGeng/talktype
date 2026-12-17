@@ -43,6 +43,8 @@ def linked(local, monkeypatch, tmp_path):  # noqa: F811
     os.symlink("profiles/api/elevenlabs-live.yaml", directory / "profile.yaml")
     monkeypatch.setattr(t, "CONFIG_PATH", directory / "config.yaml")
     monkeypatch.setattr(t, "profile_owns", {"stream": True, "batch": True})
+    monkeypatch.setattr(t, "profile_link", "profiles/api/elevenlabs-live.yaml")
+    monkeypatch.setattr(t.engines, "installed", lambda extra: True)  # every extra there
 
     def no_restart(*args, **kwargs):
         pytest.fail("the service was restarted or a process started")
@@ -136,6 +138,77 @@ def test_none_keeps_the_in_process_switch_only(linked, value, capsys):
     assert active(linked.directory) == "api/elevenlabs-live"
     assert t.config.stream_engine == "nemotron"
     assert "profile now" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("value", ["none", "off", False, ""])
+def test_the_parsed_opt_out_is_not_the_default_again(linked, value, monkeypatch, capsys):
+    # parse_args stores `none` as None; the default profile exists and must
+    # not come back for it (#246 review).
+    linked.env.config.credit_fallback_profile = parse(
+        monkeypatch, {"credit_fallback_profile": value}
+    ).credit_fallback_profile
+    assert linked.env.config.credit_fallback_profile is None
+    assert t.credit_profile_name() is None
+    t.transcribe_and_paste(LOUD, out_of_credit(linked))
+    assert active(linked.directory) == "api/elevenlabs-live"
+    assert "profile now" not in capsys.readouterr().out
+
+
+def test_a_config_without_the_setting_gets_the_default(linked):
+    assert not hasattr(linked.env.config, "credit_fallback_profile")
+    assert t.credit_profile_name() == "local/nemotron"
+
+
+def test_a_fallback_the_next_start_rejects_is_not_linked(linked, capsys):
+    (linked.directory / "profiles" / "local" / "nemotron.yaml").write_text(
+        "transcription:\n  stream_engine: nemotorn\n", encoding="utf-8"
+    )
+    t.transcribe_and_paste(LOUD, out_of_credit(linked))
+    assert active(linked.directory) == "api/elevenlabs-live"
+    assert t.config.stream_engine == "nemotron"  # this run still recovers
+    out = capsys.readouterr().out
+    assert "profile not switched" in out and "would not start" in out and "profile now" not in out
+
+
+def test_a_fallback_needing_a_missing_extra_is_not_linked(linked, monkeypatch, capsys):
+    # A cloud install: nemotron there, faster-whisper not (engines.choose).
+    monkeypatch.setattr(t.engines, "installed", lambda extra: extra != "local")
+    t.transcribe_and_paste(LOUD, out_of_credit(linked))
+    assert active(linked.directory) == "api/elevenlabs-live"
+    assert "would not start" in capsys.readouterr().out
+
+
+def test_the_start_up_warning_names_a_profile_that_would_not_start(linked, monkeypatch):
+    monkeypatch.setattr(t.engines, "installed", lambda extra: extra != "local")
+    assert "local/nemotron" in t.credit_profile_problem()
+
+
+def test_the_check_uses_the_command_line_engines(linked, monkeypatch):
+    # --stream-engine on the command line stays over the fallback profile's.
+    monkeypatch.setattr(t, "cli_values", {"stream_engine": "parakeet"})
+    (linked.directory / "profiles" / "local" / "nemotron.yaml").write_text(
+        "transcription:\n  stream_engine: nemotorn\n", encoding="utf-8"
+    )
+    assert t.fallback_start_problem("local/nemotron") is None
+
+
+def test_a_link_changed_since_start_is_the_users_choice(linked, monkeypatch, capsys):
+    (linked.directory / "profiles" / "api" / "deepgram-live.yaml").write_text(
+        "transcription:\n  stream_engine: deepgram-realtime\n", encoding="utf-8"
+    )
+    # `talktype-profile use api/deepgram-live --no-restart` while this runs.
+    profile_cli.use(linked.directory, "api/deepgram-live")
+    t.transcribe_and_paste(LOUD, out_of_credit(linked))
+    assert active(linked.directory) == "api/deepgram-live"
+    assert t.config.stream_engine == "nemotron"
+    out = capsys.readouterr().out
+    assert "not the link TalkType started with" in out and "profile now" not in out
+
+
+def test_a_link_that_was_none_at_start_is_left_alone(linked, monkeypatch):
+    monkeypatch.setattr(t, "profile_link", None)
+    t.transcribe_and_paste(LOUD, out_of_credit(linked))
+    assert active(linked.directory) == "api/elevenlabs-live"
 
 
 def test_a_configured_profile_is_the_one_linked(linked):
@@ -253,6 +326,40 @@ def test_a_flag_takes_the_engine_from_the_profile(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["talktype", "--stream-engine", "elevenlabs-realtime"])
     t.parse_args()
     assert t.profile_owns["stream"] is False
+
+
+def config_dir_with(monkeypatch, tmp_path, base, profile, argv=()):
+    directory = tmp_path / "talktype"
+    (directory / "profiles").mkdir(parents=True)
+    (directory / "config.yaml").write_text(base, encoding="utf-8")
+    (directory / "profiles" / "p.yaml").write_text(profile, encoding="utf-8")
+    os.symlink("profiles/p.yaml", directory / "profile.yaml")
+    monkeypatch.setattr(t, "CONFIG_PATH", directory / "config.yaml")
+    monkeypatch.setattr(t, "PROFILE_PATH", directory / "profile.yaml")
+    monkeypatch.delenv("TALKTYPE_PROFILE", raising=False)
+    monkeypatch.setattr(sys, "argv", ["talktype", *argv])
+    t.parse_args()
+    return t.profile_owns["batch"]
+
+
+ELEVEN = "https://api.elevenlabs.io/v1/speech-to-text"
+
+
+def test_a_profile_without_an_endpoint_does_not_own_the_base_api(monkeypatch, tmp_path):
+    base = f"transcription:\n  final_engine: api\n  api_url: {ELEVEN}\n  api_key_env: K\n"
+    assert config_dir_with(monkeypatch, tmp_path, base, "transcription:\n  mode: local\n") is False
+
+
+def test_a_profile_with_its_own_endpoint_owns_the_batch_account(monkeypatch, tmp_path):
+    base = "transcription:\n  api_key_env: K\n"
+    profile = f"transcription:\n  api_url: {ELEVEN}\n"
+    assert config_dir_with(monkeypatch, tmp_path, base, profile) is True
+
+
+def test_a_key_flag_makes_the_account_the_command_lines(monkeypatch, tmp_path):
+    profile = f"transcription:\n  api_url: {ELEVEN}\n"
+    owned = config_dir_with(monkeypatch, tmp_path, "{}\n", profile, ["--api-key-env", "OTHER"])
+    assert owned is False
 
 
 def test_load_config_file_records_a_linked_profile(monkeypatch, tmp_path):

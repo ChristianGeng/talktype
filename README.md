@@ -3069,15 +3069,22 @@ settings stay as switched, the next start reads the new profile.
 
 - `credit_fallback_profile:` defaults to `local/nemotron`; `none` keeps the
   in-process switch only. The name is a profile as `talktype-profile` lists
-  it. A profile that is missing or invalid is a start-up warning (only when
-  the profile selected a cloud engine), and the fallback then works in this
-  run only, as before.
-- Only the profile `profile.yaml` links to is switched, and only if it
-  selected the account that ran out: its `stream_engine` for a stream, its
-  `api_url`, `provider`, `mode` or `final_engine` for a batch API. An engine
-  from `config.yaml`, a command-line flag (`--stream-engine`, `--api`,
-  `--final-engine`), `--profile` or `$TALKTYPE_PROFILE` is switched in the
-  run only, and the log says why (`credit: profile not switched: …`).
+  it. A profile the next start would not accept (missing or invalid, an
+  unknown engine, an engine whose extra is not installed, such as
+  `local/nemotron` without faster-whisper) is a start-up warning (only when
+  the profile selected a cloud engine) and is **not linked** when the credit
+  runs out: the fallback then works in this run only, as before. It is
+  judged as the start would: over `config.yaml` and the language setting,
+  with the engines and `--stream` the command line gave.
+- Only the profile `profile.yaml` links to is switched, only if it selected
+  the account that ran out (its `stream_engine` for a stream; its `api_url`
+  for a batch API, or its `provider` unless `config.yaml` sets an explicit
+  `api_url`), and only while the link is still the one TalkType started
+  with: a `talktype-profile use --no-restart` since is your choice and stays.
+  An engine from `config.yaml`, a command-line flag (`--stream-engine`,
+  `--api`, `--api-key-env`, `--api-key-command`), `--profile` or
+  `$TALKTYPE_PROFILE` is switched in the run only, and the log says why
+  (`credit: profile not switched: …`).
 - The log says `credit: elevenlabs-realtime has no credit left; profile now
   local/nemotron`, and the `⚠️ CREDIT` status ends in `; profile
   local/nemotron` instead of `; now nemotron`. Names only, never the key.

@@ -354,6 +354,12 @@ provider_resolved: "provider_settings.Resolved | None" = None
 profile_keys: set = set()
 profile_linked = False
 profile_owns = {"stream": False, "batch": False}
+# Also for it: config.yaml's `transcription` keys; the link's target as read
+# at start (None: profile.yaml was no link); what the command line gave of
+# the stream flag, the engines and --api.
+base_keys: set = set()
+profile_link: str | None = None
+cli_values: dict = {}
 
 
 def profile_path() -> tuple[Path | None, bool]:
@@ -394,7 +400,9 @@ def with_providers(config: dict, profile_data: dict | None, wants_help: bool) ->
 def load_config_file() -> dict:
     """Load config from YAML file if it exists, with the profile on top."""
     global active_profile, language_override, profile_keys, profile_linked
+    global base_keys, profile_link
     profile_keys, profile_linked = set(), False
+    base_keys, profile_link = set(), None
     config = {}
     if CONFIG_PATH.exists():
         try:
@@ -404,6 +412,8 @@ def load_config_file() -> dict:
                 config = yaml.safe_load(f) or {}
         except Exception:
             pass
+    section = config.get("transcription") if isinstance(config, dict) else None
+    base_keys = set(section) if isinstance(section, dict) else set()
     active_profile = None
     language_override = None
     path, named = profile_path()
@@ -426,6 +436,8 @@ def load_config_file() -> dict:
         section = profile.data.get("transcription")
         profile_keys = set(section) if isinstance(section, dict) else set()
         profile_linked = not named
+        if profile_linked and path.is_symlink():
+            profile_link = os.readlink(path)
     language_override = override
     resolved = with_providers(
         config, profile.data if profile is not None else None, wants_help
@@ -488,12 +500,18 @@ def provider_after_args(parser, args, trans: dict) -> None:
         setattr(args, url_key, url)
 
 
-def decide_profile_owns(given: set) -> None:
-    """What the linked profile selected, given the command line (#246)."""
-    global profile_owns
+def decide_profile_owns(given: set, args=None) -> None:
+    """What the linked profile selected, given the command line (#246), and
+    the values the command line gave that a fallback profile won't replace."""
+    global profile_owns, cli_values
     profile_owns = {
-        kind: credit.profile_selected(kind, profile_keys, profile_linked, given)
+        kind: credit.profile_selected(kind, profile_keys, profile_linked, given, base_keys)
         for kind in ("stream", "batch")
+    }
+    cli_values = {
+        key: getattr(args, key, None)
+        for key in ("stream", "stream_engine", "final_engine", "api")
+        if args is not None and key in given
     }
 
 
@@ -1035,7 +1053,7 @@ Examples:
     # The API's address also without mode: api, for final_engine: api (#91).
     args.api_url = trans.get("api_url")
     provider_after_args(parser, args, trans)
-    decide_profile_owns(given_options(parser))
+    decide_profile_owns(given_options(parser), args)
     # Recovery and retry may stay unbound; recording needs a key.
     if not args.setup and get_hotkey(args.hotkey) is None:
         parser.error("hotkeys.record must name a key, such as f10")
@@ -2079,29 +2097,77 @@ def credit_fallback_on() -> bool:
 
 def credit_profile_name() -> str | None:
     """`transcription.credit_fallback_profile` (#246): the profile a used-up
-    credit links, None for `none`."""
+    credit links. parse_args stored it normalised: None is `none` (no
+    switch), not unset; the default only where the attribute is missing."""
+    value = getattr(config, "credit_fallback_profile", credit.DEFAULT_PROFILE)
+    if value is None:
+        return None
     try:
-        return credit.profile_setting(getattr(config, "credit_fallback_profile", None))
+        return credit.profile_setting(value)
     except ValueError:  # parse_args checked it; a test may set anything
         return None
 
 
+def fallback_start_problem(name: str) -> str | None:
+    """Why TalkType would not start with profiles/NAME linked (#246), else
+    None; no side effects. The profile is merged over config.yaml and the
+    language override as at start; what the command line gave (the stream
+    flag, the engines, --api) stays. Checks the name, the file, the
+    providers, the engine names and the installed extras."""
+    if not profile_cli.selectable(name):
+        return "not a profile name"
+    try:
+        found = profiles.read(CONFIG_PATH.parent / "profiles" / f"{name}.yaml")
+    except profiles.ProfileError as e:
+        return str(e)
+    if found is None:
+        return "no such profile"
+    base = {}
+    try:
+        if CONFIG_PATH.exists():
+            loaded = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
+            base = loaded if isinstance(loaded, dict) else {}
+    except Exception:
+        pass
+    try:
+        resolved = provider_settings.resolve(base, found.data)
+        merged = languages.apply(resolved.config, language_override)
+    except (provider_settings.ProviderError, languages.LanguageError) as e:
+        return str(e)
+    trans = merged.get("transcription")
+    trans = trans if isinstance(trans, dict) else {}
+    stream = bool(cli_values.get("stream", trans.get("streaming", False)))
+    stream_engine = cli_values.get("stream_engine", trans.get("stream_engine")) or "whisper"
+    final_engine = cli_values.get("final_engine", trans.get("final_engine"))
+    for key, value, allowed in (
+        ("stream_engine", stream_engine, engines.ENGINES),
+        ("final_engine", final_engine, engines.FINAL_ENGINES),
+    ):
+        if value is not None and value not in allowed:
+            return f"transcription.{key} must be one of {', '.join(allowed)}"
+    command = trans.get("api_key_command") or getattr(config, "api_key_command", None)
+    env = trans.get("api_key_env") or getattr(config, "api_key_env", None)
+    has_key = bool(isinstance(command, str) and command.strip()) or bool(
+        env and os.environ.get(env, "").strip()
+    )
+    url = cli_values.get("api") or trans.get("api_url")
+    choice = engines.choose(
+        stream, stream_engine, final_engine, installed=lambda extra: engines.installed(extra),
+        api_url=url if isinstance(url, str) and url.strip() else None, api_key=has_key,
+    )
+    if choice.error:
+        return choice.error.splitlines()[0]
+    return None
+
+
 def credit_profile_problem() -> str | None:
     """A start-up warning when the profile that selected a cloud account
-    names a fallback profile that can't be linked (#246), else None. The
-    fallback then works in this run only."""
+    names a fallback profile the next start would not accept (#246), else
+    None. The fallback then works in this run only."""
     name = credit_profile_name()
     if name is None or not credit_fallback_on() or not any(profile_owns.values()):
         return None
-    if not profile_cli.selectable(name):
-        problem = "not a profile name"
-    else:
-        try:
-            found = profiles.read(CONFIG_PATH.parent / "profiles" / f"{name}.yaml")
-        except profiles.ProfileError as e:
-            problem = str(e)
-        else:
-            problem = None if found is not None else "no such profile"
+    problem = fallback_start_problem(name)
     if problem is None:
         return None
     return (
@@ -2110,29 +2176,47 @@ def credit_profile_problem() -> str | None:
     )
 
 
+def link_unchanged(directory: Path) -> bool:
+    """Whether profile.yaml still links to what TalkType started with: a
+    `talktype-profile use --no-restart` since is the user's choice (#246)."""
+    try:
+        return profile_link is not None and os.readlink(directory / "profile.yaml") == profile_link
+    except OSError:
+        return False
+
+
 def switch_credit_profile(kind: str, source: str) -> str | None:
     """After a used-up credit's in-process switch (#246): point profile.yaml
     at the fallback profile, as `talktype-profile use` does, but without
     restarting the service (the local engine already runs; the next start
     reads the new profile). Only if the linked profile selected the account
-    that ran out (`kind`: stream or batch). Returns the profile's name, or
-    None (nothing changed; the log says why). `source` is the engine or
-    vendor that ran out; names only, never the key."""
+    that ran out (`kind`: stream or batch), the link is still the one
+    TalkType started with, and the next start would accept the fallback
+    profile. Returns the profile's name, or None (nothing changed; the log
+    says why). `source` is the engine or vendor that ran out; names only,
+    never the key."""
     name = credit_profile_name()
     if name is None or not credit_fallback_on():
         return None
-    if not profile_owns.get(kind):
-        log_stream_safely(
-            f"credit: profile not switched: the {kind} account was not selected by the profile"
-        )
-        return None
     directory = CONFIG_PATH.parent
-    try:
-        if profile_cli.active(directory)[0] == name:
-            return None
-        profile_cli.use(directory, name)
-    except (profile_cli.SwitchError, OSError) as e:
-        log_stream_safely(f"credit: profile not switched: {e}")
+    why = None
+    if not profile_owns.get(kind):
+        why = f"the {kind} account was not selected by the profile"
+    elif not link_unchanged(directory):
+        why = "profile.yaml is not the link TalkType started with"
+    else:
+        try:
+            if profile_cli.active(directory)[0] == name:
+                return None
+            problem = fallback_start_problem(name)
+            if problem is not None:
+                why = f"{name!r} would not start: {problem}"
+            else:
+                profile_cli.use(directory, name)
+        except (profile_cli.SwitchError, OSError) as e:
+            why = str(e)
+    if why is not None:
+        log_stream_safely(f"credit: profile not switched: {why}")
         return None
     log_stream_safely(credit.profile_line(source, name))
     return name

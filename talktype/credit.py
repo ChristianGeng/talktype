@@ -115,26 +115,30 @@ def profile_setting(value) -> str | None:
     return None if name.lower() in ("", *PROFILE_NONE) else name
 
 
-# What a profile sets under `transcription` that makes it the one that chose
-# a cloud account: for a batch API its address, provider, mode or final
-# engine. FLAGS: the command-line option (by dest) that overrides a key.
-BATCH_KEYS = ("api_url", "provider", "mode", "final_engine")
-FLAGS = {"stream_engine": "stream_engine", "final_engine": "final_engine"}
+# The command-line key options: a key given there is another account than
+# the profile's.
+KEY_FLAGS = ("api_key_env", "api_key_command")
 
 
-def profile_selected(kind: str, keys, linked: bool, given) -> bool:
+def profile_selected(kind: str, keys, linked: bool, given, base=()) -> bool:
     """Whether the profile profile.yaml links to is what chose the account
     that ran out (#246): `kind` is `stream` or `batch`, `keys` what the
-    profile sets under `transcription`, `linked` that it came from the link
-    (not `--profile` or `$TALKTYPE_PROFILE`), `given` the options the
-    command line gave. An engine from config.yaml or a flag is not."""
+    profile sets under `transcription`, `base` what config.yaml sets there,
+    `linked` that it came from the link (not `--profile` or
+    `$TALKTYPE_PROFILE`), `given` the options the command line gave. An
+    engine from config.yaml or a flag is not, nor an endpoint or key the
+    command line took over. The batch account is the profile's only where
+    its `api_url` or `provider` wins: its `api_url` always, its `provider`
+    unless config.yaml sets an explicit `api_url` (`providers.resolve`).
+    `mode` and `final_engine` pick how an endpoint is used, not which
+    account it is."""
     if not linked:
         return False
     if kind == "stream":
         return "stream_engine" in keys and "stream_engine" not in given
-    if "api" in given:
+    if "api" in given or any(k in given for k in KEY_FLAGS):
         return False
-    return any(k in keys and FLAGS.get(k) not in given for k in BATCH_KEYS)
+    return "api_url" in keys or ("provider" in keys and "api_url" not in base)
 
 
 def profile_line(engine: str, profile: str) -> str:

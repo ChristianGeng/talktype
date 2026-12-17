@@ -41,17 +41,27 @@ def test_default_profile_is_local_nemotron():
         ("stream", {"api_url"}, True, set(), False),
         ("batch", {"api_url"}, True, set(), True),
         ("batch", {"provider"}, True, set(), True),
-        ("batch", {"final_engine"}, True, set(), True),
-        ("batch", {"mode"}, True, set(), True),
+        # How an endpoint is used is not which account it is (#246 review).
+        ("batch", {"final_engine"}, True, set(), False),
+        ("batch", {"mode"}, True, set(), False),
         ("batch", {"api_url"}, True, {"api"}, False),
         ("batch", {"api_url"}, True, {"final_engine"}, True),
-        ("batch", {"final_engine"}, True, {"final_engine"}, False),
+        # A key from the command line is another account than the profile's.
+        ("batch", {"api_url"}, True, {"api_key_env"}, False),
+        ("batch", {"provider"}, True, {"api_key_command"}, False),
         ("batch", {"api_url"}, False, set(), False),
         ("batch", {"stream_engine"}, True, set(), False),
     ],
 )
 def test_the_profile_owns_what_it_selected(kind, keys, linked, given, expected):
     assert credit.profile_selected(kind, keys, linked, given) is expected
+
+
+def test_a_base_url_beats_the_profiles_provider_but_not_its_url():
+    base = {"api_url"}
+    assert credit.profile_selected("batch", {"provider"}, True, set(), base) is False
+    assert credit.profile_selected("batch", {"provider"}, True, set(), {"provider"}) is True
+    assert credit.profile_selected("batch", {"api_url"}, True, set(), base) is True
 
 
 def test_the_status_names_the_profile():
