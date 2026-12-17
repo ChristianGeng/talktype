@@ -12,6 +12,7 @@ import argparse
 import json
 import os
 import threading
+import time
 
 import numpy as np
 import pytest
@@ -53,11 +54,14 @@ class Answer:
         if text is None:
             text = "not json" if isinstance(self._body, Exception) else json.dumps(self._body)
         self.text = text
+        self.encoding = "utf-8"
+        self.closed = threading.Event()
 
-    def json(self):
-        if isinstance(self._body, Exception):
-            raise self._body
-        return self._body
+    def iter_content(self, chunk_size=1):
+        yield self.text.encode()
+
+    def close(self):
+        self.closed.set()
 
 
 class GladiaConnection(FakeConnection):
@@ -114,7 +118,9 @@ def test_a_local_init_never_goes_through_a_proxy(api):
     api.posts.clear()
     session._init("http://127.0.0.1:9/v2/live", KEY)
     session._init("https://api.gladia.io/v2/live", KEY)
-    assert [kw["proxies"] for _, kw in api.posts] == [{"no_proxy": "127.0.0.1"}, {}]
+    # the session's own connect may post too, before or after the clear
+    mine = [kw["proxies"] for url, kw in api.posts if "127.0.0.1:9" in url or url.endswith("/v2/live")]
+    assert mine[-2:] == [{"no_proxy": "127.0.0.1"}, {}]
 
 
 def test_final_utterances_are_written_while_you_speak(api):
@@ -331,12 +337,64 @@ def test_typed_words_the_end_leaves_unconfirmed_keep_the_recording(api, monkeypa
     assert api.history.pending is not None
 
 
-def test_the_partial_utterance_is_the_emacs_tail(api):
+def test_the_partial_utterance_is_the_emacs_tail(api, monkeypatch):
     api.env.config.stream_tail = True
+    calls = []
+    monkeypatch.setattr(t, "choose_route", lambda: "emacs")
+    monkeypatch.setattr(t, "emacs_call", lambda *a: True)
+    monkeypatch.setattr(
+        t,
+        "stream_write",
+        lambda text, route, kitty_window=None, tail=None: calls.append((text, tail))
+        or (True if tail is not None else None),
+    )
     session = t.GladiaRealtimeSession()
     api.conn.push(utt("Noch nicht", final=False))
-    wait_for(lambda: session._transcript.interim == "Noch nicht")
+    wait_for(lambda: calls == [("", " Noch nicht")])
+    api.conn.push(utt("Noch nicht fertig.", final=True))
+    wait_for(lambda: "".join(c[0] for c in calls) == " Noch nicht fertig.")
+    assert session.tail == ""  # the final text removes it
     session.finish()
+
+
+def test_a_slow_dripping_init_fails_at_a_total_deadline(api, monkeypatch):
+    monkeypatch.setattr(t, "GLADIA_INIT_S", 0.2)
+    release = threading.Event()
+
+    def slow(url, **kw):  # every read is in time, the answer never completes
+        release.wait(10)
+        return Answer()
+
+    monkeypatch.setattr(t.requests, "post", slow)
+    session = t.GladiaRealtimeSession()
+    try:
+        session.finish()
+    finally:
+        release.set()
+    assert session.failure == f"no answer from {gl.DEFAULT_URL} within 0.2 s"
+    assert api.opened == []
+
+
+def test_a_dripping_init_closes_its_response_and_ends_its_thread(api, monkeypatch):
+    monkeypatch.setattr(t, "GLADIA_INIT_S", 0.2)
+    answer = Answer()
+    stop_server = threading.Event()  # the server never finishes the body
+
+    def drip(chunk_size=1):
+        while not stop_server.is_set():
+            time.sleep(0.05)
+            yield b" "
+
+    answer.iter_content = drip
+    monkeypatch.setattr(t.requests, "post", lambda url, **kw: answer)
+    session = t.GladiaRealtimeSession()
+    try:
+        session.finish()
+        assert session.failure == f"no answer from {gl.DEFAULT_URL} within 0.2 s"
+        assert answer.closed.wait(5)  # the transport is closed, unfinished
+        wait_for(lambda: not any(th.name == "gladia-init" for th in threading.enumerate()))
+    finally:
+        stop_server.set()
 
 
 def test_seconds_sent_follows_each_chunks_own_length(api):

@@ -5294,29 +5294,63 @@ class GladiaRealtimeSession(DeepgramRealtimeSession):
     def _init(self, url: str, key: str) -> str:
         """POST the init request; the WebSocket URL of its answer."""
         body = gladia.init_body(config.gladia_realtime_model, config.language, self._prompt())
-        try:
-            response = requests.post(
-                url,
-                json=body,
-                headers=gladia.headers(key),
-                timeout=GLADIA_INIT_S,
-                allow_redirects=False,
-                proxies=gladia.proxies(url),
-            )
-        except requests.RequestException as e:
-            raise realtime.RealtimeError(
-                f"could not reach {redacted(url)}: {type(e).__name__}"
-            ) from None
-        if response.status_code >= 300:
-            status = response.status_code
-            why = gladia.error_message(response.text)
+        # requests' timeout bounds connect and each read, not the whole
+        # request: a server dripping bytes could hold the start. The post
+        # runs in a thread the start waits for at most GLADIA_INIT_S; the
+        # body is read in pieces against the same deadline, and a worker
+        # the start gave up on closes its response and ends, so no request
+        # outlives a failed start by more than one read.
+        outcome: dict = {}
+        deadline = time.monotonic() + GLADIA_INIT_S
+        gave_up = threading.Event()
+
+        def post():
+            response = None
+            try:
+                response = requests.post(
+                    url,
+                    json=body,
+                    headers=gladia.headers(key),
+                    timeout=GLADIA_INIT_S,
+                    allow_redirects=False,
+                    proxies=gladia.proxies(url),
+                    stream=True,
+                )
+                chunks = []
+                for chunk in response.iter_content(chunk_size=4096):
+                    if gave_up.is_set() or time.monotonic() > deadline:
+                        return
+                    chunks.append(chunk)
+                outcome["status"] = response.status_code
+                outcome["text"] = b"".join(chunks).decode(response.encoding or "utf-8", "replace")
+            except BaseException as e:  # handed to the waiting thread
+                outcome["error"] = e
+            finally:
+                if response is not None:
+                    response.close()
+
+        worker = threading.Thread(target=post, name="gladia-init", daemon=True)
+        worker.start()
+        worker.join(GLADIA_INIT_S)
+        if worker.is_alive() or ("status" not in outcome and "error" not in outcome):
+            gave_up.set()
+            raise realtime.RealtimeError(f"no answer from {redacted(url)} within {GLADIA_INIT_S:g} s")
+        error = outcome.get("error")
+        if isinstance(error, requests.RequestException):
+            raise realtime.RealtimeError(f"could not reach {redacted(url)}: {type(error).__name__}") from None
+        if error is not None:
+            raise error
+        status = outcome["status"]
+        text = outcome["text"]
+        if status >= 300:
+            why = gladia.error_message(text)
             raise realtime.RealtimeError(
                 f"{redacted(url)} answered HTTP {status}" + (f": {why}" if why else ""),
                 refused=status in gladia.REFUSED,
                 quota=credit.payment_required(status),
             )
         try:
-            return gladia.websocket_url(response.json())
+            return gladia.websocket_url(json.loads(text))
         except ValueError as e:
             raise realtime.RealtimeError(f"{redacted(url)}: {e}") from None
 
