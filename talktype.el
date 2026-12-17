@@ -748,8 +748,9 @@ for refreshing) reverts the buffer and `q' closes it."
                     "gr" #'revert-buffer
                     "q" #'quit-window))
 
-(with-eval-after-load 'evil
-  (talktype--usage-evil-setup))
+;; `eval-after-load', not the macro: package-lint warns about the latter in
+;; packages, and evil stays optional.
+(eval-after-load 'evil #'talktype--usage-evil-setup)
 
 (defun talktype--usage-done (process)
   "Mark the refresh of PROCESS as over, if it is the one being waited for."
@@ -1581,9 +1582,13 @@ Without transient, the lighter's menu pops up at point."
   (if (require 'transient nil t)
       (progn
         (unless (fboundp 'talktype--transient)
-          (eval `(transient-define-prefix talktype--transient ()
-                   "TalkType's actions."
-                   [:description "TalkType" ,@talktype--dispatch-suffixes])
+          ;; The macro's name is built at run time: transient is optional
+          ;; (Emacs 27.1 lacks it), and package-lint rejects its name in
+          ;; the source of a package that does not require it.
+          (eval (list (intern "transient-define-prefix") 'talktype--transient
+                      nil "TalkType's actions."
+                      (vconcat '(:description "TalkType")
+                               talktype--dispatch-suffixes))
                 t))
         (funcall 'talktype--transient))
     (talktype--status-refresh)

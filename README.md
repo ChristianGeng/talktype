@@ -2681,6 +2681,8 @@ From MELPA (once the package is accepted there; until then use the clone
 or the recipe above), the package is `talktype`:
 
 ```elisp
+(require 'package)
+(add-to-list 'package-archives '("melpa" . "https://melpa.org/packages/") t)
 (use-package talktype
   :ensure t)                                ; or M-x package-install RET talktype RET
 ```
@@ -2688,7 +2690,7 @@ or the recipe above), the package is `talktype`:
 The recipe MELPA is given is
 
 ```elisp
-(talktype :fetcher github :repo "ChristianGeng/talktype" :files ("talktype.el"))
+(talktype :fetcher github :repo "ChristianGeng/talktype" :files ("talktype.el" "LICENSE"))
 ```
 
 Installing the package gives Emacs the functions and the lighter

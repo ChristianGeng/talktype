@@ -6,9 +6,17 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# A package directory of this run's own, so two runs never install
+# package-lint into the same place at once.
+pkgdir=$(mktemp -d)
+build=$(mktemp -d)
+trap 'rm -rf "$pkgdir" "$build"' EXIT
+export PKGDIR="$pkgdir"
+
 emacs --batch -Q --eval "
 (progn
   (require 'package)
+  (setq package-user-dir (getenv \"PKGDIR\"))
   (add-to-list 'package-archives '(\"melpa\" . \"https://melpa.org/packages/\"))
   (package-initialize)
   (unless (package-installed-p 'package-lint)
@@ -17,7 +25,7 @@ emacs --batch -Q --eval "
 
 echo "== package-lint"
 emacs --batch -Q \
-  --eval "(progn (require 'package) (package-initialize) (require 'package-lint))" \
+  --eval "(progn (require 'package) (setq package-user-dir (getenv \"PKGDIR\")) (package-initialize) (require 'package-lint))" \
   -f package-lint-batch-and-exit talktype.el
 
 echo "== checkdoc"
@@ -28,8 +36,6 @@ if [ -n "$out" ]; then
 fi
 
 echo "== byte-compile (warnings are errors)"
-build=$(mktemp -d)
-trap 'rm -rf "$build"' EXIT
 cp talktype.el "$build/"
 emacs --batch -Q --eval "(setq byte-compile-error-on-warn t)" \
   -f batch-byte-compile "$build/talktype.el"
