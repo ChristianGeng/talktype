@@ -204,8 +204,13 @@ class Transcript:
             return []
         self._sync()
         if kind == "Termination":
-            self.session_duration_seconds = _seconds(event.get("session_duration_seconds"))
-            self.audio_duration_seconds = _seconds(event.get("audio_duration_seconds"))
+            # A later message without a usable value keeps an earlier one.
+            session = _seconds(event.get("session_duration_seconds"))
+            audio = _seconds(event.get("audio_duration_seconds"))
+            if session is not None:
+                self.session_duration_seconds = session
+            if audio is not None:
+                self.audio_duration_seconds = audio
             return self._termination()
         if kind != "Turn" or not isinstance(event.get("transcript"), str):
             return []

@@ -453,6 +453,13 @@ def test_a_termination_without_a_usable_duration_keeps_none(bad):
     assert tr.session_duration_seconds is None and tr.audio_duration_seconds is None
 
 
+def test_a_later_unusable_duration_keeps_the_earlier_one():
+    tr = aa.Transcript()
+    tr.feed({"type": "Termination", "session_duration_seconds": 4, "audio_duration_seconds": 3})
+    tr.feed({"type": "Termination", "session_duration_seconds": "x", "audio_duration_seconds": None})
+    assert tr.session_duration_seconds == 4 and tr.audio_duration_seconds == 3
+
+
 def test_other_engines_bill_the_audio_sent():
     session = t.RealtimeSession.__new__(t.RealtimeSession)
     session.seconds_sent = 3.5

@@ -2734,8 +2734,9 @@ def record_usage(kind: str, entry: capabilities.Capability, seconds: float):
 
 def record_dictation(audio: np.ndarray, live) -> None:
     """Count what the dictation's engine heard: a cloud stream the seconds
-    it bills (`billed_seconds()`, mostly the seconds sent), a local one (or a local final engine) the recording. The API
-    counts its own requests in transcribe_api."""
+    it bills (`billed_seconds()`, mostly the seconds sent), a local one (or
+    a local final engine) the recording. The API counts its own requests
+    in transcribe_api."""
     try:
         if isinstance(live, RealtimeSession):
             record_usage("stream", stream_entry(), live.billed_seconds())

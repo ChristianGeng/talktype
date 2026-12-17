@@ -891,6 +891,12 @@ loads neither pynput, sounddevice nor X11
   `DeepgramRealtimeSession` with these hooks (`_setup` returns None).
   No `text.verbatim` switch, no `text.prompt`; no retry engine (the retry
   goes to Whisper or an `api_url`, as Soniox).
+  `Termination`'s `session_duration_seconds` (what AssemblyAI bills) and
+  `audio_duration_seconds` are kept (`_seconds`: finite numbers >= 0, a
+  later unusable value keeps the earlier one);
+  `AssemblyAIRealtimeSession.billed_seconds()` returns the session time,
+  else `seconds_sent` (`RealtimeSession`'s default), and `record_dictation`
+  writes it to the usage file.
 - **`talktype/gladia.py`** — Gladia live for `stream_engine: gladia-realtime`
   (#216, same extra; behaviour in the README's
   [Gladia section](README.md#gladia-final-utterances-while-you-speak-a-live-tail-in-emacs)).
