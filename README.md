@@ -645,6 +645,7 @@ transcription:
   stream_interval: 1.0     # seconds between passes (whisper, parakeet)
   stream_tail: true        # Emacs: show unsettled words dimmed (whisper, parakeet, deepgram-realtime, elevenlabs-realtime, gemini-realtime, speechmatics-realtime, soniox-realtime, assemblyai-realtime, gladia-realtime)
   credit_fallback: local   # a cloud engine's credit used up: local (Nemotron/Whisper takes over), error or off (see "When the cloud credit runs out")
+  # credit_fallback_profile: local/nemotron  # the profile linked then (none: only this run switches)
   parakeet_model: nemo-parakeet-tdt-0.6b-v3
   nemotron_model: onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4
   nemotron_threads: 4
@@ -3053,6 +3054,34 @@ not refused at the start: that dictation streams as usual, and only when
 the backup would be asked is no request sent, `❌ CREDIT` shown and the
 recording kept for the retry key. Words typed before a final pass ran out
 of credit stay; the recording is kept for the retry key then too.
+
+#### `transcription.credit_fallback_profile`: the profile follows the engine
+
+Under `credit_fallback: local` the engine switch above lasts for the run. So
+that a restart (or reboot) does not load the empty account again, and the
+profile list, the Emacs `talktype-mode` lighter and its menu show what really
+runs, TalkType also **replaces the `profile.yaml` link** with the fallback
+profile, atomically, as `talktype-profile use` does, but **without
+restarting** the service: the local engine already runs, the running
+settings stay as switched, the next start reads the new profile.
+
+- `credit_fallback_profile:` defaults to `local/nemotron`; `none` keeps the
+  in-process switch only. The name is a profile as `talktype-profile` lists
+  it. A profile that is missing or invalid is a start-up warning (only when
+  the profile selected a cloud engine), and the fallback then works in this
+  run only, as before.
+- Only the profile `profile.yaml` links to is switched, and only if it
+  selected the account that ran out: its `stream_engine` for a stream, its
+  `api_url`, `provider`, `mode` or `final_engine` for a batch API. An engine
+  from `config.yaml`, a command-line flag (`--stream-engine`, `--api`,
+  `--final-engine`), `--profile` or `$TALKTYPE_PROFILE` is switched in the
+  run only, and the log says why (`credit: profile not switched: …`).
+- The log says `credit: elevenlabs-realtime has no credit left; profile now
+  local/nemotron`, and the `⚠️ CREDIT` status ends in `; profile
+  local/nemotron` instead of `; now nemotron`. Names only, never the key.
+- Nothing switches back: after topping up, switch the profile yourself
+  (`talktype-profile`, `talktype-switch-profile`). In Emacs `talktype-mode`
+  picks the changed link up through its file watch.
 
 The status carries the provider's own message, shortened to fit (about 50
 characters), for example `❌ CREDIT soniox: balance exhausted (402)`, and

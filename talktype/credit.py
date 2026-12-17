@@ -75,6 +75,8 @@ def provider(engine: str) -> str:
 
 
 MODES = ("local", "error", "off")  # transcription.credit_fallback
+DEFAULT_PROFILE = "local/nemotron"  # transcription.credit_fallback_profile (#246)
+PROFILE_NONE = ("none", "off")
 STATUS_CHARS = 50  # what the status detail shows
 _KEY_LIKE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9_\-]{24,}(?![A-Za-z0-9_\-])")
 _URL = re.compile(r"\b(?:https?|wss?)://\S+", re.IGNORECASE)
@@ -95,6 +97,49 @@ def mode(value) -> str:
         f"transcription.credit_fallback must be local, error or off "
         f"(true is local, false is off), got {value!r}"
     )
+
+
+def profile_setting(value) -> str | None:
+    """`credit_fallback_profile`'s value (#246): the profile's name, None for
+    no profile switch (`none`, `off`, false or empty), the default for an
+    unset one. Anything but text is a ValueError."""
+    if value is None:
+        return DEFAULT_PROFILE
+    if value is False:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(
+            f"transcription.credit_fallback_profile must be a profile name or none, got {value!r}"
+        )
+    name = value.strip()
+    return None if name.lower() in ("", *PROFILE_NONE) else name
+
+
+# What a profile sets under `transcription` that makes it the one that chose
+# a cloud account: for a batch API its address, provider, mode or final
+# engine. FLAGS: the command-line option (by dest) that overrides a key.
+BATCH_KEYS = ("api_url", "provider", "mode", "final_engine")
+FLAGS = {"stream_engine": "stream_engine", "final_engine": "final_engine"}
+
+
+def profile_selected(kind: str, keys, linked: bool, given) -> bool:
+    """Whether the profile profile.yaml links to is what chose the account
+    that ran out (#246): `kind` is `stream` or `batch`, `keys` what the
+    profile sets under `transcription`, `linked` that it came from the link
+    (not `--profile` or `$TALKTYPE_PROFILE`), `given` the options the
+    command line gave. An engine from config.yaml or a flag is not."""
+    if not linked:
+        return False
+    if kind == "stream":
+        return "stream_engine" in keys and "stream_engine" not in given
+    if "api" in given:
+        return False
+    return any(k in keys and FLAGS.get(k) not in given for k in BATCH_KEYS)
+
+
+def profile_line(engine: str, profile: str) -> str:
+    """The log line after the profile link changed: names only."""
+    return f"credit: {engine} has no credit left; profile now {profile}"
 
 
 def reason(text, *secrets) -> str:
@@ -135,15 +180,18 @@ def vendor_name(host: str) -> str:
     return labels[-2] if len(labels) >= 2 else (labels[0] if labels else "api")
 
 
-def status_detail(engine: str, local: str, why: str = "") -> str:
+def status_detail(engine: str, local: str, why: str = "", profile: str | None = None) -> str:
     """The detail of the `⚠️ CREDIT` status (50 characters fit): the
-    provider's reason, shortened first, and always `now <engine>`."""
+    provider's reason, shortened first, and always `now <engine>`; when the
+    profile link changed (#246) the tail names the profile instead (the
+    engine is in the log line). A tail leaving no room drops the reason."""
     name = provider(engine)
     why = reason(why)
-    if not why:
-        return f"{name} credit used up; now {local}"
-    tail = f"; now {local}"
-    return f"{name}: {_fit(why, STATUS_CHARS - len(name) - 2 - len(tail))}{tail}"
+    tail = f"; profile {profile}" if profile else f"; now {local}"
+    room = STATUS_CHARS - len(name) - 2 - len(tail)
+    if not why or (profile and room < 12):
+        return f"{name} credit used up{tail}"
+    return f"{name}: {_fit(why, room)}{tail}"
 
 
 def error_detail(engine: str, why: str = "") -> str:

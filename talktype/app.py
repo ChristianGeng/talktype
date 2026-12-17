@@ -66,6 +66,7 @@ from talktype import modifiers
 from talktype import nemotron
 from talktype import numerals
 from talktype import parakeet
+from talktype import profile_cli
 from talktype import profiles
 from talktype import providers as provider_settings
 from talktype import realtime
@@ -346,6 +347,13 @@ language_override: str | None = None
 # What transcription.provider resolved to (#130), for parse_args(): the
 # provider's stream URL and which key goes where depend on the command line.
 provider_resolved: "provider_settings.Resolved | None" = None
+# The profile profile.yaml links to, for the credit fallback (#246): the
+# `transcription` keys it sets, whether it was chosen by the link (not
+# --profile / $TALKTYPE_PROFILE), and, decided by parse_args() with the
+# command line, what it selected: the stream engine, the batch API.
+profile_keys: set = set()
+profile_linked = False
+profile_owns = {"stream": False, "batch": False}
 
 
 def profile_path() -> tuple[Path | None, bool]:
@@ -385,7 +393,8 @@ def with_providers(config: dict, profile_data: dict | None, wants_help: bool) ->
 
 def load_config_file() -> dict:
     """Load config from YAML file if it exists, with the profile on top."""
-    global active_profile, language_override
+    global active_profile, language_override, profile_keys, profile_linked
+    profile_keys, profile_linked = set(), False
     config = {}
     if CONFIG_PATH.exists():
         try:
@@ -414,6 +423,9 @@ def load_config_file() -> dict:
         sys.exit(1)
     if profile is not None:
         active_profile = profile.name
+        section = profile.data.get("transcription")
+        profile_keys = set(section) if isinstance(section, dict) else set()
+        profile_linked = not named
     language_override = override
     resolved = with_providers(
         config, profile.data if profile is not None else None, wants_help
@@ -474,6 +486,15 @@ def provider_after_args(parser, args, trans: dict) -> None:
     # An explicit flag is never replaced.
     if own_url is None and not flag_given:
         setattr(args, url_key, url)
+
+
+def decide_profile_owns(given: set) -> None:
+    """What the linked profile selected, given the command line (#246)."""
+    global profile_owns
+    profile_owns = {
+        kind: credit.profile_selected(kind, profile_keys, profile_linked, given)
+        for kind in ("stream", "batch")
+    }
 
 
 def parse_args():
@@ -1007,9 +1028,14 @@ Examples:
         args.credit_fallback = credit.mode(args.credit_fallback)  # true: local, false: off (#238)
     except ValueError as e:
         parser.error(str(e))
+    try:
+        args.credit_fallback_profile = credit.profile_setting(trans.get("credit_fallback_profile"))
+    except ValueError as e:
+        parser.error(str(e))
     # The API's address also without mode: api, for final_engine: api (#91).
     args.api_url = trans.get("api_url")
     provider_after_args(parser, args, trans)
+    decide_profile_owns(given_options(parser))
     # Recovery and retry may stay unbound; recording needs a key.
     if not args.setup and get_hotkey(args.hotkey) is None:
         parser.error("hotkeys.record must name a key, such as f10")
@@ -2051,6 +2077,67 @@ def credit_fallback_on() -> bool:
     return credit_mode() == "local"
 
 
+def credit_profile_name() -> str | None:
+    """`transcription.credit_fallback_profile` (#246): the profile a used-up
+    credit links, None for `none`."""
+    try:
+        return credit.profile_setting(getattr(config, "credit_fallback_profile", None))
+    except ValueError:  # parse_args checked it; a test may set anything
+        return None
+
+
+def credit_profile_problem() -> str | None:
+    """A start-up warning when the profile that selected a cloud account
+    names a fallback profile that can't be linked (#246), else None. The
+    fallback then works in this run only."""
+    name = credit_profile_name()
+    if name is None or not credit_fallback_on() or not any(profile_owns.values()):
+        return None
+    if not profile_cli.selectable(name):
+        problem = "not a profile name"
+    else:
+        try:
+            found = profiles.read(CONFIG_PATH.parent / "profiles" / f"{name}.yaml")
+        except profiles.ProfileError as e:
+            problem = str(e)
+        else:
+            problem = None if found is not None else "no such profile"
+    if problem is None:
+        return None
+    return (
+        f"transcription.credit_fallback_profile {name!r}: {problem}; a used-up cloud "
+        f"credit switches the engine in this run only"
+    )
+
+
+def switch_credit_profile(kind: str, source: str) -> str | None:
+    """After a used-up credit's in-process switch (#246): point profile.yaml
+    at the fallback profile, as `talktype-profile use` does, but without
+    restarting the service (the local engine already runs; the next start
+    reads the new profile). Only if the linked profile selected the account
+    that ran out (`kind`: stream or batch). Returns the profile's name, or
+    None (nothing changed; the log says why). `source` is the engine or
+    vendor that ran out; names only, never the key."""
+    name = credit_profile_name()
+    if name is None or not credit_fallback_on():
+        return None
+    if not profile_owns.get(kind):
+        log_stream_safely(
+            f"credit: profile not switched: the {kind} account was not selected by the profile"
+        )
+        return None
+    directory = CONFIG_PATH.parent
+    try:
+        if profile_cli.active(directory)[0] == name:
+            return None
+        profile_cli.use(directory, name)
+    except (profile_cli.SwitchError, OSError) as e:
+        log_stream_safely(f"credit: profile not switched: {e}")
+        return None
+    log_stream_safely(credit.profile_line(source, name))
+    return name
+
+
 def credit_secrets() -> tuple:
     """What the status must never show: the API key, when one is loaded."""
     try:
@@ -2176,7 +2263,8 @@ def switch_to_local(source: str, stream_engine: str | None = None, why: str = ""
         ):
             config.final_engine = name
         credit_local = name
-        show_status("⚠️ CREDIT", credit.status_detail(source, name, why))
+        profile = switch_credit_profile("stream" if stream_engine else "batch", source)
+        show_status("⚠️ CREDIT", credit.status_detail(source, name, why, profile))
         return name
     return None
 
@@ -6639,6 +6727,8 @@ def print_banner(engine_warning: str | None = None):
     print(f"System: {SYSTEM}")
     if active_profile:
         print(f"Profile: {active_profile}")
+    if problem := credit_profile_problem():
+        print(f"Warning: {problem}")
     print(language_line())
     if config.final_engine == "api" and not config.api:
         url = api_endpoint()

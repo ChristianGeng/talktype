@@ -381,8 +381,29 @@ loads neither pynput, sounddevice nor X11
   it, which then sends no request, shows `❌ CREDIT` and keeps the
   recording. The retry key is never refused and shows `❌ CREDIT` for a
   refusal. `tests/conftest.py` resets `credit_blocked`.
+  **The profile follows the engine (#246,
+  `transcription.credit_fallback_profile`, default `credit.DEFAULT_PROFILE`
+  `local/nemotron`, `none` off):** `switch_to_local` calls
+  `switch_credit_profile(kind, source)` after the in-process switch: it
+  links the profile with `profile_cli.use` (shared code, atomic rename, no
+  subprocess, **never `restart`**), only if `profile_owns[kind]`
+  (`stream` or `batch`): `load_config_file` records `profile_keys` (the
+  linked profile's `transcription` keys) and `profile_linked` (not
+  `--profile` / `$TALKTYPE_PROFILE`), `parse_args` decides
+  `profile_owns` through `decide_profile_owns(given_options)` and
+  `credit.profile_selected` (stream: `stream_engine` set by the profile,
+  no flag; batch: `api_url`, `provider`, `mode` or `final_engine`, no
+  `--api` / flag). A failure (`SwitchError`, a missing profile) only logs
+  `credit: profile not switched: …`; `credit_profile_problem()` is the
+  start-up warning in `print_banner` (only when `profile_owns`). The log
+  line is `credit.profile_line`, the status `status_detail(…, profile)`
+  (`; profile NAME` replaces `; now ENGINE`). `tests/conftest.py` resets
+  `profile_owns` so no test touches a real link. `talktype.el`'s watch
+  sees the rename (ERT test).
   `tests/test_credit.py` (pure, per provider)
-  and `tests/test_credit_session.py` (fake sessions). **Written from the
+  and `tests/test_credit_session.py` (fake sessions);
+  `tests/test_credit_profile_pure.py` and `tests/test_credit_profile.py`
+  for the profile. **Written from the
   docs, never run against an account without credit.**
 - **`talktype/comparison.py`** — the README's engine comparison table
   ([Choosing an engine](README.md#choosing-an-engine), #140), generated
