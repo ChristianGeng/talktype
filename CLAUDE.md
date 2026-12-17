@@ -194,7 +194,8 @@ loads neither pynput, sounddevice nor X11
   terminal, else `(N words)`, unless `log.dictated_text` /
   `--log-dictated-text`, read by `log_dictated_text()`); a new status quoting
   text must use it. `set_terminal_title` writes nothing and minimal mode
-  prints plain lines when `stdout_is_terminal()` is false.
+  prints plain lines when `stdout_is_terminal()` is false. `log` is in
+  `profiles.SECTIONS`, so a profile switch refuses a non-mapping `log`.
   `tests/test_status_privacy.py`.
 - **`talktype/apikey.py`** — `ApiKey`, the [API key](README.md#api-key) the API
   mode sends as a Bearer token, from `api_key_env` or the first line of
