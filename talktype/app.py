@@ -2961,6 +2961,7 @@ def record_usage(kind: str, entry: capabilities.Capability, seconds: float):
         line = usage.record(
             kind, entry, seconds, model_of(entry), getattr(config, "language", None),
             getattr(config, "cost_per_min", None) or {},
+            profile=active_profile,
         )
         usage.append(line)
     except Exception as e:

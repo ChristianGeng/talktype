@@ -472,6 +472,13 @@ loads neither pynput, sounddevice nor X11
   `transcribe_api` counts each answered request (`kind` final or
   retry), `record_dictation` (in `transcribe_and_paste`'s `finally`) a
   cloud stream's `seconds_sent`, a local stream, or a local final engine.
+  Local usage is one line per engine (`line_name`: `local nemotron`; plain
+  `local` for a record without an engine, #255). Each new record holds
+  `profile` (`profile_name`: `active_profile`, else `none`; a non-name,
+  absolute or `..` path is `none`); `summary(..., by="profile")` /
+  `--by-profile` add a profile's engines up, old records are `unknown`;
+  balances and `unused_providers` stay by provider (`name.split()[0]`).
+  `talktype.el`'s usage buffer toggles the view with `P`.
   `tests/conftest.py` points `usage.usage_file` at a temporary file, so
   no test writes the real one.
 - **`talktype/streaming.py`** — which words of a growing transcript are safe to

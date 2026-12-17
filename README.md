@@ -730,6 +730,7 @@ talktype-usage --days 30     # the last 30 days
 talktype-usage --no-balance  # no network: the counts alone
 talktype-usage --refresh     # ask the providers even where a cached balance is young
 talktype-usage --json        # the same as JSON
+talktype-usage --by-profile  # minutes and cost per profile instead of per provider
 talktype-usage --profile PATH  # the balance keys of that profile, as talktype --profile
 ```
 
@@ -739,10 +740,10 @@ Counted since 2026-12-09; dictations before usage tracking are not counted.
 
 Last 7 days
   2026-12-09 deepgram         12.4 min  $0.07
-             local             3.0 min  free
+             local nemotron    3.0 min  free
 By month
   2026-12    deepgram         12.4 min  $0.07
-             local             3.0 min  free
+             local nemotron    3.0 min  free
 
 Balances
   Deepgram     $172.53
@@ -767,6 +768,20 @@ Balances
   Parakeet, Nemotron, a server on this machine) count as free, one line
   per dictation (a local stream and its local final pass are one), and a
   local retry is a line of its own. The file holds no key and no text.
+- **Local engines, one line each** (#255). The report lists local usage per
+  engine, `local nemotron`, `local parakeet`, `local whisper` (a retry or a
+  final pass), not as one `local` line; cloud providers stay one line each.
+  `--json` has the same keys. A record without an engine stays `local`.
+- **Per profile** (#255). Each new record also holds the name of the profile
+  TalkType ran with, as `talktype-profile` lists it (`local/nemotron`;
+  `none` without a profile), never a path or a key.
+  `talktype-usage --by-profile` adds the minutes and cost up per profile
+  instead of per provider, day and month (`--json`: `"by": "profile"`): a
+  profile's engines count together, so `mixed/nemotron-openai` shows
+  Nemotron's free minutes and OpenAI's cost on one line (a stream and its
+  final pass are two uses of the audio, as in the provider view). Records
+  from before this was recorded show as `unknown`. The balances and the
+  unused-providers line stay by provider.
 - **Not counted:** dictations from before this feature (the file starts
   with the first dictation after the update), and API requests that
   failed (a cloud stream that fails counts the audio it sent).
@@ -2748,7 +2763,9 @@ runs `talktype-usage` in the background and shows its summary in the
 buffer `*TalkType usage*` (`q` closes it, `g` reads the usage again in the
 background with the same arguments, the old text staying meanwhile); with a
 prefix argument (`C-u M-x talktype-usage`) it asks no provider for its
-balance, and `g` keeps that.
+balance, and `g` keeps that. `P` switches the buffer between the sums per
+provider and per profile (`talktype-usage-toggle-by-profile`, `--by-profile`;
+`g` keeps the view).
 `talktype-usage-command` names the command, as for profiles;
 `talktype-usage-timeout` (120 s) kills one that hangs, so `g` works again.
 The buffer is in `talktype-usage-mode`, derived from `special-mode`, so

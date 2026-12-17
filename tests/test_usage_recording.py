@@ -40,8 +40,9 @@ def quiet(monkeypatch):
 
 
 def test_a_cloud_stream_counts_the_seconds_it_sent(
-    realtime_api, usage_file_of_the_test
+    realtime_api, usage_file_of_the_test, monkeypatch
 ):  # noqa: F811
+    monkeypatch.setattr(t, "active_profile", None)
     realtime_api.env.config.stream_engine = "openai-realtime"
     realtime_api.env.config.language = None
     session = t.RealtimeSession()
@@ -67,7 +68,22 @@ def test_a_cloud_stream_counts_the_seconds_it_sent(
         "seconds",
         "usd_per_min",
         "price",
+        "profile",
     }  # no key, no text
+    assert line["profile"] == "none"  # no profile active
+
+
+def test_the_active_profile_is_in_the_record(
+    realtime_api, usage_file_of_the_test, monkeypatch
+):  # noqa: F811
+    monkeypatch.setattr(t, "active_profile", "mixed/nemotron-openai")
+    realtime_api.env.config.stream_engine = "openai-realtime"
+    session = t.RealtimeSession()
+    add_audio(0.1)
+    realtime_api.conn.at_commit = [EMPTY_COMMIT]
+    t.transcribe_and_paste(LOUD, session)
+    (line,) = records(usage_file_of_the_test)
+    assert line["profile"] == "mixed/nemotron-openai"
 
 
 def test_a_config_price_reaches_the_record(realtime_api, usage_file_of_the_test):  # noqa: F811
