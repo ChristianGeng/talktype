@@ -28,6 +28,7 @@ TalkType and is tested without a display.
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import math
 import os
@@ -35,7 +36,6 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import yaml
@@ -437,8 +437,11 @@ def query(
     checked: Mapping,
     queries: Mapping[str, Callable] = balance.QUERIES,
     timeout: float = balance.TIMEOUT_S,
+    refresh: bool = False,
 ) -> balance.Credit:
-    """`name`'s balance; BalanceError if it can't be read (no key in the message)."""
+    """`name`'s balance; BalanceError if it can't be read (no key in the message).
+    `refresh` makes Deepgram list its projects again instead of trusting
+    the cached list."""
     key = key_for(name, checked)
     if key is None:
         command_key, env_key = KEY_SETTINGS[name]
@@ -455,6 +458,8 @@ def query(
     kwargs = {"timeout": timeout}
     if name == "deepgram" and checked.get("deepgram_project"):
         kwargs["project"] = checked["deepgram_project"]
+    if name == "deepgram" and refresh:
+        kwargs["refresh"] = True
     try:
         return queries[name](secret, **kwargs)
     except balance.BalanceError as e:
@@ -465,30 +470,64 @@ def query(
 
 
 def _in_parallel(names: Iterable[str], work: Callable[[str], object]) -> dict:
-    """`work(name)` for every name, each in a thread of its own (the key
-    command included), so the wait is the slowest one's; results by name."""
+    """`work(name)` for every name, each in a daemon thread of its own (the
+    key command included), so the wait is the slowest one's; results by
+    name. Not a ThreadPoolExecutor: the interpreter joins its workers at
+    exit, so a key command stuck on a locked store would hold TalkType
+    after "Bye!"; a daemon thread is left behind. An exception in `work`
+    is raised here, the first one in `names` order."""
     names = list(names)
-    if not names:
-        return {}
-    with ThreadPoolExecutor(max_workers=len(names), thread_name_prefix="balance") as pool:
-        futures = {name: pool.submit(work, name) for name in names}
-        return {name: future.result() for name, future in futures.items()}
+    results, errors = {}, {}
+
+    def run(name: str) -> None:
+        try:
+            results[name] = work(name)
+        except BaseException as e:  # raised in the caller, not lost in a thread
+            errors[name] = e
+
+    threads = [
+        threading.Thread(target=run, args=(n,), name=f"balance-{n}", daemon=True)
+        for n in names
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    for name in names:
+        if name in errors:
+            raise errors[name]
+    return {name: results[name] for name in names}
 
 
-def _cached(data) -> tuple[balance.Credit, float] | None:
-    """A cache entry as (credit, time), None if it isn't a good one."""
+def scope(name: str, checked: Mapping) -> str:
+    """Whose balance `name`'s cache entry is: a hash of the provider, where
+    its key comes from (the command or variable name as written, never a
+    value) and, for Deepgram, the configured project (none: all of the
+    key's). Another profile's account gets another scope, so its cached
+    amount is neither shown nor kept as last known."""
+    command_key, env_key = KEY_SETTINGS[name]
+    parts = [name, checked.get(command_key), checked.get(env_key)]
+    if name == "deepgram":
+        parts.append(checked.get("deepgram_project"))
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:16]
+
+
+def _cached(data) -> tuple[balance.Credit, float, str] | None:
+    """A cache entry as (credit, time, scope), None if it isn't a good one."""
     if not isinstance(data, dict):
         return None
     amount, when = _number_any(data.get("amount")), _number_any(data.get("time"))
     unit, detail = data.get("unit"), data.get("detail", "")
+    owner = data.get("scope")
     if (
         amount is None
         or when is None
         or not isinstance(unit, str)
         or not isinstance(detail, str)
+        or not isinstance(owner, str)
     ):
         return None
-    return balance.Credit(amount, unit, detail), when
+    return balance.Credit(amount, unit, detail), when, owner
 
 
 def _number_any(value) -> float | None:
@@ -497,8 +536,9 @@ def _number_any(value) -> float | None:
     return float(value) if math.isfinite(value) else None
 
 
-def read_balance_cache() -> dict[str, tuple[balance.Credit, float]]:
-    """The cached balances by provider; a broken file or entry is none."""
+def _read_entries() -> dict[str, tuple[balance.Credit, float, str]]:
+    """Every cached balance by provider, whatever its scope; a broken file
+    or entry is none."""
     data = balance.read_json(balance.cache_dir() / BALANCE_CACHE_NAME)
     found = {}
     for name, entry in (data.items() if isinstance(data, dict) else ()):
@@ -508,24 +548,37 @@ def read_balance_cache() -> dict[str, tuple[balance.Credit, float]]:
     return found
 
 
+def read_balance_cache(checked: Mapping) -> dict[str, tuple[balance.Credit, float]]:
+    """The cached balances by provider that belong to `checked`'s accounts
+    (`scope`); another profile's entry is not here."""
+    return {
+        name: (credit, when)
+        for name, (credit, when, owner) in _read_entries().items()
+        if owner == scope(name, checked)
+    }
+
+
 def remember_balances(
-    cache: dict[str, tuple[balance.Credit, float]],
-    fresh: Mapping[str, balance.Credit],
-    now: float,
+    checked: Mapping, fresh: Mapping[str, balance.Credit], now: float
 ) -> None:
-    """Add what was just read (amounts and the time, never a key) to the
-    cache file. A failed query isn't in `fresh`: its old value stays."""
+    """Add what was just read (amounts, the time and the scope, never a
+    key) to the cache file. A failed query isn't in `fresh`: its old value
+    stays; a provider's entry of another scope is replaced."""
     if not fresh:
         return
-    merged = {**cache, **{name: (credit, now) for name, credit in fresh.items()}}
+    merged = {
+        **_read_entries(),
+        **{n: (c, now, scope(n, checked)) for n, c in fresh.items()},
+    }
     data = {
         name: {
             "amount": credit.amount,
             "unit": credit.unit,
             "detail": credit.detail,
             "time": when,
+            "scope": owner,
         }
-        for name, (credit, when) in merged.items()
+        for name, (credit, when, owner) in merged.items()
     }
     try:
         balance.write_private(balance.cache_dir() / BALANCE_CACHE_NAME, data)
@@ -563,7 +616,7 @@ def balances(
     used = set(used)
     now = time.time() if now is None else now
     max_age = checked.get("balance_cache_s", DEFAULT_CACHE_S)
-    cache = read_balance_cache()
+    cache = read_balance_cache(checked)
     keyed = [name for name in balance.QUERIES if key_for(name, checked) is not None]
     young = {
         name
@@ -573,7 +626,7 @@ def balances(
 
     def read(name: str):
         try:
-            return query(name, checked, queries)
+            return query(name, checked, queries, refresh=refresh)
         except balance.BalanceError as e:
             return f"not read: {e}"
         except Exception as e:  # a bug: one line, not a traceback mid-report
@@ -581,7 +634,7 @@ def balances(
 
     answers = _in_parallel((n for n in keyed if n not in young), read)
     remember_balances(
-        cache,
+        checked,
         {n: a for n, a in answers.items() if isinstance(a, balance.Credit)},
         now,
     )
@@ -628,7 +681,7 @@ def low_balances(
 
     answers = _in_parallel(thresholds, read)
     remember_balances(
-        read_balance_cache(),
+        checked,
         {n: a for n, a in answers.items() if isinstance(a, balance.Credit)},
         time.time(),
     )

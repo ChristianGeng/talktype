@@ -45,7 +45,7 @@ def test_providers_are_asked_at_the_same_time_and_shown_in_fixed_order():
     both_running = threading.Barrier(2, timeout=5)
     done = threading.Event()
 
-    def deepgram(key, timeout, project=None):
+    def deepgram(key, timeout, project=None, refresh=False):
         both_running.wait()
         done.wait(5)  # answers after ElevenLabs: the order is not the answer order
         return Credit(1, "USD")
@@ -62,7 +62,7 @@ def test_providers_are_asked_at_the_same_time_and_shown_in_fixed_order():
 
 
 def test_a_failing_provider_does_not_change_the_others_lines():
-    def deepgram(key, timeout, project=None):
+    def deepgram(key, timeout, project=None, refresh=False):
         raise BalanceError("Deepgram balance: request failed (Timeout)")
 
     def elevenlabs(key, timeout):
@@ -80,7 +80,7 @@ def test_a_failing_provider_does_not_change_the_others_lines():
 def test_the_low_balance_check_asks_in_parallel_and_warns_in_order():
     both_running = threading.Barrier(2, timeout=5)
 
-    def deepgram(key, timeout, project=None):
+    def deepgram(key, timeout, project=None, refresh=False):
         both_running.wait()
         return Credit(1, "USD")
 
@@ -102,7 +102,7 @@ def test_the_key_command_runs_in_the_providers_thread(tmp_path):
         script.write_text(f"#!/bin/sh\necho {SECRET}{name}\n")
         script.chmod(0o755)
 
-    def wait(key, timeout, project=None):
+    def wait(key, timeout, project=None, refresh=False):
         both_running.wait()
         return Credit(1, "USD")
 
@@ -218,7 +218,7 @@ def test_the_configured_project_is_not_cached():
 def counting(amount=10):
     asked = []
 
-    def deepgram(key, timeout, project=None):
+    def deepgram(key, timeout, project=None, refresh=False):
         asked.append("deepgram")
         return Credit(amount, "USD")
 
@@ -279,7 +279,7 @@ def test_a_failed_query_keeps_the_good_value_and_says_it_failed():
     queries, _ = counting(amount=10)
     usage.balances(BOTH, [], queries, now=1000)
 
-    def failing(key, timeout, project=None):
+    def failing(key, timeout, project=None, refresh=False):
         raise BalanceError("Deepgram balance: HTTP 500")
 
     shown = usage.balances(
@@ -391,3 +391,164 @@ def test_elevenlabs_uses_a_session_too(monkeypatch):
     monkeypatch.setattr(balance.requests, "Session", Session)
     assert balance.elevenlabs(KEY).amount == 4
     assert used == ["in", "out"]
+
+
+# === Review of #229: project list lifetime, cache scope, prompt exit ===
+
+OTHER = "99999999-2222-3333-4444-555555555555"
+OTHER_BALANCES = f"{balance.DEEPGRAM_URL}/projects/{OTHER}/balances"
+MINE = {"deepgram_billing_key_env": "TT_DG"}
+
+
+def two_projects(a=5, b=100):
+    return {
+        PROJECTS: Response(
+            {
+                "projects": [
+                    {"project_id": PROJECT, "name": "A"},
+                    {"project_id": OTHER, "name": "B"},
+                ]
+            }
+        ),
+        BALANCES: Response({"balances": [{"amount": a, "units": "usd"}]}),
+        OTHER_BALANCES: Response({"balances": [{"amount": b, "units": "usd"}]}),
+    }
+
+
+def test_a_project_the_key_gained_is_seen_after_the_lists_lifetime():
+    balance.deepgram(KEY, get=fake(deepgram_answers([{"amount": 5, "units": "usd"}])))
+    path = balance.cache_dir() / balance.PROJECTS_CACHE_NAME
+    written = json.loads(path.read_text())["time"]
+    max_age = balance.PROJECTS_MAX_AGE_S
+    young = balance.ProjectCache(clock=lambda: written + max_age - 1)
+    get = fake(two_projects())
+    assert balance.deepgram(KEY, get=get, projects=young).amount == 5  # trusted
+    old = balance.ProjectCache(clock=lambda: written + max_age)
+    assert balance.deepgram(KEY, get=get, projects=old).amount == 105
+
+
+def test_a_project_cache_without_a_time_is_not_trusted():
+    path = balance.cache_dir() / balance.PROJECTS_CACHE_NAME
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"projects": [{"project_id": PROJECT, "name": "A"}]}))
+    assert balance.deepgram(KEY, get=fake(two_projects())).amount == 105
+
+
+def test_refresh_lists_the_projects_although_the_cached_ones_answer():
+    balance.deepgram(KEY, get=fake(deepgram_answers([{"amount": 5, "units": "usd"}])))
+    get = fake(two_projects())
+    assert balance.deepgram(KEY, get=get).amount == 5
+    assert balance.deepgram(KEY, get=get, refresh=True).amount == 105
+    assert balance.deepgram(KEY, get=get).amount == 105  # and remembered
+
+
+def test_the_refresh_flag_reaches_deepgram_through_the_report():
+    balance.deepgram(KEY, get=fake(deepgram_answers([{"amount": 5, "units": "usd"}])))
+    get = fake(two_projects())
+
+    def deepgram(key, timeout, project=None, refresh=False):
+        return balance.deepgram(key, project, get, timeout, refresh=refresh)
+
+    queries = {"deepgram": deepgram}
+    assert usage.balances(MINE, [], queries, now=1000)[0][1] == "$5.00"
+    shown = usage.balances(MINE, [], queries, now=1001, refresh=True)
+    assert shown == [("Deepgram", "$105.00 (A $5.00; B $100.00)")]
+
+
+def test_another_profiles_balance_is_not_a_cache_hit():
+    queries, asked = counting(amount=80)
+    a = {**MINE, "deepgram_project": "A"}
+    b = {**MINE, "deepgram_project": "B"}
+    usage.balances(a, [], queries, now=1000)
+    shown = usage.balances(b, [], queries, now=1001)
+    assert asked == ["deepgram", "deepgram"]
+    assert shown == [("Deepgram", "$80.00")]
+    assert "cached" in usage.balances(b, [], queries, now=1002)[0][1]  # its own
+
+
+def test_another_accounts_amount_is_not_offered_as_last_known(monkeypatch):
+    monkeypatch.setenv("TT_OTHER", SECRET + "-other")
+    queries, _ = counting(amount=80)
+    usage.balances(MINE, [], queries, now=1000)
+
+    def failing(key, timeout, project=None, refresh=False):
+        raise BalanceError("Deepgram balance: HTTP 500")
+
+    for other in (
+        {"deepgram_billing_key_env": "TT_OTHER"},
+        {**MINE, "deepgram_project": "B"},
+    ):
+        shown = usage.balances(other, [], {"deepgram": failing}, now=1000 + 10_000)
+        assert shown == [("Deepgram", "not read: Deepgram balance: HTTP 500")]
+    # the own account still has its value as last known
+    shown = usage.balances(MINE, [], {"deepgram": failing}, now=1000 + 10_000)
+    assert "last known $80.00" in shown[0][1]
+
+
+def test_the_start_up_check_stores_the_value_for_its_own_account_only():
+    queries, _ = counting(amount=7)
+    a = {**MINE, "deepgram_project": "A"}
+    usage.low_balances({**a, "low_balance": {"deepgram": 1}}, queries)
+    assert usage.read_balance_cache(a)["deepgram"][0].amount == 7
+    assert usage.read_balance_cache({**MINE, "deepgram_project": "B"}) == {}
+    assert usage.read_balance_cache(MINE) == {}
+
+
+def test_an_entry_without_a_scope_is_ignored():
+    cache_file().parent.mkdir(parents=True)
+    cache_file().write_text(
+        json.dumps({"deepgram": {"amount": 9, "unit": "USD", "time": 1000}})
+    )
+    assert usage.read_balance_cache(MINE) == {}
+
+
+def test_the_scope_holds_no_key_or_name():
+    scope = usage.scope("deepgram", MINE)
+    assert SECRET not in scope and "TT_DG" not in scope
+
+
+def test_an_error_in_a_provider_thread_is_raised_in_order():
+    def work(name):
+        if name in ("b", "c"):
+            raise ValueError(name)
+        return name
+
+    with pytest.raises(ValueError, match="^b$"):
+        usage._in_parallel(["a", "b", "c"], work)
+    assert usage._in_parallel(["a", "d"], work) == {"a": "a", "d": "d"}
+    assert usage._in_parallel([], work) == {}
+
+
+def test_the_workers_are_daemon_threads():
+    seen = []
+    usage._in_parallel(["a"], lambda n: seen.append(threading.current_thread().daemon))
+    assert seen == [True]
+
+
+def test_a_blocked_start_up_check_does_not_hold_the_exit(tmp_path):
+    """A key command stuck on a locked store, then the program ends: a
+    ThreadPoolExecutor's worker would be joined at exit, for as long as
+    the command runs."""
+    import os
+    import subprocess
+    import sys
+    import time
+
+    code = (
+        "import time\n"
+        "from talktype import usage\n"
+        "usage.warn_at_start({'low_balance': {'deepgram': 1},"
+        " 'deepgram_billing_key_command': 'sleep 30'}, print)\n"
+        "time.sleep(1)\n"  # the worker is inside the key command
+    )
+    started = time.monotonic()
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=tmp_path,
+        env={**os.environ, "HOME": str(tmp_path)},
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=25,
+    )
+    assert done.returncode == 0
+    assert time.monotonic() - started < 15

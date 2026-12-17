@@ -18,6 +18,7 @@ import json
 import math
 import os
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
@@ -26,6 +27,9 @@ import requests
 
 TIMEOUT_S = 10
 PROJECTS_CACHE_NAME = "deepgram_projects.json"
+# How long the listed projects are trusted: a key that gains a project is
+# seen at the latest then (or at once with `refresh`).
+PROJECTS_MAX_AGE_S = 3600
 DEEPGRAM_URL = "https://api.deepgram.com/v1"
 ELEVENLABS_URL = "https://api.elevenlabs.io/v1"
 SONIOX_URL = "https://api.soniox.com/v1"
@@ -91,20 +95,30 @@ def _project_entries(data) -> list[dict]:
 
 class ProjectCache:
     """Deepgram's project ids (and names), so a balance skips `GET /projects`.
-    Never a key; a failed write is silent (the cache is an optimisation)."""
+    Never a key; a failed write is silent (the cache is an optimisation).
+    The list is trusted for `PROJECTS_MAX_AGE_S`: a project the key gained
+    since can't be told from the balances of the cached ones."""
 
-    def __init__(self, path: Path | None = None):
+    def __init__(self, path: Path | None = None, clock: Callable[[], float] = time.time):
         self.path = path
+        self.clock = clock
 
     def _file(self) -> Path:
         return self.path or cache_dir() / PROJECTS_CACHE_NAME
 
     def read(self) -> list[dict]:
-        return _project_entries(read_json(self._file()))
+        data = read_json(self._file())
+        when = data.get("time") if isinstance(data, dict) else None
+        if isinstance(when, bool) or not isinstance(when, (int, float)):
+            return []
+        if not math.isfinite(when) or not 0 <= self.clock() - when < PROJECTS_MAX_AGE_S:
+            return []
+        return _project_entries(data)
 
     def write(self, projects: list[dict]) -> None:
+        data = {"projects": _project_entries({"projects": projects}), "time": self.clock()}
         try:
-            write_private(self._file(), {"projects": _project_entries({"projects": projects})})
+            write_private(self._file(), data)
         except OSError:
             pass
 
@@ -172,6 +186,7 @@ def deepgram(
     get: Get | None = None,
     timeout: float = TIMEOUT_S,
     projects: ProjectCache | None = None,
+    refresh: bool = False,
 ) -> Credit:
     """The USD balance of the key's Deepgram projects (or of `project`).
 
@@ -180,18 +195,19 @@ def deepgram(
     Without `get`, both requests share one connection (a `requests.Session`).
     The project ids are cached (`projects`, by default in the cache
     directory) so the listing is skipped; a cached id that Deepgram answers
-    with 403 or 404 makes it list the projects again.
+    with 403 or 404 makes it list the projects again, as does a list older
+    than `PROJECTS_MAX_AGE_S` or `refresh`.
     """
     if get is None:
         with requests.Session() as session:
-            return deepgram(key, project, session.get, timeout, projects)
+            return deepgram(key, project, session.get, timeout, projects, refresh)
     headers = {"Authorization": f"Token {key}"}
     if project:
         return _deepgram_total(
             get, headers, timeout, [{"project_id": project, "name": project}]
         )
     cache = projects or ProjectCache()
-    cached = cache.read()
+    cached = [] if refresh else cache.read()
     if cached:
         try:
             return _deepgram_total(get, headers, timeout, cached)
