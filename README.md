@@ -815,7 +815,7 @@ talktype-usage --compare --no-balance  # only the comparison
 Compared with the providers' own figures (UTC days)
   Deepgram 2026-12-14: 45.0 min billed, 10.0 min from TalkType here, 35.0 min not from this machine
   ElevenLabs: no usage API (its endpoints are deprecated or undocumented for keys)
-  Soniox 2026-12-14: $0.12 billed, $0.05 from TalkType here, $0.07 not from this machine
+  Soniox 2026-12-14: $0.12 billed, $0.05 from TalkType here (an estimate), $0.07 billed above that estimate
 ```
 
 - **Soniox** (`GET /v1/usage/summary`): the project's cost in USD per day;
@@ -833,12 +833,20 @@ Compared with the providers' own figures (UTC days)
   The comparison is in the provider's unit: USD for Soniox (TalkType's
   figure is its estimate at list prices, or your `cost_per_min`), audio
   time for Deepgram. A figure within half a cent or a second "matches";
-  TalkType above the provider is shown as "more than billed".
+  TalkType above the provider is shown as "more than billed". Only audio
+  time (Deepgram) says "not from this machine": Soniox's dollars are an
+  estimate, so the surplus is "billed above that estimate", with no claim
+  about where it came from (a low `cost_per_min` makes it appear).
+- TalkType's records name no project. With `deepgram_project` set, the
+  line shows TalkType's minutes (all projects) and claims no match; with
+  several keys or projects of one provider, the local figure is the sum.
+- The window ends on today's UTC date, so late in the evening west of
+  Greenwich it includes tomorrow's local date.
 - The providers are asked in parallel, each with a timeout of ten
   seconds; a failure is one line (`Soniox: not read: …`), never a key.
   `--json` adds the lines as `compare`. In Emacs, set
   `talktype-usage-compare` to `t` to add `--compare` to `M-x
-  talktype-usage`.
+  talktype-usage` (not with a prefix argument, which asks no provider).
 
 ### Profiles
 

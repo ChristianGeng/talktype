@@ -206,8 +206,11 @@ def lines(
     mine: dict[str, Own],
     first: dt.date,
     last: dt.date,
+    scoped: bool = False,
 ) -> list[str]:
-    """One line per day with usage on either side, oldest first."""
+    """One line per day with usage on either side, oldest first. `scoped`:
+    the provider's figure covers one project, but TalkType's records name
+    none, so the two can't be said to match or differ."""
     out = []
     for day in sorted(set(billed) | set(mine)):
         if not first.isoformat() <= day <= last.isoformat():
@@ -222,8 +225,21 @@ def lines(
         tolerance = USD_TOLERANCE if unit == "USD" else SECONDS_TOLERANCE
         gap = theirs - ours
         head = f"{label} {day}: {_show(theirs, unit)} billed, "
-        if abs(gap) <= tolerance:
+        if scoped:
+            out.append(
+                head + f"{_show(ours, unit)} from TalkType here, in every "
+                "project (its records name none, so no match is claimed)"
+            )
+        elif abs(gap) <= tolerance:
             out.append(head + f"matches TalkType's {_show(ours, unit)}")
+        elif gap > 0 and unit == "USD":
+            # TalkType's dollars are minutes × the price recorded (a
+            # cost_per_min override may be below the real rate): nothing is
+            # said about where the difference came from.
+            out.append(
+                head + f"{_show(ours, unit)} from TalkType here (an estimate), "
+                f"{_show(gap, unit)} billed above that estimate"
+            )
         elif gap > 0:
             out.append(
                 head + f"{_show(ours, unit)} from TalkType here, "

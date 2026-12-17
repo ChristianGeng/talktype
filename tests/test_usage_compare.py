@@ -204,15 +204,104 @@ def test_own_usd_leaves_unpriced_records_out_but_counts_their_seconds():
     assert own["2026-12-14"].seconds == 60
 
 
-def test_lines_show_the_part_not_from_this_machine():
+def test_lines_in_dollars_do_not_blame_another_machine():
+    # TalkType's dollars are an estimate at the recorded price (a low
+    # cost_per_min override gives less than billed for this machine's audio).
     own = {"2026-12-14": usage_compare.Own(usd=0.05, seconds=25)}
     lines = usage_compare.lines(
         "Soniox", {"2026-12-14": Billed(0.12, "USD")}, own, FIRST, DAY
     )
     assert lines == [
-        "Soniox 2026-12-14: $0.12 billed, $0.05 from TalkType here, "
-        "$0.07 not from this machine"
+        "Soniox 2026-12-14: $0.12 billed, $0.05 from TalkType here (an estimate), "
+        "$0.07 billed above that estimate"
     ]
+    assert "machine" not in lines[0]
+
+
+def test_lines_with_a_low_price_override_make_no_claim_about_other_machines():
+    # One hour from this machine at an override of $0.001/min is $0.06.
+    own = usage_compare.own(
+        [record("soniox", "2026-12-14T10:00:00+00:00", 3600, 0.001)],
+        "soniox",
+        FIRST,
+        DAY,
+    )
+    lines = usage_compare.lines(
+        "Soniox", {"2026-12-14": Billed(0.12, "USD")}, own, FIRST, DAY
+    )
+    assert "not from this machine" not in lines[0]
+    assert "billed above that estimate" in lines[0]
+
+
+def test_lines_in_seconds_still_name_the_part_not_from_this_machine():
+    own = {"2026-12-14": usage_compare.Own(usd=0.0, seconds=600)}
+    lines = usage_compare.lines(
+        "Deepgram", {"2026-12-14": Billed(1200.0, "seconds")}, own, FIRST, DAY
+    )
+    assert "10.0 min not from this machine" in lines[0]
+
+
+def test_lines_scoped_to_a_project_claim_no_match():
+    # TalkType's records name no project: 20 min billed in project A against
+    # 20 min recorded across A and B is not "matches".
+    own = {"2026-12-14": usage_compare.Own(usd=0.0, seconds=1200)}
+    lines = usage_compare.lines(
+        "Deepgram",
+        {"2026-12-14": Billed(1200.0, "seconds")},
+        own,
+        FIRST,
+        DAY,
+        scoped=True,
+    )
+    assert "matches" not in lines[0]
+    assert "not from this machine" not in lines[0]
+    assert lines[0].startswith("Deepgram 2026-12-14: 20.0 min billed, 20.0 min from")
+    assert "records name none" in lines[0]
+
+
+def test_compare_with_a_deepgram_project_is_scoped(monkeypatch):
+    monkeypatch.setenv("DG_KEY", KEY)
+    records = [record("deepgram", "2026-12-14T10:00:00+00:00", 1200, None)]
+    lines = usage.compare(
+        checked(deepgram_billing_key_env="DG_KEY", deepgram_project=PROJECT),
+        {"deepgram"},
+        records,
+        FIRST,
+        DAY,
+        queries={"deepgram": lambda key, f, l, timeout, project: {
+            "2026-12-14": Billed(1200.0, "seconds")
+        }},
+    )
+    assert "matches" not in lines[0]
+    assert "records name none" in lines[0]
+
+
+def test_main_window_ends_on_the_utc_day(monkeypatch, tmp_path):
+    # Los Angeles on Sunday evening: UTC is already Monday.
+    class FakeDateTime(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            assert tz is dt.timezone.utc  # the window is asked for in UTC
+            return cls(2026, 12, 14, 3, 0, tzinfo=tz)
+
+    class FakeDt:
+        def __getattr__(self, name):
+            return getattr(dt, name)
+
+        datetime = FakeDateTime
+
+    monkeypatch.setattr(usage, "usage_file", lambda: tmp_path / "usage.jsonl")
+    monkeypatch.setattr(usage, "config_dir", lambda: tmp_path)
+    (tmp_path / "config.yaml").write_text("usage:\n  soniox_key_env: SONIOX_KEY\n")
+    monkeypatch.setenv("SONIOX_KEY", KEY)
+    monkeypatch.setenv("TALKTYPE_PROFILE", "none")
+    monkeypatch.setattr(usage, "dt", FakeDt())
+    seen = []
+    monkeypatch.setattr(
+        usage, "compare", lambda checked, used, records, first, last: seen.append((first, last)) or []
+    )
+    assert usage.main(["--compare", "--no-balance", "--days", "2"]) == 0
+    assert seen == [(dt.date(2026, 12, 13), dt.date(2026, 12, 14))]
 
 
 def test_lines_in_seconds_are_shown_as_minutes():
@@ -290,8 +379,8 @@ def test_compare_runs_each_provider_with_its_key(monkeypatch):
     )
     assert seen == [(KEY, FIRST, DAY, 4)]
     assert lines == [
-        "Soniox 2026-12-14: $0.12 billed, $0.05 from TalkType here, "
-        "$0.07 not from this machine"
+        "Soniox 2026-12-14: $0.12 billed, $0.05 from TalkType here (an estimate), "
+        "$0.07 billed above that estimate"
     ]
 
 

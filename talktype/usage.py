@@ -480,7 +480,9 @@ def compare(
         except Exception as e:  # a bug: one line, not a traceback mid-report
             return [f"{label}: not read: {type(e).__name__}"]
         mine = usage_compare.own(records, name, first, last)
-        return usage_compare.lines(label, billed, mine, first, last)
+        # Records name no project: with one chosen, no match can be claimed.
+        scoped = name == "deepgram" and bool(checked.get("deepgram_project"))
+        return usage_compare.lines(label, billed, mine, first, last, scoped)
 
     found: dict[str, list[str]] = {}
     if asked:
@@ -712,7 +714,8 @@ def main(argv=None, today: dt.date | None = None, queries=balance.QUERIES) -> in
             if not args.no_balance:
                 shown = balances(checked, used, queries)
             if args.compare:
-                today_ = today or dt.date.today()
+                # The providers' days are UTC, so the window ends on UTC's today.
+                today_ = today or dt.datetime.now(dt.timezone.utc).date()
                 first = today_ - dt.timedelta(days=args.days - 1)
                 compared = compare(checked, used, records, first, today_)
     unused = unused_providers(data, shown)

@@ -725,7 +725,8 @@ provider is asked."
                       :buffer buffer
                       :command (append (list talktype-usage-command)
                                        (and no-balance '("--no-balance"))
-                                       (and talktype-usage-compare '("--compare")))
+                                       (and (not no-balance) talktype-usage-compare
+                                            '("--compare")))
                       :connection-type 'pipe
                       :noquery t
                       :sentinel #'talktype--usage-sentinel)
