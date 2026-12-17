@@ -118,9 +118,12 @@ def test_a_local_init_never_goes_through_a_proxy(api):
     api.posts.clear()
     session._init("http://127.0.0.1:9/v2/live", KEY)
     session._init("https://api.gladia.io/v2/live", KEY)
-    # the session's own connect may post too, before or after the clear
-    mine = [kw["proxies"] for url, kw in api.posts if "127.0.0.1:9" in url or url.endswith("/v2/live")]
-    assert mine[-2:] == [{"no_proxy": "127.0.0.1"}, {}]
+    # The session's own connect posts to Gladia from its thread, before or
+    # after these two, so check each request by its URL, not by order.
+    local = [kw["proxies"] for url, kw in api.posts if "127.0.0.1:9" in url]
+    remote = [kw["proxies"] for url, kw in api.posts if url.startswith("https://api.gladia.io/")]
+    assert local == [{"no_proxy": "127.0.0.1"}]
+    assert remote and all(proxies == {} for proxies in remote)
 
 
 def test_final_utterances_are_written_while_you_speak(api):
