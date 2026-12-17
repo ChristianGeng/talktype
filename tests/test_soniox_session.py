@@ -217,6 +217,69 @@ def test_a_refused_key_is_read_again_next_time(api, monkeypatch):
         session.finish()
 
 
+def test_a_403_permission_error_reads_the_key_again_next_time(api, monkeypatch):
+    forgotten = []
+    monkeypatch.setattr(t.api_key, "forget", lambda: forgotten.append(1))
+    session = t.SonioxRealtimeSession()
+    api.conn.push(
+        {
+            "error_code": 403,
+            "error_type": "permission_denied",
+            "error_message": "The API key does not have permission for this product",
+        }
+    )
+    try:
+        wait_for(lambda: session.failure is not None)
+        wait_for(lambda: forgotten)
+    finally:
+        session.finish()
+
+
+def test_a_403_permission_error_makes_the_next_dictation_read_the_key_again(
+    api, monkeypatch
+):
+    reads = []
+    real = apikey.ApiKey.get
+
+    def counting(self):
+        reads.append(1)
+        return real(self)
+
+    monkeypatch.setattr(apikey.ApiKey, "get", counting)
+    for _ in range(2):
+        session = t.SonioxRealtimeSession()
+        api.conn.push({"error_code": 403, "error_type": "permission_denied"})
+        wait_for(lambda: session.failure is not None)
+        session.finish()
+    assert len(reads) == 2
+
+
+def test_an_organization_key_fails_the_stream_at_once_and_opens_no_connection(
+    api, capsys, monkeypatch
+):
+    org = "snx_org_" + "a1B2c3D4" * 5
+    monkeypatch.setenv("TALKTYPE_TEST_KEY", org)
+    forgotten = []
+    monkeypatch.setattr(t.api_key, "forget", lambda: forgotten.append(1))
+    session = t.SonioxRealtimeSession()
+    session.finish()
+    assert api.opened == [] and api.conn.sent == []
+    assert session.failure and "organization key (balance only)" in session.failure
+    assert "project key (snx_proj_" in session.failure
+    assert forgotten  # fixed in the store: read again next time
+    out = capsys.readouterr()
+    assert org not in out.out + out.err + session.failure
+
+
+def test_a_project_key_and_an_unknown_prefix_go_on_as_before(api, monkeypatch):
+    for key in ("snx_proj_" + "x" * 30, "oldstylekey0123456789"):
+        monkeypatch.setenv("TALKTYPE_TEST_KEY", key)
+        t.api_key.forget()
+        api.opened.clear()
+        t.SonioxRealtimeSession().finish()
+        assert len(api.opened) == 1
+
+
 def test_a_refused_handshake_reads_the_key_again_next_time(api, monkeypatch):
     forgotten = []
     monkeypatch.setattr(t.api_key, "forget", lambda: forgotten.append(1))

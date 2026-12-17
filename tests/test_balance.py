@@ -252,6 +252,15 @@ def test_soniox_403_names_both_key_settings():
     assert "soniox_key_env" in str(e.value) and "soniox_key_command" in str(e.value)
 
 
+def test_a_project_key_without_the_organization_permission_names_the_key_type():
+    project = "snx_proj_" + "a1B2c3D4" * 4
+    with pytest.raises(BalanceError) as e:
+        balance.soniox(project, get=fake({SONIOX: Response({"error": project}, 403)}))
+    text = str(e.value)
+    assert "project key" in text and "organization key (snx_org_" in text
+    assert project not in text
+
+
 def test_soniox_invoice_billing_has_no_prepaid_balance():
     with pytest.raises(BalanceError, match="invoice billing"):
         balance.soniox(KEY, get=fake(soniox_answer(invoice_billing_enabled=True)))
