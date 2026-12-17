@@ -2356,12 +2356,12 @@ favicon.svg came out empty.  Such an SVG is refused, so the fetch says so."
                "<svg><path id=\"variant\" fill=\"#000\" d=\"M0 0h1\"/></svg>")
               'svg)))
 
-(ert-deftest talktype-test-default-icon-urls-are-https-png-or-svg ()
+(ert-deftest talktype-test-default-icon-urls-are-https ()
   "Every default logo URL is https; OpenAI's is the PNG, not favicon.svg,
-which needs CSS variables."
+which needs CSS variables.  The type is not read from the URL (an avatar
+URL has no extension): `talktype--icon-download' checks the content."
   (dolist (entry (default-value 'talktype-status-icon-urls))
-    (should (string-prefix-p "https://" (cdr entry)))
-    (should (string-match-p "\\.\\(?:png\\|svg\\)\\'" (cdr entry))))
+    (should (string-prefix-p "https://" (cdr entry))))
   (should (equal (alist-get "OAI" (default-value 'talktype-status-icon-urls)
                             nil nil #'equal)
                  "https://openai.com/apple-icon.png"))
@@ -2827,3 +2827,18 @@ under a mode line of BACKGROUND and FOREGROUND."
       (should (eq (car (talktype--icon-download
                         "https://avatars.githubusercontent.com/u/24515738?s=128"))
                   'png)))))
+
+(ert-deftest talktype-test-icon-download-refuses-other-content-for-any-url ()
+  "The type is decided by the content, whatever the URL ends in."
+  (dolist (url '("https://x.example/logo.png"
+                 "https://x.example/u/1?s=128"))
+    (dolist (body '("<!DOCTYPE html><html>nope</html>" "\0\0\1\0\1\0"))
+      (cl-letf (((symbol-function 'url-retrieve-synchronously)
+                 (lambda (&rest _)
+                   (with-current-buffer (generate-new-buffer " *icon*")
+                     (set-buffer-multibyte nil)
+                     (insert "HTTP/1.1 200 OK\r\n\r\n" body)
+                     (setq-local url-http-response-status 200)
+                     (current-buffer)))))
+        (should (equal (cadr (should-error (talktype--icon-download url)))
+                       "not a PNG or SVG image"))))))
