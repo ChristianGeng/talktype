@@ -390,8 +390,43 @@ loads neither pynput, sounddevice nor X11
   it, which then sends no request, shows `❌ CREDIT` and keeps the
   recording. The retry key is never refused and shows `❌ CREDIT` for a
   refusal. `tests/conftest.py` resets `credit_blocked`.
+  **The profile follows the engine (#246,
+  `transcription.credit_fallback_profile`, default `credit.DEFAULT_PROFILE`
+  `local/nemotron`, `none` off):** `switch_to_local` calls
+  `switch_credit_profile(kind, source)` after the in-process switch: it
+  links the profile with `profile_cli.use` (shared code, atomic rename, no
+  subprocess, **never `restart`**), only if `profile_owns[kind]`
+  (`stream` or `batch`): `load_config_file` records `profile_keys` (the
+  linked profile's `transcription` keys) and `profile_linked` (not
+  `--profile` / `$TALKTYPE_PROFILE`), `parse_args` decides
+  `profile_owns` through `decide_profile_owns(given_options, args)` and
+  `credit.profile_selected` (stream: `stream_engine` set by the profile,
+  no flag; batch: the profile's `api_url`, or its `provider` while
+  config.yaml (`base_keys`) sets no `api_url`; never `mode` or
+  `final_engine`; no `--api` or key flag, `credit.KEY_FLAGS`). It also
+  records `profile_link` (the link's target at start) and `cli_values`
+  (the stream flag, engines and `--api` the command line gave). A switch
+  needs `link_unchanged()` (a `use --no-restart` since is the user's) and
+  `fallback_start_problem(name)`, side-effect-free: the profile over
+  config.yaml (`providers.resolve`) and the language override, the engine
+  names, key settings as text, `engines.choose` with the installed extras
+  (skipped for an API-only start: `--api`, or `mode: api` with an
+  `api_url`); the same check is the start-up warning. It never raises: an
+  unexpected error is a problem named by its type, so the start and the
+  rescue go on. `base_keys` holds only keys with a set value
+  (`providers._is_set`), as the resolver counts a base `api_url`. `credit_profile_name()` keeps a parsed `None` as off
+  (the default only for a missing attribute). A failure (`SwitchError`, a
+  profile the next start rejects) only logs
+  `credit: profile not switched: …`; `credit_profile_problem()` is the
+  start-up warning in `print_banner` (only when `profile_owns`). The log
+  line is `credit.profile_line`, the status `status_detail(…, profile)`
+  (`; profile NAME` replaces `; now ENGINE`). `tests/conftest.py` resets
+  `profile_owns` so no test touches a real link. `talktype.el`'s watch
+  sees the rename (ERT test).
   `tests/test_credit.py` (pure, per provider)
-  and `tests/test_credit_session.py` (fake sessions). **Written from the
+  and `tests/test_credit_session.py` (fake sessions);
+  `tests/test_credit_profile_pure.py` and `tests/test_credit_profile.py`
+  for the profile. **Written from the
   docs, never run against an account without credit.**
 - **`talktype/comparison.py`** — the README's engine comparison table
   ([Choosing an engine](README.md#choosing-an-engine), #140), generated

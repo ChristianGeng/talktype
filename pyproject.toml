@@ -102,6 +102,7 @@ pytest_add_cli_args_test_selection = [
     "tests/test_capabilities.py",
     "tests/test_comparison.py",
     "tests/test_credit.py",
+    "tests/test_credit_profile_pure.py",
     "tests/test_autostop.py",
     "tests/test_decode_watch.py",
     "tests/test_balance.py",

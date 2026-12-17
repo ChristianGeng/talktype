@@ -126,6 +126,13 @@ def no_credit_block_left(monkeypatch):
     app = sys.modules.get("talktype.app")
     if app is not None:
         monkeypatch.setattr(app, "credit_blocked", None)
+        # #246: no test switches a developer's real profile link.
+        monkeypatch.setattr(app, "profile_owns", {"stream": False, "batch": False})
+        monkeypatch.setattr(app, "profile_keys", set())
+        monkeypatch.setattr(app, "profile_linked", False)
+        monkeypatch.setattr(app, "base_keys", set())
+        monkeypatch.setattr(app, "profile_link", None)
+        monkeypatch.setattr(app, "cli_values", {})
 
 
 @pytest.fixture

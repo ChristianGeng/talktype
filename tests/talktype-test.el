@@ -1951,6 +1951,27 @@ stub: no test reads the user's files or asks the real systemd."
             (read-event nil nil 0.05)))
         (should (> refreshed 0))))))
 
+(ert-deftest talktype-test-mode-sees-a-profile-link-replaced-by-rename ()
+  ;; #246: the credit fallback replaces profile.yaml the way
+  ;; `talktype-profile use' does, a new link renamed over the old one.
+  (skip-unless (and (require 'filenotify nil t) file-notify--library))
+  (talktype-test--status
+    (let ((refreshed 0)
+          (dir (expand-file-name talktype-config-directory)))
+      (make-directory (expand-file-name "profiles" dir) t)
+      (make-symbolic-link "profiles/a.yaml" (expand-file-name "profile.yaml" dir) t)
+      (cl-letf (((symbol-function 'talktype--status-refresh)
+                 (lambda (&rest _) (cl-incf refreshed))))
+        (talktype-mode 1)
+        (setq refreshed 0)
+        (make-symbolic-link "profiles/b.yaml" (expand-file-name ".profile.yaml.1" dir) t)
+        (rename-file (expand-file-name ".profile.yaml.1" dir)
+                     (expand-file-name "profile.yaml" dir) t)
+        (let ((deadline (+ (float-time) 5)))
+          (while (and (= refreshed 0) (< (float-time) deadline))
+            (read-event nil nil 0.05)))
+        (should (> refreshed 0))))))
+
 (ert-deftest talktype-test-dictation-works-with-the-mode-off ()
   (talktype-mode -1)
   (talktype-test--in-buffer "Hallo "
