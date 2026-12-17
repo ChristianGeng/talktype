@@ -105,6 +105,7 @@ pytest_add_cli_args_test_selection = [
     "tests/test_autostop.py",
     "tests/test_decode_watch.py",
     "tests/test_balance.py",
+    "tests/test_balance_speed.py",
     "tests/test_deepgram.py",
     "tests/test_elevenlabs.py",
     "tests/test_emacssocket.py",

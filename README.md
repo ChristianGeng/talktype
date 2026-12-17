@@ -727,6 +727,7 @@ TalkType counts what each dictation sends to a provider, and
 talktype-usage               # the last 7 days and every month, then the balances
 talktype-usage --days 30     # the last 30 days
 talktype-usage --no-balance  # no network: the counts alone
+talktype-usage --refresh     # ask the providers even where a cached balance is young
 talktype-usage --json        # the same as JSON
 talktype-usage --profile PATH  # the balance keys of that profile, as talktype --profile
 ```
@@ -812,10 +813,30 @@ Balances
       deepgram: 20             # USD
       # elevenlabs: 10000      # credits
       # soniox: 5              # USD
+    # balance_cache_s: 300     # show a balance read this recently, with its age
   ```
 
   OpenAI and Mistral have no such query (OpenAI's needs an organisation
   admin key); for them the summary links the billing page of the console.
+- **Speed (#226).** The providers are asked at the same time (each with
+  its own key command and timeout), so the wait is the slowest one's, not
+  the sum; the lines keep their fixed order. Each provider's requests
+  share one connection. Deepgram's project ids are kept in
+  `~/.cache/talktype/deepgram_projects.json`, so the listing is skipped;
+  when Deepgram answers 403 or 404 for a kept id, or the list is an hour
+  old, or with `--refresh`, the projects are listed again (so a project
+  the key gained shows up within the hour at the latest). The balances are kept in `~/.cache/talktype/balances.json`: a
+  balance read less than `usage.balance_cache_s` seconds ago (default 300;
+  0 asks every time) is shown with its age, `$172.54 (cached, 2 min ago)`,
+  without asking; `--refresh` always asks. A query that fails shows why
+  and the last good value with its age; the file keeps that value. A kept
+  balance belongs to the key settings (command or variable name) and the
+  Deepgram project that read it: after a profile switch to another
+  account it is neither shown nor offered as the last good value. Both
+  files are 0600 in the 0700 directory and hold ids, names, amounts and
+  times, never a key. The check at start (`low_balance`) always asks, and
+  updates the file; it never delays leaving TalkType, even while a key
+  command waits for a locked store.
 - **Low balance.** With `low_balance`, TalkType asks once at start, in
   the background (a short timeout; the start never waits for it), and
   prints a warning for each balance below its threshold, or one it
