@@ -413,7 +413,11 @@ def load_config_file() -> dict:
         except Exception:
             pass
     section = config.get("transcription") if isinstance(config, dict) else None
-    base_keys = set(section) if isinstance(section, dict) else set()
+    # Only a set value is explicit, as providers.resolve counts it.
+    base_keys = (
+        {k for k, v in section.items() if provider_settings._is_set(v)}
+        if isinstance(section, dict) else set()
+    )
     active_profile = None
     language_override = None
     path, named = profile_path()
@@ -2110,7 +2114,16 @@ def credit_profile_name() -> str | None:
 
 def fallback_start_problem(name: str) -> str | None:
     """Why TalkType would not start with profiles/NAME linked (#246), else
-    None; no side effects. The profile is merged over config.yaml and the
+    None; never raises (an unexpected error is a problem too, named by its
+    type, never its text). See `_start_problem`."""
+    try:
+        return _start_problem(name)
+    except Exception as e:
+        return f"could not be checked ({type(e).__name__})"
+
+
+def _start_problem(name: str) -> str | None:
+    """The check behind `fallback_start_problem`; no side effects. The profile is merged over config.yaml and the
     language override as at start; what the command line gave (the stream
     flag, the engines, --api) stays. Checks the name, the file, the
     providers, the engine names and the installed extras."""
@@ -2145,12 +2158,20 @@ def fallback_start_problem(name: str) -> str | None:
     ):
         if value is not None and value not in allowed:
             return f"transcription.{key} must be one of {', '.join(allowed)}"
-    command = trans.get("api_key_command") or getattr(config, "api_key_command", None)
-    env = trans.get("api_key_env") or getattr(config, "api_key_env", None)
-    has_key = bool(isinstance(command, str) and command.strip()) or bool(
-        env and os.environ.get(env, "").strip()
-    )
-    url = cli_values.get("api") or trans.get("api_url")
+    command = trans.get("api_key_command")
+    env = trans.get("api_key_env")
+    if command is None and env is None:
+        command = getattr(config, "api_key_command", None)
+        env = getattr(config, "api_key_env", None)
+    for key, value in (("api_key_env", env), ("api_key_command", command)):
+        if value is not None and not (isinstance(value, str) and value.strip()):
+            return f"transcription.{key} must be text"
+    has_key = command is not None or bool(env and os.environ.get(env, "").strip())
+    url = trans.get("api_url")
+    if cli_values.get("api"):  # as parse_args: --api, or mode: api's api_url
+        return None
+    if trans.get("mode") == "api" and isinstance(url, str) and url.strip():
+        return None  # API only: resolve_engines checks no local engine
     choice = engines.choose(
         stream, stream_engine, final_engine, installed=lambda extra: engines.installed(extra),
         api_url=url if isinstance(url, str) and url.strip() else None, api_key=has_key,

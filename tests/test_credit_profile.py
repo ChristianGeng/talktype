@@ -379,3 +379,58 @@ def test_load_config_file_records_a_linked_profile(monkeypatch, tmp_path):
     monkeypatch.setenv("TALKTYPE_PROFILE", str(directory / "profiles" / "p.yaml"))
     t.load_config_file()
     assert t.profile_linked is False
+
+
+def test_a_malformed_fallback_key_is_a_problem_never_an_exception(linked, capsys):
+    (linked.directory / "profiles" / "local" / "nemotron.yaml").write_text(
+        "transcription:\n  stream_engine: nemotron\n  api_key_env: 123\n", encoding="utf-8"
+    )
+    assert "api_key_env must be text" in t.fallback_start_problem("local/nemotron")
+    assert "local/nemotron" in t.credit_profile_problem()  # the banner warns, no crash
+    t.transcribe_and_paste(LOUD, out_of_credit(linked))  # edited during a run
+    assert active(linked.directory) == "api/elevenlabs-live"
+    assert t.config.stream_engine == "nemotron"  # the rescue still ran
+    assert "profile not switched" in capsys.readouterr().out
+
+
+def test_an_unexpected_error_in_the_check_is_only_a_problem(linked, monkeypatch, capsys):
+    def boom(*args, **kwargs):
+        raise KeyError("secret-text")
+
+    monkeypatch.setattr(t.engines, "choose", boom)
+    problem = t.fallback_start_problem("local/nemotron")
+    assert problem == "could not be checked (KeyError)" and "secret-text" not in problem
+    t.transcribe_and_paste(LOUD, out_of_credit(linked))
+    assert active(linked.directory) == "api/elevenlabs-live"
+    assert "secret-text" not in capsys.readouterr().out
+
+
+def test_an_api_only_fallback_needs_no_local_engine(linked, monkeypatch):
+    monkeypatch.setattr(t.engines, "installed", lambda extra: extra != "local")
+    (linked.directory / "profiles" / "local" / "nemotron.yaml").write_text(
+        "transcription:\n  mode: api\n  api_url: http://localhost:8002/transcribe\n",
+        encoding="utf-8",
+    )
+    assert t.fallback_start_problem("local/nemotron") is None
+
+
+def test_an_api_flag_makes_the_start_api_only(linked, monkeypatch):
+    monkeypatch.setattr(t.engines, "installed", lambda extra: extra != "local")
+    monkeypatch.setattr(t, "cli_values", {"api": "http://localhost:8002/transcribe"})
+    assert t.fallback_start_problem("local/nemotron") is None
+
+
+PROVIDER = f"providers:\n  eleven:\n    api_url: {ELEVEN}\n    api_key_env: K\n"
+
+
+@pytest.mark.parametrize("blank", ["", " null", " ''"])
+def test_a_blank_base_url_does_not_stop_the_profiles_provider(monkeypatch, tmp_path, blank):
+    base = f"transcription:\n  api_url:{blank}\n{PROVIDER}"
+    profile = "transcription:\n  provider: eleven\n  final_engine: api\n"
+    assert config_dir_with(monkeypatch, tmp_path, base, profile) is True
+
+
+def test_a_real_base_url_still_beats_the_profiles_provider(monkeypatch, tmp_path):
+    base = f"transcription:\n  api_url: {ELEVEN}\n  api_key_env: K\n{PROVIDER}"
+    profile = "transcription:\n  provider: eleven\n"
+    assert config_dir_with(monkeypatch, tmp_path, base, profile) is False

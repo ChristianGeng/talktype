@@ -400,8 +400,12 @@ loads neither pynput, sounddevice nor X11
   needs `link_unchanged()` (a `use --no-restart` since is the user's) and
   `fallback_start_problem(name)`, side-effect-free: the profile over
   config.yaml (`providers.resolve`) and the language override, the engine
-  names, `engines.choose` with the installed extras; the same check is the
-  start-up warning. `credit_profile_name()` keeps a parsed `None` as off
+  names, key settings as text, `engines.choose` with the installed extras
+  (skipped for an API-only start: `--api`, or `mode: api` with an
+  `api_url`); the same check is the start-up warning. It never raises: an
+  unexpected error is a problem named by its type, so the start and the
+  rescue go on. `base_keys` holds only keys with a set value
+  (`providers._is_set`), as the resolver counts a base `api_url`. `credit_profile_name()` keeps a parsed `None` as off
   (the default only for a missing attribute). A failure (`SwitchError`, a
   profile the next start rejects) only logs
   `credit: profile not switched: …`; `credit_profile_problem()` is the
