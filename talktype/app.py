@@ -2202,9 +2202,7 @@ def _start_problem(name: str) -> str | None:
             return f"transcription.{key} must be one of {', '.join(allowed)}"
     command = trans.get("api_key_command")
     env = trans.get("api_key_env")
-    if command is None and env is None:
-        command = getattr(config, "api_key_command", None)
-        env = getattr(config, "api_key_env", None)
+    # Only the merged config counts: a key flag of this run is not there at the next start (#251).
     for key, value in (("api_key_env", env), ("api_key_command", command)):
         if value is not None and not (isinstance(value, str) and value.strip()):
             return f"transcription.{key} must be text"
@@ -2212,6 +2210,11 @@ def _start_problem(name: str) -> str | None:
     url = trans.get("api_url")
     if cli_values.get("api"):  # as parse_args: --api, or mode: api's api_url
         return None
+    if isinstance(url, str) and url.strip():
+        try:
+            urllib.parse.urlsplit(url)  # as start-up: an unmatched IPv6 bracket raises (#251)
+        except ValueError:
+            return "transcription.api_url is not a valid URL"
     if trans.get("mode") == "api" and isinstance(url, str) and url.strip():
         return None  # API only: resolve_engines checks no local engine
     choice = engines.choose(

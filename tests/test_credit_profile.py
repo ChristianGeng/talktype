@@ -434,3 +434,36 @@ def test_a_real_base_url_still_beats_the_profiles_provider(monkeypatch, tmp_path
     base = f"transcription:\n  api_url: {ELEVEN}\n  api_key_env: K\n{PROVIDER}"
     profile = "transcription:\n  provider: eleven\n"
     assert config_dir_with(monkeypatch, tmp_path, base, profile) is False
+
+
+def test_an_unmatched_ipv6_bracket_refuses_an_api_only_fallback(linked, monkeypatch):
+    monkeypatch.setattr(t.engines, "installed", lambda extra: extra != "local")
+    (linked.directory / "profiles" / "local" / "nemotron.yaml").write_text(
+        "transcription:\n  mode: api\n  api_url: http://[::1:8002/transcribe\n",
+        encoding="utf-8",
+    )
+    problem = t.fallback_start_problem("local/nemotron")
+    assert problem and "api_url" in problem
+
+
+def test_a_key_flag_of_this_run_does_not_approve_the_fallback(linked, monkeypatch):
+    monkeypatch.delenv("UNSET_FALLBACK_KEY", raising=False)
+    monkeypatch.setattr(t.engines, "installed", lambda extra: extra != "local")  # no Whisper to fall to
+    (linked.directory / "profiles" / "local" / "nemotron.yaml").write_text(
+        "transcription:\n  streaming: true\n  stream_engine: elevenlabs-realtime\n"
+        "  api_key_env: UNSET_FALLBACK_KEY\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(t.config, "api_key_command", "echo from-the-flag", raising=False)
+    monkeypatch.setattr(t.config, "api_key_env", None, raising=False)
+    assert t.fallback_start_problem("local/nemotron")  # the next start has no flag
+
+
+def test_a_key_the_profile_names_still_approves(linked, monkeypatch):
+    monkeypatch.setenv("SET_FALLBACK_KEY", "k")
+    (linked.directory / "profiles" / "local" / "nemotron.yaml").write_text(
+        "transcription:\n  streaming: true\n  stream_engine: elevenlabs-realtime\n"
+        "  api_key_env: SET_FALLBACK_KEY\n",
+        encoding="utf-8",
+    )
+    assert t.fallback_start_problem("local/nemotron") is None
