@@ -241,10 +241,14 @@ def test_a_warning_less_than_a_poll_before_the_stop_is_not_skipped(monkeypatch):
             return False
 
     ended = Ended()
-    t.watch_recording(guard, ended, stops.append, lambda: False)
+    stopped_at = []
+    t.watch_recording(guard, ended, lambda v: (stops.append(v), stopped_at.append(now[0])),
+                      lambda: False)
     assert beeps and beeps[0] == pytest.approx(14.5)
     assert ended.timeouts[0] == pytest.approx(0.4)
     assert stops == ["stop-silence"]
+    # The warning wake-up doesn't move the regular poll: it stays at 15.1 s.
+    assert stopped_at == [pytest.approx(15.1)]
 
 
 def test_a_key_press_before_the_watchdog_stops_once(recorder):

@@ -6309,13 +6309,21 @@ def watch_recording(guard: autostop.AutoStop, ended: threading.Event, stop, held
     check doesn't end the watchdog; the next check tries again.
     """
     if wait is None:
+        next_poll = None
+
         def wait():
-            # Also wake for a warning due before the next poll (#260).
+            # Also wake for a warning due before the next regular poll (#260).
+            # The poll deadline stays put when only the warning woke us.
+            nonlocal next_poll
+            now = autostop_clock()
+            if next_poll is None or now >= next_poll - 1e-9:
+                next_poll = now + AUTOSTOP_CHECK_S
+            timeout = next_poll - now
             try:
-                due = guard.next_warning_in(autostop_clock(), held())
+                due = guard.next_warning_in(now, held())
             except Exception:
                 due = None
-            return ended.wait(AUTOSTOP_CHECK_S if due is None else min(AUTOSTOP_CHECK_S, due))
+            return ended.wait(timeout if due is None else min(timeout, due))
     while not wait():
         try:
             verdict = guard.check(autostop_clock(), held())
