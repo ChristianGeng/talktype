@@ -1,10 +1,23 @@
 ;;; talktype.el --- Receive TalkType dictation through emacsclient -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Christian Geng
+
 ;; Author: Christian Geng
+;; Maintainer: Christian Geng
+;; Version: 0.1.0
 ;; URL: https://github.com/ChristianGeng/talktype
 ;; Package-Requires: ((emacs "27.1"))
+;; Keywords: convenience, hardware
+;; SPDX-License-Identifier: MIT
+
+;; This file is not part of GNU Emacs.
 
 ;;; Commentary:
+
+;; This is the Emacs half of TalkType (push-to-talk voice typing).  It
+;; does nothing but show its lighter unless the TalkType program is
+;; installed, which records and transcribes: see the README at
+;; https://github.com/ChristianGeng/talktype.
 
 ;; TalkType streams dictated words into Emacs by calling these functions
 ;; through `emacsclient --eval', instead of sending keys: with evil in
@@ -55,8 +68,10 @@
 ;; estimated cost per provider by day and month and the providers'
 ;; balances, appears in the buffer *TalkType usage*.
 ;;
-;; Setup: `(server-start)' and `(require 'talktype)' with this file's
-;; directory on `load-path'.
+;; Setup: `(server-start)' and `(require 'talktype)', after installing
+;; the package (MELPA) or putting this file's directory on `load-path'.
+
+;; MIT License: see the LICENSE file in the repository.
 
 ;;; Code:
 
@@ -250,7 +265,8 @@ window showing it, moves to the end of TEXT only if it was at END."
         (setq talktype--tick (buffer-chars-modified-tick))))))
 
 (defun talktype--tail-start (overlay &optional tail)
-  "Where the tail of the dictation OVERLAY starts: its settled text's end.
+  "Return the start of the tail of the dictation OVERLAY.
+That is the end of its settled text.
 TAIL defaults to `talktype--tail'; without one, OVERLAY's end."
   (let ((tail (or tail talktype--tail)))
     (if (and (overlayp tail) (overlay-buffer tail))
@@ -739,8 +755,9 @@ for refreshing) reverts the buffer and `q' closes it."
                     "gr" #'revert-buffer
                     "q" #'quit-window))
 
-(with-eval-after-load 'evil
-  (talktype--usage-evil-setup))
+;; `eval-after-load', not the macro: package-lint warns about the latter in
+;; packages, and evil stays optional.
+(eval-after-load 'evil #'talktype--usage-evil-setup)
 
 (defun talktype--usage-done (process)
   "Mark the refresh of PROCESS as over, if it is the one being waited for."
@@ -1004,7 +1021,8 @@ PROFILE is the active profile's path, nil without one."
                     (t "auto"))))))))
 
 (defun talktype--status-short (profile)
-  "PROFILE's name as the mode line shows it, by `talktype-status-abbreviations'.
+  "Return PROFILE's name in its mode line form.
+The name is shortened by `talktype-status-abbreviations'.
 The full name if the rules leave nothing or can't be applied: the mode
 line calls this at every redisplay, where an error would repeat."
   (let ((name (file-name-nondirectory profile)))
@@ -1114,7 +1132,7 @@ Values are a string or `none'; redisplay then only looks up the faces.
 Emptied with `talktype--status-icons'.")
 
 (defun talktype--status-mode-line-face ()
-  "The face the drawn window's mode line uses.
+  "Return the face of the drawn window's mode line.
 `mode-line-active' or `mode-line-inactive' (Emacs 29 and later), else
 `mode-line'."
   (cond ((not (facep 'mode-line-active)) 'mode-line)
@@ -1249,7 +1267,7 @@ redisplay reads no file again; files changed by hand are seen after
     (and (not (eq image 'none)) image)))
 
 (defun talktype--status-icons-wanted ()
-  "Non-nil if the lighter of the selected window's frame shows logos.
+  "Return non-nil if the lighter of the selected window's frame has logos.
 The mode line evaluates its elements with the window drawn selected, so
 a text terminal of the same Emacs keeps the text."
   (and talktype-status-icons (display-graphic-p (window-frame))))
@@ -1325,6 +1343,7 @@ put into `talktype-icon-directory' by hand."
 
 (defvar url-current-object)
 (declare-function url-type "url-parse")
+(declare-function image-flush "image")
 
 (defun talktype--icon-download (url)
   "Download URL: (TYPE . DATA), DATA a unibyte PNG or SVG.
@@ -1333,17 +1352,17 @@ https, no answer, a status other than 200, or anything but a whole PNG
 or SVG (a site's HTML error page, an .ico)."
   (unless (string-prefix-p "https://" url) (error "not an https URL"))
   (let ((buffer (url-retrieve-synchronously url t t talktype-icon-timeout)))
-    (unless buffer (error "no answer"))
+    (unless buffer (error "No answer"))
     (unwind-protect
         (with-current-buffer buffer
           (let ((final (bound-and-true-p url-current-object)))
             (when (and final (not (equal (url-type final) "https")))
-              (error "redirected away from https")))
+              (error "Redirected away from https")))
           (let ((status (bound-and-true-p url-http-response-status)))
             (unless (eql status 200) (error "HTTP %s" (or status "?"))))
           (set-buffer-multibyte nil)
           (goto-char (point-min))
-          (unless (re-search-forward "\r?\n\r?\n" nil t) (error "no body"))
+          (unless (re-search-forward "\r?\n\r?\n" nil t) (error "No body"))
           (let* ((data (buffer-substring-no-properties (point) (point-max)))
                  (type (talktype--icon-type data)))
             (unless type (error "not a PNG or SVG image"))
@@ -1371,7 +1390,7 @@ or SVG (a site's HTML error page, an .ico)."
     target))
 
 (defun talktype-reload-icons ()
-  "Forget the logos' images, so the lighter reads the files again.
+  "Forget the logos' images, so the lighter will read the files again.
 For logos put into `talktype-icon-directory' by hand or by another
 Emacs; `talktype-fetch-icons' does this itself.  Emacs's own cache of
 the decoded images is flushed too, or a file replaced under the same
@@ -1424,7 +1443,7 @@ names what worked and what didn't."
              (if failed (concat "; failed " (string-join (nreverse failed) ", ")) ""))))
 
 (defun talktype--status-text (&optional parts icons)
-  "The status as the mode line shows it, from what was read last.
+  "Return the status text for the mode line, from what was read last.
 PARTS is `talktype--status-parts', read if not given.  ICONS non-nil
 shows the logos fetched by `talktype-fetch-icons' for the profile's
 name.  Never runs a process: the mode line asks for it at every
@@ -1573,9 +1592,13 @@ Without transient, the lighter's menu pops up at point."
   (if (require 'transient nil t)
       (progn
         (unless (fboundp 'talktype--transient)
-          (eval `(transient-define-prefix talktype--transient ()
-                   "TalkType's actions."
-                   [:description "TalkType" ,@talktype--dispatch-suffixes])
+          ;; The macro's name is built at run time: transient is optional
+          ;; (Emacs 27.1 lacks it), and package-lint rejects its name in
+          ;; the source of a package that does not require it.
+          (eval (list (intern "transient-define-prefix") 'talktype--transient
+                      nil "TalkType's actions."
+                      (vconcat '(:description "TalkType")
+                               talktype--dispatch-suffixes))
                 t))
         (funcall 'talktype--transient))
     (talktype--status-refresh)
@@ -1696,7 +1719,7 @@ Nil when it does not exist or cannot be watched."
   talktype--status-watch)
 
 (defun talktype--status-tick ()
-  "The timer's check: the service; the profile too when no watch tells.
+  "Check the service, and the profile too when no watch is live.
 A directory made since, or a watch that died, is watched again."
   (talktype--status-refresh (and (talktype--status-watch-start) t)))
 
@@ -1800,7 +1823,7 @@ above 0, not %S" talktype-status-interval))
     (define-key map "z" #'talktype-undo-last)
     map)
   "TalkType's commands, for a prefix key of your choice:
-  (define-key talktype-mode-map (kbd \"C-c t\") talktype-command-map)")
+\(define-key talktype-mode-map (kbd \"C-c t\") talktype-command-map)")
 (fset 'talktype-command-map talktype-command-map)
 
 (defvar talktype-mode-map (make-sparse-keymap)

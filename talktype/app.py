@@ -5426,6 +5426,9 @@ class SonioxRealtimeSession(DeepgramRealtimeSession):
 
     def _connect(self, url: str, key: str):
         self._secret = key  # cut from every failure text, whatever its form
+        problem = soniox.stream_key_problem(key)
+        if problem:  # the balance-only key: no connection, read it again next time
+            raise realtime.RealtimeError(problem, refused=True)
         return realtime.connect(url, key)
 
     def _fail(self, reason: str):
