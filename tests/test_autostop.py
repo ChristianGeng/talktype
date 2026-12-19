@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from talktype.autostop import AutoStop, LoudnessMeter
+from talktype.autostop import AutoStop, LoudnessMeter, resolve_warning
 
 RATE = 16000
 
@@ -161,3 +161,42 @@ def test_speech_must_be_above_the_threshold():
     # A segment exactly at the threshold is not speech (0.5 is exact in float32).
     assert not LoudnessMeter(RATE, threshold=0.5).feed(np.full(800, 0.5, np.float32))
     assert LoudnessMeter(RATE, threshold=0.5).feed(np.full(800, 0.51, np.float32))
+
+
+# recording.silence_warn_before_s (#260)
+
+
+def test_the_warning_comes_before_seconds_ahead_of_the_stop():
+    warn = resolve_warning(15, 5)
+    assert run(AutoStop(15, 600, warn_s=warn)) == [(10, "warn"), (15, "stop-silence")]
+
+
+def test_zero_turns_the_warning_off():
+    warn = resolve_warning(60, 0)
+    assert run(AutoStop(60, 600, warn_s=warn)) == [(60, "stop-silence")]
+
+
+def test_a_fraction_of_a_second_works():
+    assert resolve_warning(20, 2.5) == 17.5
+
+
+def test_unset_keeps_todays_rule_also_for_a_short_stop():
+    assert resolve_warning(60, None) is None
+    assert run(AutoStop(60, 600, warn_s=None)) == [(50, "warn"), (60, "stop-silence")]
+    assert run(AutoStop(10, 600, warn_s=None)) == [(10, "stop-silence")]
+
+
+def test_without_a_silence_stop_the_value_is_ignored():
+    assert run(AutoStop(0, 30, warn_s=resolve_warning(0, 99))) == [(30, "stop-max")]
+
+
+@pytest.mark.parametrize("before", [10, 11, 60])
+def test_an_explicit_value_not_below_the_stop_is_an_error(before):
+    with pytest.raises(ValueError, match="silence_warn_before_s.*silence_stop_s"):
+        resolve_warning(10, before)
+
+
+@pytest.mark.parametrize("before", [-1, "5", True, float("nan"), float("inf")])
+def test_a_bad_value_is_an_error(before):
+    with pytest.raises(ValueError, match="silence_warn_before_s"):
+        resolve_warning(60, before)

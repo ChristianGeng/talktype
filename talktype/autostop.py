@@ -9,11 +9,49 @@ segment above the RMS threshold that has_speech() uses.
 No pynput, X11 or sounddevice dependencies, so it can be tested on its own.
 """
 
+import math
+
 import numpy as np
 
 SPEECH_RMS = 0.01  # has_speech()'s threshold
 SEGMENT_S = 0.05
 WARN_BEFORE_S = 10  # the warning comes this long before the silence stop
+NO_WARNING = math.inf  # warn_s of a recording that gets no silence warning
+
+
+def number_or_text(text):
+    """A flag's text as a float; text that isn't one stays text, which
+    resolve_warning then rejects with a message naming the key."""
+    try:
+        return float(text)
+    except ValueError:
+        return text
+
+
+def resolve_warning(silence_stop_s, before_s):
+    """The seconds of silence until the warning, from recording.silence_warn_before_s.
+
+    None (unset) gives None, which AutoStop reads as WARN_BEFORE_S before the
+    stop, none for a stop that short. 0 gives NO_WARNING. Without a silence
+    stop the value is ignored. An explicit value must be a number >= 0 and
+    less than the stop, else ValueError.
+    """
+    if before_s is None:
+        return None
+    if (isinstance(before_s, bool) or not isinstance(before_s, (int, float))
+            or not math.isfinite(before_s) or before_s < 0):
+        raise ValueError(
+            "recording.silence_warn_before_s must be a number of seconds >= 0 "
+            f"(0: no warning), got {before_s!r}")
+    if not silence_stop_s:
+        return None
+    if before_s == 0:
+        return NO_WARNING
+    if before_s >= silence_stop_s:
+        raise ValueError(
+            f"recording.silence_warn_before_s ({before_s:g}) must be less than "
+            f"recording.silence_stop_s ({silence_stop_s:g}), or 0 for no warning")
+    return silence_stop_s - before_s
 
 
 MIN_SPEECH_S = 0.5  # transcribe() skips shorter recordings
@@ -174,7 +212,8 @@ class AutoStop:
     silence_stop_s: seconds without speech until the stop (0: never).
     max_s:          longest recording in seconds (0: no limit).
     warn_s:         seconds of silence until the warning; by default
-                    WARN_BEFORE_S before the stop, none for a stop that short.
+                    WARN_BEFORE_S before the stop, none for a stop that short;
+                    NO_WARNING: none (see resolve_warning).
 
     heard(now) marks speech; check(now, held) answers None, "warn",
     "stop-silence" or "stop-max". The warning comes once per stretch of
