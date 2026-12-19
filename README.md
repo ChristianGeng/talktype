@@ -780,7 +780,9 @@ Balances
   profile's engines count together, so `mixed/nemotron-openai` shows
   Nemotron's free minutes and OpenAI's cost on one line (a stream and its
   final pass are two uses of the audio, as in the provider view). Records
-  from before this was recorded show as `unknown`. The balances and the
+  from before this was recorded show as `.unknown`, and a profile file
+  outside `profiles/` (`--profile PATH`) as `.external`: no profile name
+  starts with a dot, so neither can clash with a profile of yours. The balances and the
   unused-providers line stay by provider.
 - **Not counted:** dictations from before this feature (the file starts
   with the first dictation after the update), and API requests that

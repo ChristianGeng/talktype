@@ -90,7 +90,7 @@ def test_a_record_names_the_profile_and_none_without_one():
 
 
 @pytest.mark.parametrize(
-    "name", ["/etc/passwd", "../x", "a/../b", "", "  ", "a\nb", "x" * 500, 5, None]
+    "name", ["/etc/passwd", "../x", "a/../b", "", "a\nb", 5, None]
 )
 def test_a_profile_that_is_no_name_below_the_profiles_directory_is_none(name):
     line = usage.record(
@@ -127,6 +127,26 @@ def test_the_default_summary_is_by_provider():
     assert usage.summary([rec()], TODAY)["by"] == "provider"
 
 
+def test_a_profile_named_unknown_is_not_the_old_records():
+    records = [
+        rec("deepgram", seconds=60, usd=0.0058),  # before profiles were recorded
+        rec("deepgram", seconds=300, usd=0.0058, profile="unknown"),
+    ]
+    day = usage.summary(records, TODAY, by="profile")["days"]["2026-12-09"]
+    assert day["unknown"]["minutes"] == pytest.approx(5.0)
+    assert day[usage.UNKNOWN_PROFILE]["minutes"] == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("name", ["work/meeting ", " lead", "x" * 150, "a b"])
+def test_a_selectable_profile_name_is_kept_whole(name):
+    assert usage.profile_name(name) == name
+
+
+@pytest.mark.parametrize("name", ["", None, "/etc/x", "a/../b", "a\nb", "a\x07"])
+def test_a_name_no_profile_has_is_none(name):
+    assert usage.profile_name(name) == usage.NO_PROFILE
+
+
 def test_by_profile_adds_a_profiles_engines_up_and_old_records_are_unknown():
     records = [
         local_rec("nemotron", 120, profile="mixed/nemotron-openai"),
@@ -143,7 +163,7 @@ def test_by_profile_adds_a_profiles_engines_up_and_old_records_are_unknown():
     assert mixed["usd"] == pytest.approx(0.003)
     assert day["local/nemotron"]["usd"] == 0
     assert day["none"]["minutes"] == pytest.approx(1.0)
-    assert day["unknown"]["minutes"] == pytest.approx(2.0)
+    assert day[usage.UNKNOWN_PROFILE]["minutes"] == pytest.approx(2.0)
     month = data["months"]["2026-12"]["mixed/nemotron-openai"]
     assert month["minutes"] == pytest.approx(3.0)
     assert data["by"] == "profile"

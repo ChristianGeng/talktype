@@ -42,7 +42,7 @@ def quiet(monkeypatch):
 def test_a_cloud_stream_counts_the_seconds_it_sent(
     realtime_api, usage_file_of_the_test, monkeypatch
 ):  # noqa: F811
-    monkeypatch.setattr(t, "active_profile", None)
+    monkeypatch.setattr(t, "usage_profile", None)
     realtime_api.env.config.stream_engine = "openai-realtime"
     realtime_api.env.config.language = None
     session = t.RealtimeSession()
@@ -76,7 +76,7 @@ def test_a_cloud_stream_counts_the_seconds_it_sent(
 def test_the_active_profile_is_in_the_record(
     realtime_api, usage_file_of_the_test, monkeypatch
 ):  # noqa: F811
-    monkeypatch.setattr(t, "active_profile", "mixed/nemotron-openai")
+    monkeypatch.setattr(t, "usage_profile", "mixed/nemotron-openai")
     realtime_api.env.config.stream_engine = "openai-realtime"
     session = t.RealtimeSession()
     add_audio(0.1)

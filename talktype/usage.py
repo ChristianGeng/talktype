@@ -108,8 +108,10 @@ def price(
 
 
 NO_PROFILE = "none"  # recorded when no profile was active
-UNKNOWN_PROFILE = "unknown"  # shown for records made before profiles were recorded
-PROFILE_MAX = 100
+# The two names below start with a dot, which `profile_cli.part` refuses, so
+# no profile can be called either.
+UNKNOWN_PROFILE = ".unknown"  # records made before profiles were recorded
+EXTERNAL_PROFILE = ".external"  # a profile file outside profiles/ (--profile)
 
 
 def profile_name(name) -> str:
@@ -117,12 +119,12 @@ def profile_name(name) -> str:
     it (`local/nemotron`), else `none`. Never a path outside the profiles
     directory (absolute, or with `..`), never text with control
     characters."""
-    if not isinstance(name, str) or not name.strip() or len(name) > PROFILE_MAX:
+    if not isinstance(name, str) or not name:
         return NO_PROFILE
     parts = name.replace("\\", "/").split("/")
     if name.startswith(("/", "\\")) or ".." in parts:
         return NO_PROFILE
-    if not name.isprintable() or name != name.strip():
+    if not name.isprintable():
         return NO_PROFILE
     return name
 
@@ -272,7 +274,7 @@ def line_name(entry: dict) -> str:
 
 
 def profile_of(entry: dict) -> str:
-    """The profile a record was made under; `unknown` for an old record or
+    """The profile a record was made under; `.unknown` for an old record or
     one whose profile is no text."""
     name = entry.get("profile")
     return name if isinstance(name, str) and name else UNKNOWN_PROFILE
