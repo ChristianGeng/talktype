@@ -234,6 +234,7 @@ async def transcribe(
     language: str = Form(None),
     model: str = Form(None),
     prompt: str = Form(None),
+    task: str = Form(None),
 ):
     """
     Transcribe an audio file.
@@ -242,6 +243,8 @@ async def transcribe(
     - **language**: Language code (e.g., "en", "es"). Auto-detect if not specified.
     - **model**: Model to use. Uses default if not specified.
     - **prompt**: Whisper's initial_prompt (TalkType's text.prompt, #192).
+    - **task**: `transcribe` (default) or `translate`: the text in English,
+      whatever language is spoken (TalkType's transcription.translate, #262).
 
     Returns:
     - **text**: Transcribed text
@@ -252,6 +255,9 @@ async def transcribe(
     """
     request_start = time.perf_counter()
     m = model or config.model
+    task = (task or "transcribe").strip().lower()
+    if task not in ("transcribe", "translate"):
+        raise HTTPException(400, "task must be transcribe or translate")
 
     logger.info(f"Transcription request | model={m} language={language or 'auto'}")
 
@@ -293,6 +299,7 @@ async def transcribe(
                 segments, info = whisper.transcribe(
                     tmp.name,
                     language=language,
+                    task=task,
                     initial_prompt=prompt or None,
                     vad_filter=True,
                     vad_parameters={
@@ -302,7 +309,7 @@ async def transcribe(
                 )
             else:
                 segments, info = whisper.transcribe(
-                    tmp.name, language=language, initial_prompt=prompt or None
+                    tmp.name, language=language, task=task, initial_prompt=prompt or None
                 )
 
             segments_list = [{"start": s.start, "end": s.end, "text": s.text} for s in segments]

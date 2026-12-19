@@ -54,6 +54,7 @@ from talktype import credit
 from talktype import deepgram
 from talktype import elevenlabs
 from talktype import soniox
+from talktype import translate
 from talktype import assemblyai
 from talktype import emacssocket
 from talktype import emacstext
@@ -632,6 +633,14 @@ Examples:
         help="Type words while you are still speaking (mode local; see --stream-engine)"
     )
     parser.add_argument(
+        "--translate",
+        action=argparse.BooleanOptionalAction,
+        default=trans.get("translate", False),
+        help="Write English whatever language is spoken (Whisper only: local, the "
+             "Whisper server, OpenAI's API with whisper-1); --language stays the "
+             "spoken language; turns streaming off (default: off)"
+    )
+    parser.add_argument(
         "--cpu-threads",
         type=int,
         default=trans.get("cpu_threads", min(8, os.cpu_count() or 4)),
@@ -1166,6 +1175,8 @@ Examples:
         )
     if not isinstance(args.log_dictated_text, bool):
         parser.error(f"log.dictated_text must be true or false, got {args.log_dictated_text!r}")
+    if not isinstance(args.translate, bool):
+        parser.error(f"transcription.translate must be true or false, got {args.translate!r}")
     if not isinstance(args.numbers, bool):
         parser.error(f"text.numbers must be true or false, got {args.numbers!r}")
     if not isinstance(args.hotwords, bool):
@@ -2454,11 +2465,11 @@ def transcribe_api_or_local(
 
 def transcribe_locally(audio: np.ndarray, engine: str) -> str:
     """The whole recording through the local `engine` (Nemotron or Whisper)."""
-    if engine == "nemotron":
+    if engine == "nemotron" and not translating():  # Nemotron can't translate
         return nemotron.transcribe(nemotron_engine, audio, config.language)
     segments, _ = whisper_model.transcribe(
         audio.astype(np.float32), language=whisper_language(), hotwords=hotwords,
-        initial_prompt=whisper_prompt(),
+        initial_prompt=whisper_prompt(), **whisper_task(),
     )
     return " ".join(seg.text for seg in segments).strip()
 
@@ -2532,10 +2543,16 @@ def transcribe_api(wav_buffer: io.BytesIO, kind: str = "final") -> str:
         data = apiprompt.form(
             url, config.api_model, config.language, api_vocabulary_terms(), api_prompt()
         )
+        if translating():
+            # /audio/translations takes no language (#262)
+            url = translate.translations_url(url)
+            data.pop("language", None)
     else:
         # Custom API format (e.g., local faster-whisper server)
         files = {"file": ("audio.wav", wav_buffer, "audio/wav")}
         data = {"language": config.language}
+        if translating():
+            data["task"] = translate.TASK
         if whisper_prompt():  # whisper_server.py's initial_prompt (#192)
             data["prompt"] = whisper_prompt()
 
@@ -2998,6 +3015,47 @@ def whisper_language() -> str | None:
     return languages.whisper_code(config.language)
 
 
+def translating() -> bool:
+    """transcription.translate (#262): the text written is English."""
+    return getattr(config, "translate", False) is True
+
+
+def whisper_task() -> dict:
+    """faster-whisper's `task`, for every call, when translating."""
+    return {"task": translate.TASK} if translating() else {}
+
+
+def numbers_language(language: str | None, translate_on: bool) -> str | None:
+    """The language numbers are written in: English for a translation,
+    whatever is spoken."""
+    return "en" if translate_on else language
+
+
+def translate_without_streaming() -> bool:
+    """With translate no streaming: a stream engine can't translate (and
+    Whisper's passes would type unchecked translations), so the final pass
+    does it. True if streaming was on."""
+    if translating() and config.stream:
+        config.stream = False
+        return True
+    return False
+
+
+def translate_entry() -> capabilities.Capability:
+    """The entry that writes the text of a translating start."""
+    if config.api or config.final_engine == "api":
+        return capabilities.for_api(api_endpoint())
+    return capabilities.ENTRIES[config.final_engine or "whisper"]
+
+
+def translate_problem() -> str | None:
+    """The start-up error when translate is set and the engine that writes
+    can't translate; None otherwise."""
+    if not translating():
+        return None
+    return translate.problem(translate_entry(), getattr(config, "api_model", None))
+
+
 class Transcript(NamedTuple):
     """transcribe()'s text, and whether a hosted provider answered it
     (not Whisper: local, a Whisper server, or after an API failure)."""
@@ -3092,7 +3150,7 @@ def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = Non
         audio_for_whisper = tail.astype(np.float32)
         segments, _ = whisper_model.transcribe(
             audio_for_whisper, language=whisper_language() or language, hotwords=hotwords,
-            initial_prompt=whisper_prompt(),
+            initial_prompt=whisper_prompt(), **whisper_task(),
         )
         text = " ".join(seg.text for seg in segments).strip()
 
@@ -4241,6 +4299,7 @@ def transcribe_partial(audio: np.ndarray) -> tuple[list[str], list[float] | None
     segments, info = whisper_model.transcribe(
         audio.astype(np.float32), language=whisper_language(), beam_size=1, word_timestamps=True,
         hotwords=hotwords,  # no initial_prompt: a pass is typed unchecked (#192)
+        **whisper_task(),
     )
     if not config.language:
         stream_language = info.language
@@ -6944,6 +7003,8 @@ def print_banner(engine_warning: str | None = None):
             print(f"Retry and recordings the stream wrote nothing for: {where}")
         else:
             print(f"Final pass and retry: {where}")
+    if translating():
+        print(translate.line(translate_entry()))
     if not verbatim():
         print(verbatim_line())
     if api_prompt():
@@ -7093,13 +7154,20 @@ def main():
     if config.stream and config.api:
         print("Streaming needs the local model; ignoring --stream with --api.")
         config.stream = False
+    stream_was_on = translate_without_streaming()
     engine_warning = resolve_engines()
+    if problem := translate_problem():
+        sys.exit(problem)
     history = TranscriptionHistory(max_entries=config.history_limit)
     replacer = build_replacer(config)
-    numbers = numerals.Numerals(config.language, config.numbers)
+    numbers = numerals.Numerals(
+        numbers_language(config.language, translating()), config.numbers
+    )
     api_key = apikey.ApiKey(config.api_key_env, config.api_key_command)
 
     print_banner(engine_warning)
+    if stream_was_on:
+        print("Streaming is off with translate: the final pass translates.")
     # A low provider balance is warned about once the network answers (#138).
     usage.warn_at_start(getattr(config, "usage", {}), lambda line: print(f"Warning: {line}", flush=True))
     check_dependencies()

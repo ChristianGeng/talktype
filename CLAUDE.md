@@ -277,6 +277,17 @@ loads neither pynput, sounddevice nor X11
   `whisper_code` is a code as faster-whisper takes it (`en` for `en-GB`;
   None for `multi`, Deepgram's and Speechmatics' detection, #205),
   used by `whisper_language()` in the app and by `whisper_server.py`.
+- **`talktype/translate.py`** — [translate to English](README.md#translate-to-english)
+  (#262, `transcription.translate` / `--translate`): `can` / `problem`
+  (by `capabilities.Capability.translates`: Whisper, `server-api`,
+  `openai-api` only with `whisper-1`), `translations_url` (the OpenAI form's
+  `/audio/translations`, which takes no language), `line`. In
+  `talktype/app.py` `translate_without_streaming()` turns streaming off
+  before `resolve_engines()`, `translate_problem()` is the start-up config
+  error, `whisper_task()` adds `task="translate"` to every
+  `whisper_model.transcribe` call, `transcribe_api` sends the `task` form
+  field to a Whisper server (`whisper_server.py` passes it on), and numbers
+  use `en` (`numbers_language`). `tests/test_translate.py`.
 - **`talktype/engines.py`** — which engines run (`choose`): a configured
   `stream_engine` or `final_engine` whose extra is missing falls back to
   an installed one (stream: nemotron, else parakeet, else whisper; final:

@@ -1,0 +1,264 @@
+"""Translate speech to English (#262): `transcription.translate`."""
+
+import argparse
+import io
+import os
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from talktype import capabilities, comparison, translate
+
+if not os.environ.get("DISPLAY"):
+    pytest.skip(
+        "talktype imports pynput, which needs an X display", allow_module_level=True
+    )
+
+import talktype.app as t  # noqa: E402
+
+OPENAI = "https://api.openai.com/v1/audio/transcriptions"
+GROQ = "https://api.groq.com/openai/v1/audio/transcriptions"
+SERVER = "http://localhost:8002/transcribe"
+
+
+# -- capabilities and the pure module ---------------------------------------
+
+
+def test_only_whisper_engines_translate():
+    names = {name for name, e in capabilities.ENTRIES.items() if e.translates}
+    assert names == {"whisper", "openai-api", "server-api"}
+
+
+def test_the_openai_api_translates_with_whisper_1_only():
+    entry = capabilities.ENTRIES["openai-api"]
+    assert translate.can(entry, None)
+    assert translate.can(entry, "whisper-1")
+    assert not translate.can(entry, "gpt-4o-transcribe")
+
+
+def test_problem_names_the_engines_that_can():
+    message = translate.problem(capabilities.ENTRIES["parakeet"])
+    assert "Parakeet" in message and "Whisper" in message and "whisper-1" in message
+    assert translate.problem(capabilities.ENTRIES["whisper"]) is None
+    other = translate.problem(capabilities.ENTRIES["openai-api"], "gpt-4o-transcribe")
+    assert "gpt-4o-transcribe" in other
+
+
+def test_translations_url():
+    assert translate.translations_url(OPENAI) == "https://api.openai.com/v1/audio/translations"
+    assert translate.translations_url(SERVER) == SERVER
+
+
+def test_the_line():
+    assert translate.line(capabilities.ENTRIES["whisper"]) == "Translate: to English (Whisper)"
+
+
+def test_the_comparison_table_has_the_column():
+    assert "`translate`" in comparison.COLUMNS
+    rows = {r[0]: r[comparison.COLUMNS.index("`translate`")] for r in map(
+        comparison.row, capabilities.ENTRIES.values())}
+    assert rows["Whisper"] == "yes" and rows["Parakeet"] == "no"
+    assert rows["Deepgram API"] == "no"
+
+
+# -- the config -------------------------------------------------------------
+
+
+def parse(monkeypatch, file_config, argv=()):
+    monkeypatch.setattr(t, "load_config_file", lambda: file_config)
+    monkeypatch.setattr(sys, "argv", ["talktype", *argv])
+    return t.parse_args()
+
+
+def test_translate_is_off_by_default(monkeypatch):
+    assert parse(monkeypatch, {}).translate is False
+
+
+def test_translate_comes_from_the_config_and_the_flag(monkeypatch):
+    assert parse(monkeypatch, {"transcription": {"translate": True}}).translate is True
+    assert parse(monkeypatch, {}, ["--translate"]).translate is True
+    assert parse(
+        monkeypatch, {"transcription": {"translate": True}}, ["--no-translate"]
+    ).translate is False
+
+
+def test_translate_must_be_true_or_false(monkeypatch, capsys):
+    with pytest.raises(SystemExit):
+        parse(monkeypatch, {"transcription": {"translate": "yes"}})
+    assert "transcription.translate must be true or false" in capsys.readouterr().err
+
+
+def started(monkeypatch, **kw):
+    values = dict(
+        translate=True, stream=False, api=None, api_url=None, api_model=None,
+        final_engine="whisper", stream_engine="whisper", language=None,
+    )
+    values.update(kw)
+    monkeypatch.setattr(t, "config", argparse.Namespace(**values), raising=False)
+    return t.config
+
+
+def test_streaming_is_off_with_translate(monkeypatch):
+    config = started(monkeypatch, stream=True)
+    assert t.translate_without_streaming() is True
+    assert config.stream is False
+
+
+def test_streaming_stays_without_translate(monkeypatch):
+    config = started(monkeypatch, stream=True, translate=False)
+    assert t.translate_without_streaming() is False
+    assert config.stream is True
+
+
+@pytest.mark.parametrize("engine", ["parakeet", "nemotron"])
+def test_an_engine_that_cannot_translate_is_a_config_error(monkeypatch, engine):
+    started(monkeypatch, final_engine=engine)
+    assert "can't translate" in t.translate_problem()
+
+
+def test_whisper_can(monkeypatch):
+    started(monkeypatch)
+    assert t.translate_problem() is None
+
+
+def test_a_provider_that_cannot_is_a_config_error(monkeypatch):
+    started(monkeypatch, final_engine="api", api_url="https://api.deepgram.com/v1/listen")
+    assert "Deepgram" in t.translate_problem()
+    started(monkeypatch, api="https://api.deepgram.com/v1/listen", final_engine="whisper")
+    assert "Deepgram" in t.translate_problem()
+
+
+def test_openai_with_another_model_is_a_config_error(monkeypatch):
+    started(monkeypatch, final_engine="api", api_url=OPENAI, api_model="gpt-4o-transcribe")
+    assert "gpt-4o-transcribe" in t.translate_problem()
+    started(monkeypatch, final_engine="api", api_url=OPENAI, api_model="whisper-1")
+    assert t.translate_problem() is None
+
+
+def test_no_problem_without_translate(monkeypatch):
+    started(monkeypatch, translate=False, final_engine="parakeet")
+    assert t.translate_problem() is None
+
+
+# -- faster-whisper ---------------------------------------------------------
+
+
+class RecordingWhisper:
+    def __init__(self):
+        self.calls = []
+
+    def transcribe(self, audio, **kw):
+        self.calls.append(kw)
+        words = [argparse.Namespace(word=" hello", start=0.0)]
+        return [argparse.Namespace(text=" hello", words=words)], argparse.Namespace(
+            language="de"
+        )
+
+
+def speech(seconds=1.0):
+    return np.full(int(t.SAMPLE_RATE * seconds), 0.1, np.float32)
+
+
+@pytest.fixture
+def whisper(monkeypatch):
+    model = RecordingWhisper()
+    monkeypatch.setattr(t, "whisper_model", model)
+    monkeypatch.setattr(t, "hotwords", None)
+    monkeypatch.setattr(t, "history", None)
+    return model
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_the_final_pass_translates_only_when_asked(whisper, monkeypatch, on):
+    started(monkeypatch, translate=on, language="de")
+    t.transcribe(speech())
+    call = whisper.calls[-1]
+    assert call.get("task") == ("translate" if on else None)
+    assert call["language"] == "de"  # the spoken language, still a hint
+
+
+def test_transcribing_locally_translates(whisper, monkeypatch):
+    started(monkeypatch)
+    t.transcribe_locally(speech(), "whisper")
+    assert whisper.calls[-1]["task"] == "translate"
+
+
+def test_the_retry_translates(whisper, monkeypatch):
+    # The retry key goes through transcribe(): one place sets the task.
+    source = Path(t.__file__).read_text(encoding="utf-8")
+    assert source.count("**whisper_task()") >= 3
+
+
+def test_nemotron_does_not_take_over_a_translation(whisper, monkeypatch):
+    started(monkeypatch)
+    t.transcribe_locally(speech(), "nemotron")  # Whisper answers, not Nemotron
+    assert whisper.calls[-1]["task"] == "translate"
+
+
+# -- the API ----------------------------------------------------------------
+
+
+class Response:
+    status_code = 200
+
+    def json(self):
+        return {"text": "hello"}
+
+
+@pytest.fixture
+def posted(monkeypatch):
+    sent = {}
+
+    def post(url, files, data, timeout, auth=None):
+        sent.update(url=url, data=data)
+        return Response()
+
+    monkeypatch.setattr(t.requests, "post", post)
+    monkeypatch.setattr(t, "api_key", t.apikey.ApiKey(None, None))
+    return sent
+
+
+def test_openai_gets_the_translations_endpoint(posted, monkeypatch):
+    started(monkeypatch, final_engine="api", api_url=OPENAI, language="de")
+    assert t.transcribe_api(io.BytesIO(b"RIFF")) == "hello"
+    assert posted["url"] == "https://api.openai.com/v1/audio/translations"
+    assert posted["data"]["model"] == "whisper-1"
+    assert "language" not in posted["data"]  # the endpoint takes none
+
+
+def test_openai_without_translate_keeps_the_transcriptions_endpoint(posted, monkeypatch):
+    started(monkeypatch, translate=False, final_engine="api", api_url=OPENAI, language="de")
+    t.transcribe_api(io.BytesIO(b"RIFF"))
+    assert posted["url"] == OPENAI
+    assert posted["data"]["language"] == "de"
+
+
+def test_the_whisper_server_gets_the_task(posted, monkeypatch):
+    started(monkeypatch, final_engine="api", api_url=SERVER, language="de")
+    t.transcribe_api(io.BytesIO(b"RIFF"))
+    assert posted["url"] == SERVER
+    assert posted["data"]["task"] == "translate"
+    assert posted["data"]["language"] == "de"
+
+
+def test_the_server_gets_no_task_without_translate(posted, monkeypatch):
+    started(monkeypatch, translate=False, final_engine="api", api_url=SERVER)
+    t.transcribe_api(io.BytesIO(b"RIFF"))
+    assert "task" not in posted["data"]
+
+
+def test_the_whisper_server_passes_the_task_to_whisper():
+    source = (Path(t.__file__).parent / "whisper_server.py").read_text(encoding="utf-8")
+    assert "task: str = Form(None)" in source
+    assert source.count("task=task") == 2  # with and without VAD
+
+
+# -- numbers and replacements run on the English output ---------------------
+
+
+def test_numbers_use_english_with_translate():
+    assert t.numbers_language("de", True) == "en"
+    assert t.numbers_language("de", False) == "de"
+    assert t.numbers_language(None, True) == "en"
