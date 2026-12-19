@@ -467,3 +467,12 @@ def test_a_key_the_profile_names_still_approves(linked, monkeypatch):
         encoding="utf-8",
     )
     assert t.fallback_start_problem("local/nemotron") is None
+
+
+def test_an_unused_malformed_api_url_does_not_refuse_a_local_fallback(linked, monkeypatch):
+    monkeypatch.setattr(t.engines, "installed", lambda extra: True)
+    (linked.directory / "profiles" / "local" / "nemotron.yaml").write_text(
+        "transcription:\n  final_engine: whisper\n  api_url: http://[::1:8002/transcribe\n",
+        encoding="utf-8",
+    )
+    assert t.fallback_start_problem("local/nemotron") is None  # start-up never parses it

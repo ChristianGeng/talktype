@@ -2210,9 +2210,9 @@ def _start_problem(name: str) -> str | None:
     url = trans.get("api_url")
     if cli_values.get("api"):  # as parse_args: --api, or mode: api's api_url
         return None
-    if isinstance(url, str) and url.strip():
+    if (trans.get("mode") == "api" or final_engine == "api") and isinstance(url, str) and url.strip():
         try:
-            urllib.parse.urlsplit(url)  # as start-up: an unmatched IPv6 bracket raises (#251)
+            urllib.parse.urlsplit(url)  # as start-up, which parses only a used endpoint (#251)
         except ValueError:
             return "transcription.api_url is not a valid URL"
     if trans.get("mode") == "api" and isinstance(url, str) and url.strip():
