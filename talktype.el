@@ -92,9 +92,92 @@
   :group 'talktype)
 
 (defface talktype-tentative
-  '((t :inherit shadow))
-  "Face of the tail: words of the open dictation that are not settled yet."
+  '((t :inherit shadow :slant italic))
+  "Face of the tail: words of the open dictation that are not settled yet.
+Where the theme lets the colour be computed, TalkType gives it a
+foreground between the `default' face's foreground and background
+\(`talktype-tail-blend'), since some themes make `shadow' nearly the
+background.  It is recomputed on theme changes.  To use your own look,
+customize this face (`M-x customize-face', `custom-set-faces' or
+`set-face-attribute' on it, or define it in your theme): TalkType then
+leaves it alone.  Without a computable colour (a text terminal) it
+stays `shadow' in italics."
   :group 'talktype)
+
+(defcustom talktype-tail-blend 0.5
+  "Share of the default face's foreground in the tail's colour.
+A number from 0 to 1: 0 is the background (invisible), 1 the foreground
+of the text itself.  Used for `talktype-tentative' unless that face is
+customized or themed."
+  :type 'number
+  :group 'talktype)
+
+(defvar talktype--tail-applied nil
+  "The spec `talktype--tail-update' last gave `talktype-tentative'.")
+
+(defun talktype--tail-color (foreground background blend)
+  "The colour BLEND of the way from BACKGROUND to FOREGROUND, as #RRGGBB.
+BLEND is a number, clamped to 0..1.  Nil if a colour or BLEND is
+unusable, such as \"unspecified-fg\" on a text terminal."
+  (let ((fg (talktype--color-rgb foreground))
+        (bg (talktype--color-rgb background)))
+    (when (and fg bg (numberp blend))
+      (let ((share (max 0.0 (min 1.0 (float blend)))))
+        (apply #'format "#%02x%02x%02x"
+               (cl-mapcar (lambda (f b)
+                            (round (* 255 (+ b (* share (- f b))))))
+                          fg bg))))))
+
+(defun talktype--tail-customized-p ()
+  "Non-nil if `talktype-tentative' is the user's or a theme's, not ours."
+  (or (get 'talktype-tentative 'theme-face)
+      (let ((override (get 'talktype-tentative 'face-override-spec)))
+        (and override (not (equal override talktype--tail-applied))))
+      ;; `set-face-attribute': a colour that is neither unset nor ours.
+      (let ((colour (ignore-errors
+                      (face-attribute 'talktype-tentative :foreground nil)))
+            (ours (and talktype--tail-applied
+                       (plist-get (cdar talktype--tail-applied)
+                                  :foreground))))
+        (and (stringp colour)
+             (not (string-prefix-p "unspecified" colour))
+             (not (equal colour ours))))))
+
+(defun talktype--tail-update ()
+  "Give `talktype-tentative' its colour from the current theme.
+The blend of `talktype-tail-blend' between the `default' face's
+foreground and background, in italics; without a computable colour,
+`shadow' in italics.  A face the user or a theme customized is left
+alone."
+  (if (talktype--tail-customized-p)
+      ;; A theme took the face over after we coloured it: stop overriding.
+      (when (and talktype--tail-applied
+                 (get 'talktype-tentative 'theme-face)
+                 (equal (get 'talktype-tentative 'face-override-spec)
+                        talktype--tail-applied))
+        (face-spec-set 'talktype-tentative nil 'face-override-spec)
+        (setq talktype--tail-applied nil))
+    (let* ((colour (talktype--tail-color
+                    (face-attribute 'default :foreground nil)
+                    (face-attribute 'default :background nil)
+                    talktype-tail-blend))
+           (spec (if colour
+                     `((t :foreground ,colour :slant italic))
+                   '((t :inherit shadow :slant italic)))))
+      (face-spec-set 'talktype-tentative spec 'face-override-spec)
+      (setq talktype--tail-applied spec))))
+
+(defun talktype--tail-theme-changed (&rest _theme)
+  "Recompute the tail's colour after a theme change."
+  (ignore-errors (talktype--tail-update)))
+
+(defun talktype--tail-hooks (on)
+  "Add (ON non-nil) or remove the theme hooks of `talktype--tail-update'."
+  (dolist (hook '(enable-theme-functions disable-theme-functions))
+    (when (boundp hook)
+      (if on
+          (add-hook hook #'talktype--tail-theme-changed)
+        (remove-hook hook #'talktype--tail-theme-changed)))))
 
 (defface talktype-recording
   '((t :foreground "red" :weight bold))
@@ -310,6 +393,8 @@ A dictation still open is closed first."
         (activate-change-group talktype--change-group)
         (setq talktype--tick (buffer-chars-modified-tick))))
     (talktype--mode-line-show))
+  (ignore-errors (talktype--tail-update))
+  (talktype--tail-hooks t)
   t)
 
 ;;;###autoload
@@ -381,6 +466,7 @@ those edits along, so the dictation's steps stay separate."
   ;; the tail's removal is part of the dictation's undo step.  Closing
   ;; must not fail on it.
   (ignore-errors (talktype--drop-tail))
+  (talktype--tail-hooks nil)
   (let* ((overlay talktype--overlay)
          (group talktype--change-group)
          (buffer (and group (caar group)))
@@ -1843,6 +1929,8 @@ need this mode: TalkType's emacsclient calls work with it off."
        (talktype--status-stop)
        (setq talktype-mode nil)
        (signal (car err) (cdr err))))))
+
+(ignore-errors (talktype--tail-update))
 
 (provide 'talktype)
 ;;; talktype.el ends here
