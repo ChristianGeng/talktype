@@ -43,6 +43,7 @@ import yaml
 from talktype import apikey, balance, capabilities, profiles
 from talktype import language as languages
 from talktype import providers as provider_settings
+from talktype import usage_compare
 
 FILE_NAME = "usage.jsonl"
 KINDS = ("stream", "final", "retry")
@@ -442,6 +443,19 @@ def query(
     """`name`'s balance; BalanceError if it can't be read (no key in the message).
     `refresh` makes Deepgram list its projects again instead of trusting
     the cached list."""
+    return _ask(name, checked, queries[name], timeout, refresh=refresh)
+
+
+def _ask(
+    name: str,
+    checked: Mapping,
+    call: Callable,
+    timeout: float,
+    *args,
+    refresh: bool = False,
+):
+    """Read `name`'s key and call `call(secret, *args, **options)`; a
+    BalanceError without the key in it."""
     key = key_for(name, checked)
     if key is None:
         command_key, env_key = KEY_SETTINGS[name]
@@ -461,7 +475,7 @@ def query(
     if name == "deepgram" and refresh:
         kwargs["refresh"] = True
     try:
-        return queries[name](secret, **kwargs)
+        return call(secret, *args, **kwargs)
     except balance.BalanceError as e:
         message = str(e)
         if len(secret) >= 8:  # a short one would garble the words, not hide a key
@@ -663,6 +677,51 @@ def balances(
     return shown
 
 
+def compare(
+    checked: Mapping,
+    used: Iterable[str],
+    records: Iterable[dict],
+    first: dt.date,
+    last: dt.date,
+    queries: Mapping[str, Callable] | None = None,
+    timeout: float = balance.TIMEOUT_S,
+) -> list[str]:
+    """The providers' own usage per day beside TalkType's records (#227),
+    as lines: for each provider with a key, asked in parallel; for a used
+    provider without one, where to set it; for a used one without a usage
+    API, that. Sorted by provider; no key in any line."""
+    queries = usage_compare.QUERIES if queries is None else queries
+    used = set(used) - {"local"}
+    records = list(records)
+    asked = [name for name in queries if key_for(name, checked) is not None]
+
+    def one(name: str) -> list[str]:
+        label = usage_compare.LABELS[name]
+        try:
+            billed = _ask(name, checked, queries[name], timeout, first, last)
+        except balance.BalanceError as e:
+            return [f"{label}: not read: {e}"]
+        except Exception as e:  # a bug: one line, not a traceback mid-report
+            return [f"{label}: not read: {type(e).__name__}"]
+        mine = usage_compare.own(records, name, first, last)
+        # Records name no project: with one chosen, no match can be claimed.
+        scoped = name == "deepgram" and bool(checked.get("deepgram_project"))
+        return usage_compare.lines(label, billed, mine, first, last, scoped)
+
+    found: dict[str, list[str]] = {}
+    if asked:
+        for name, lines in _in_parallel(asked, one).items():
+            found[usage_compare.LABELS[name]] = lines
+    for name in sorted(used):
+        label = usage_compare.LABELS.get(name, name.capitalize())
+        if name in queries and name not in asked:
+            command_key = KEY_SETTINGS[name][0]
+            found[label] = [f"{label}: set {SECTION}.{command_key} to compare"]
+        elif name in usage_compare.NO_API:
+            found[label] = [f"{label}: {usage_compare.NO_API[name]}"]
+    return [line for label in sorted(found) for line in found[label]]
+
+
 def low_balances(
     checked: Mapping,
     queries: Mapping[str, Callable] = balance.QUERIES,
@@ -855,6 +914,12 @@ def parser() -> argparse.ArgumentParser:
         help="ask the providers even for balances cached less than "
         f"usage.balance_cache_s ({DEFAULT_CACHE_S}) seconds ago",
     )
+    p.add_argument(
+        "--compare",
+        action="store_true",
+        help="also ask the providers that report usage (Soniox, Deepgram) for "
+        "theirs per day and show it beside TalkType's records",
+    )
     p.add_argument("--json", action="store_true", help="print JSON")
     p.add_argument(
         "--profile",
@@ -878,8 +943,9 @@ def main(argv=None, today: dt.date | None = None, queries=balance.QUERIES) -> in
         return 1
     data = summary(records, today or dt.date.today(), args.days)
     shown = None
+    compared = None
     problem = None
-    if not args.no_balance:
+    if not args.no_balance or args.compare:
         try:
             config = load_config(profile=args.profile)
             checked = settings(config)
@@ -887,9 +953,17 @@ def main(argv=None, today: dt.date | None = None, queries=balance.QUERIES) -> in
             problem = f"config: {e}"
         else:
             used = set(data["total"]) | providers_in_use(config)
-            shown = balances(checked, used, queries, refresh=args.refresh)
+            if not args.no_balance:
+                shown = balances(checked, used, queries, refresh=args.refresh)
+            if args.compare:
+                # The providers' days are UTC, so the window ends on UTC's today.
+                today_ = today or dt.datetime.now(dt.timezone.utc).date()
+                first = today_ - dt.timedelta(days=args.days - 1)
+                compared = compare(checked, used, records, first, today_)
     unused = unused_providers(data, shown)
     if args.json:
+        if compared is not None:
+            data["compare"] = compared
         data["balances"] = None if shown is None else dict(shown)
         data["unused"] = unused
         if problem:
@@ -897,6 +971,10 @@ def main(argv=None, today: dt.date | None = None, queries=balance.QUERIES) -> in
         print(json.dumps(data))
     else:
         print(render(data, shown, args.days))
+        if compared is not None:
+            print("\nCompared with the providers' own figures (UTC days)")
+            for line in compared or ["  none: no provider used here reports usage"]:
+                print(f"  {line}")
         if unused:
             named = "; ".join(f"{p} ({', '.join(n)})" for p, n in unused.items())
             print(f"\nNot used in this period: {named}")

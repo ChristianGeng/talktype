@@ -474,6 +474,24 @@ loads neither pynput, sounddevice nor X11
   cloud stream's `seconds_sent`, a local stream, or a local final engine.
   `tests/conftest.py` points `usage.usage_file` at a temporary file, so
   no test writes the real one.
+- **`talktype/usage_compare.py`** — `talktype-usage --compare` (#227,
+  README's [Compare with the provider](README.md#compare-with-the-provider)):
+  the providers' own usage per UTC day beside the records. `soniox`
+  (`/v1/usage/summary`, `total.cost_usd` per day, Bearer) and `deepgram`
+  (`/projects/{id}/usage/breakdown?endpoint=listen`, `hours` × 3600, a
+  key with the usage scope; a refusal says so) return `{day: Billed}` or
+  raise `BalanceError`; `own` sums a provider's records by UTC day,
+  `lines` words each day. Soniox's figure is dollars and TalkType's is
+  minutes × the recorded price (an estimate, a `cost_per_min` override may
+  be low), so a surplus is "billed above that estimate", never attributed
+  to another machine; only Deepgram's audio time says "not from this
+  machine". Records name no project, so with `deepgram_project` set no
+  match is claimed. The window ends on the UTC day. ElevenLabs, OpenAI and
+  Mistral are `NO_API`. `usage.compare` reads the keys
+  (`usage.soniox_key_*`, Deepgram's billing key and project) through
+  `_ask`, asks the providers through `_in_parallel` and never puts a key
+  into a line; `talktype-usage-compare` in `talktype.el` passes
+  `--compare` (not with the prefix argument).
 - **`talktype/streaming.py`** — which words of a growing transcript are safe to
   type (stable prefix, sentence cut, remainder) and which form the
   unsettled tail (`tail`), and where the final pass after streaming starts
