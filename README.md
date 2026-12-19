@@ -2663,6 +2663,15 @@ the functions in [`talktype.el`](talktype.el):
 - `talktype-set-tail` shows the words a Whisper or Parakeet pass heard but
   has not settled on yet, dimmed (face `talktype-tentative`) at the end of
   the region, and the next pass rewrites them; see the tail below.
+  The face is italic, in a colour halfway between the `default` face's
+  foreground and background, computed from the current theme and again
+  when you switch themes (some themes make `shadow`, the old look,
+  almost the background). `talktype-tail-blend` (default `0.5`) is the
+  share of the foreground: 1 is the text's own colour. On a text
+  terminal where no colour can be computed it stays `shadow` in italics.
+  To set your own look, customize the face (`M-x customize-face`,
+  `custom-set-faces`, `set-face-attribute`, or define it in your theme):
+  TalkType then leaves it alone.
 - `talktype-end` removes the tail and the underline and closes the region. The whole
   dictation is one undo step, unless you edited the buffer yourself
   meanwhile: then its chunks stay separate undo steps, so undoing the
