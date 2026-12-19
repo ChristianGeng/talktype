@@ -77,3 +77,12 @@ def test_the_usage_keys_are_checked_as_text():
 
     with pytest.raises(ValueError, match="must be text"):
         usage.settings({"usage": {"soniox_usage_key_command": " "}})
+
+
+def test_an_api_profile_keeps_its_key_from_soniox():
+    # api_key_* belongs to the API there, maybe another vendor's.
+    for extra in (dict(mode="api"), dict(api_url="https://api.example.com/v1")):
+        config = dict(transcription=stream(api_key_env="OTHER_VENDOR", **extra))
+        found = usage.settings(config)
+        assert "soniox_usage_key_env" not in found
+        assert "soniox_key_env" not in found

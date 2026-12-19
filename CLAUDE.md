@@ -485,11 +485,13 @@ loads neither pynput, sounddevice nor X11
   minutes × the recorded price (an estimate, a `cost_per_min` override may
   be low), so a surplus is "billed above that estimate", never attributed
   to another machine; only Deepgram's audio time says "not from this
-  machine". Records name no project, so with `deepgram_project` set no
-  match is claimed. The window ends on the UTC day. ElevenLabs, OpenAI and
+  machine". Records name no project, so a Soniox figure (one key, one
+  project) and Deepgram's with `deepgram_project` set are `scoped`: shown
+  beside the all-project estimate, no match or gap claimed. The window ends on the UTC day. ElevenLabs, OpenAI and
   Mistral are `NO_API`. `usage.compare` reads the keys
   (Soniox: `usage.soniox_usage_key_*`, a project key, else the stream's
-  `api_key_*` via `_soniox_stream_key`, never the balance's organization
+  `api_key_*` via `_soniox_stream_key`, not under `mode: api` or an
+  `api_url`, where it is the API's key; never the balance's organization
   key `soniox_key_*`; Deepgram's billing key and project) through
   `key_for(..., compare=True)` and `_ask`, asks the providers through `_in_parallel` and never puts a key
   into a line; `talktype-usage-compare` in `talktype.el` passes

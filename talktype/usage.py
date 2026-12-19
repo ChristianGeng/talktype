@@ -394,6 +394,10 @@ def _soniox_stream_key(transcription, checked: dict) -> dict:
         or transcription.get("stream_engine") != "soniox-realtime"
     ):
         return checked
+    if transcription.get("mode") == "api" or transcription.get("api_url"):
+        # api_key_* then belongs to the API (maybe another vendor's key,
+        # #227 review); only the explicit usage: settings may name Soniox's.
+        return checked
     url = transcription.get("soniox_realtime_url")
     if url is not None and not (
         isinstance(url, str)
@@ -726,8 +730,11 @@ def compare(
         except Exception as e:  # a bug: one line, not a traceback mid-report
             return [f"{label}: not read: {type(e).__name__}"]
         mine = usage_compare.own(records, name, first, last)
-        # Records name no project: with one chosen, no match can be claimed.
-        scoped = name == "deepgram" and bool(checked.get("deepgram_project"))
+        # Records name no project, and a Soniox key covers one project: no
+        # match can be claimed. Deepgram only with a project chosen.
+        scoped = name == "soniox" or (
+            name == "deepgram" and bool(checked.get("deepgram_project"))
+        )
         return usage_compare.lines(label, billed, mine, first, last, scoped)
 
     found: dict[str, list[str]] = {}

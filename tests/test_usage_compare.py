@@ -378,10 +378,30 @@ def test_compare_runs_each_provider_with_its_key(monkeypatch):
         timeout=4,
     )
     assert seen == [(KEY, FIRST, DAY, 4)]
+    # One key covers one project, the records none: no match, no gap.
     assert lines == [
-        "Soniox 2026-12-14: $0.12 billed, $0.05 from TalkType here (an estimate), "
-        "$0.07 billed above that estimate"
+        "Soniox 2026-12-14: $0.12 billed, $0.05 from TalkType here, in every "
+        "project (its records name none, so no match is claimed)"
     ]
+
+
+def test_compare_never_claims_a_soniox_match_across_projects(monkeypatch):
+    # Project A billed $0.12; this machine's records (A and B) sum to it too.
+    monkeypatch.setenv("SONIOX_KEY", KEY)
+    records = [
+        record("soniox", "2026-12-14T10:00:00+00:00", 25, 0.12),
+        record("soniox", "2026-12-14T11:00:00+00:00", 35, 0.12),
+    ]
+    lines = usage.compare(
+        checked(soniox_usage_key_env="SONIOX_KEY"),
+        {"soniox"},
+        records,
+        FIRST,
+        DAY,
+        queries={"soniox": lambda *a, **k: {"2026-12-14": Billed(0.12, "USD")}},
+    )
+    assert "matches" not in lines[0]
+    assert "records name none" in lines[0]
 
 
 def test_compare_api_error_is_one_line_without_the_key(monkeypatch):
