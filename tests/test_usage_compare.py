@@ -292,7 +292,7 @@ def test_main_window_ends_on_the_utc_day(monkeypatch, tmp_path):
 
     monkeypatch.setattr(usage, "usage_file", lambda: tmp_path / "usage.jsonl")
     monkeypatch.setattr(usage, "config_dir", lambda: tmp_path)
-    (tmp_path / "config.yaml").write_text("usage:\n  soniox_key_env: SONIOX_KEY\n")
+    (tmp_path / "config.yaml").write_text("usage:\n  soniox_usage_key_env: SONIOX_KEY\n")
     monkeypatch.setenv("SONIOX_KEY", KEY)
     monkeypatch.setenv("TALKTYPE_PROFILE", "none")
     monkeypatch.setattr(usage, "dt", FakeDt())
@@ -369,7 +369,7 @@ def test_compare_runs_each_provider_with_its_key(monkeypatch):
 
     records = [record("soniox", "2026-12-14T10:00:00+00:00", 25, 0.12)]
     lines = usage.compare(
-        checked(soniox_key_env="SONIOX_KEY"),
+        checked(soniox_usage_key_env="SONIOX_KEY"),
         {"soniox"},
         records,
         FIRST,
@@ -391,7 +391,7 @@ def test_compare_api_error_is_one_line_without_the_key(monkeypatch):
         raise BalanceError(f"Soniox usage: HTTP 500 for {key}")
 
     lines = usage.compare(
-        checked(soniox_key_env="SONIOX_KEY"),
+        checked(soniox_usage_key_env="SONIOX_KEY"),
         {"soniox"},
         [],
         FIRST,
@@ -408,7 +408,7 @@ def test_compare_a_bug_is_one_line_not_a_traceback(monkeypatch):
         raise KeyError(KEY)
 
     lines = usage.compare(
-        checked(soniox_key_env="SONIOX_KEY"),
+        checked(soniox_usage_key_env="SONIOX_KEY"),
         set(),
         [],
         FIRST,
@@ -423,7 +423,7 @@ def test_compare_missing_key_for_a_used_provider_says_where_to_set_it():
     lines = usage.compare({}, {"soniox", "deepgram"}, [], FIRST, DAY)
     assert lines == [
         "Deepgram: set usage.deepgram_billing_key_command to compare",
-        "Soniox: set usage.soniox_key_command to compare",
+        "Soniox: set usage.soniox_usage_key_command to compare",
     ]
 
 
@@ -451,7 +451,7 @@ def test_compare_asks_the_providers_in_parallel(monkeypatch):
         return {}
 
     lines = usage.compare(
-        checked(soniox_key_env="SONIOX_KEY", deepgram_billing_key_env="DG_KEY"),
+        checked(soniox_usage_key_env="SONIOX_KEY", deepgram_billing_key_env="DG_KEY"),
         set(),
         [],
         FIRST,
@@ -466,7 +466,7 @@ def test_main_compare_prints_the_lines_and_json(monkeypatch, tmp_path, capsys):
 
     monkeypatch.setattr(usage, "usage_file", lambda: tmp_path / "usage.jsonl")
     monkeypatch.setattr(usage, "config_dir", lambda: tmp_path)
-    (tmp_path / "config.yaml").write_text("usage:\n  soniox_key_env: SONIOX_KEY\n")
+    (tmp_path / "config.yaml").write_text("usage:\n  soniox_usage_key_env: SONIOX_KEY\n")
     monkeypatch.setenv("SONIOX_KEY", KEY)
     monkeypatch.setenv("TALKTYPE_PROFILE", "none")
     monkeypatch.setattr(

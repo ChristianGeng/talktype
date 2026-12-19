@@ -867,8 +867,11 @@ Compared with the providers' own figures (UTC days)
 ```
 
 - **Soniox** (`GET /v1/usage/summary`): the project's cost in USD per day;
-  the plain key works. Set `usage.soniox_key_command` or `soniox_key_env`
-  (same form as the balance keys above).
+  it needs a **project** key (`snx_proj_…`), not the organization key of
+  the balance. Set `usage.soniox_usage_key_command` or `soniox_usage_key_env`
+  (same form as the balance keys above); without either, the Soniox
+  stream's `api_key_*` is used (a project key, on Soniox's own hosts
+  only). `usage.soniox_key_*`, the balance's key, is never sent there.
 - **Deepgram** (`GET /v1/projects/{id}/usage/breakdown`): audio hours per
   day (shown in minutes), `listen` requests only, with the billing key and
   `deepgram_project` of the balances. If Deepgram refuses it, the line

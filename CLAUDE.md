@@ -488,8 +488,10 @@ loads neither pynput, sounddevice nor X11
   machine". Records name no project, so with `deepgram_project` set no
   match is claimed. The window ends on the UTC day. ElevenLabs, OpenAI and
   Mistral are `NO_API`. `usage.compare` reads the keys
-  (`usage.soniox_key_*`, Deepgram's billing key and project) through
-  `_ask`, asks the providers through `_in_parallel` and never puts a key
+  (Soniox: `usage.soniox_usage_key_*`, a project key, else the stream's
+  `api_key_*` via `_soniox_stream_key`, never the balance's organization
+  key `soniox_key_*`; Deepgram's billing key and project) through
+  `key_for(..., compare=True)` and `_ask`, asks the providers through `_in_parallel` and never puts a key
   into a line; `talktype-usage-compare` in `talktype.el` passes
   `--compare` (not with the prefix argument).
 - **`talktype/streaming.py`** — which words of a growing transcript are safe to

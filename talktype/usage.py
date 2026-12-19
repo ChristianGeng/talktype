@@ -60,8 +60,14 @@ KEY_SETTINGS = {
     "elevenlabs": ("elevenlabs_key_command", "elevenlabs_key_env"),
     "soniox": ("soniox_key_command", "soniox_key_env"),
 }
+# The keys the daily-usage comparison reads (#227). Soniox's usage summary
+# takes a project key and its balance an organization key, so they are
+# settings of their own; Deepgram's billing key serves both.
+COMPARE_KEY_SETTINGS = dict(KEY_SETTINGS)
+COMPARE_KEY_SETTINGS["soniox"] = ("soniox_usage_key_command", "soniox_usage_key_env")
 TEXT_SETTINGS = (
     *(key for pair in KEY_SETTINGS.values() for key in pair),
+    *COMPARE_KEY_SETTINGS["soniox"],
     "deepgram_project",
 )
 
@@ -375,16 +381,16 @@ def settings(config: Mapping, stream: Mapping | None = None) -> dict:
 
 
 def _soniox_stream_key(transcription, checked: dict) -> dict:
-    """Without a key of its own for Soniox's balance (#221), the Soniox
-    stream's key is tried; it reads the balance only with the organization
-    permission, else the balance line says so. Only for a stream on
-    Soniox's own hosts: the key of a local or other server never goes to
-    Soniox."""
-    command_key, env_key = KEY_SETTINGS["soniox"]
+    """The Soniox stream's key fills what `usage:` leaves open, for a stream
+    on Soniox's own hosts only (the key of a local or other server never
+    goes to Soniox): the balance's key (#221; it reads the balance only
+    with the organization permission, else the balance line says so) and the
+    comparison's (#227; the usage summary takes a project key, which is what
+    the stream has). Each is filled only when neither of its two settings is
+    given, and one never stands in for the other: an organization key can't
+    read usage, a project key can't read the balance."""
     if (
-        command_key in checked
-        or env_key in checked
-        or not isinstance(transcription, Mapping)
+        not isinstance(transcription, Mapping)
         or transcription.get("stream_engine") != "soniox-realtime"
     ):
         return checked
@@ -394,13 +400,21 @@ def _soniox_stream_key(transcription, checked: dict) -> dict:
         and capabilities._host(url) in capabilities.vendor_hosts("soniox-realtime")
     ):
         return checked
-    for source, setting in (
-        ("api_key_command", command_key),
-        ("api_key_env", env_key),
+    for command_key, env_key in (
+        KEY_SETTINGS["soniox"],
+        COMPARE_KEY_SETTINGS["soniox"],
     ):
-        value = transcription.get(source)
-        if isinstance(value, str) and value.strip():
-            checked[setting] = value if source.endswith("command") else value.strip()
+        if command_key in checked or env_key in checked:
+            continue
+        for source, setting in (
+            ("api_key_command", command_key),
+            ("api_key_env", env_key),
+        ):
+            value = transcription.get(source)
+            if isinstance(value, str) and value.strip():
+                checked[setting] = (
+                    value if source.endswith("command") else value.strip()
+                )
     return checked
 
 
@@ -426,9 +440,12 @@ def _thresholds(value) -> dict[str, float]:
     return thresholds
 
 
-def key_for(name: str, checked: Mapping) -> apikey.ApiKey | None:
-    """The key that reads `name`'s balance, None if none is configured."""
-    command_key, env_key = KEY_SETTINGS[name]
+def key_for(
+    name: str, checked: Mapping, compare: bool = False
+) -> apikey.ApiKey | None:
+    """The key that reads `name`'s balance (`compare`: its daily usage), None
+    if none is configured."""
+    command_key, env_key = (COMPARE_KEY_SETTINGS if compare else KEY_SETTINGS)[name]
     key = apikey.ApiKey(checked.get(env_key), checked.get(command_key))
     return key if key else None
 
@@ -453,12 +470,15 @@ def _ask(
     timeout: float,
     *args,
     refresh: bool = False,
+    compare: bool = False,
 ):
     """Read `name`'s key and call `call(secret, *args, **options)`; a
-    BalanceError without the key in it."""
-    key = key_for(name, checked)
+    BalanceError without the key in it. `compare`: the usage comparison's key."""
+    key = key_for(name, checked, compare)
     if key is None:
-        command_key, env_key = KEY_SETTINGS[name]
+        command_key, env_key = (COMPARE_KEY_SETTINGS if compare else KEY_SETTINGS)[
+            name
+        ]
         raise balance.BalanceError(f"no key: set {SECTION}.{command_key} or {env_key}")
     try:
         secret = key.get()
@@ -693,12 +713,14 @@ def compare(
     queries = usage_compare.QUERIES if queries is None else queries
     used = set(used) - {"local"}
     records = list(records)
-    asked = [name for name in queries if key_for(name, checked) is not None]
+    asked = [name for name in queries if key_for(name, checked, True) is not None]
 
     def one(name: str) -> list[str]:
         label = usage_compare.LABELS[name]
         try:
-            billed = _ask(name, checked, queries[name], timeout, first, last)
+            billed = _ask(
+                name, checked, queries[name], timeout, first, last, compare=True
+            )
         except balance.BalanceError as e:
             return [f"{label}: not read: {e}"]
         except Exception as e:  # a bug: one line, not a traceback mid-report
@@ -715,7 +737,7 @@ def compare(
     for name in sorted(used):
         label = usage_compare.LABELS.get(name, name.capitalize())
         if name in queries and name not in asked:
-            command_key = KEY_SETTINGS[name][0]
+            command_key = COMPARE_KEY_SETTINGS[name][0]
             found[label] = [f"{label}: set {SECTION}.{command_key} to compare"]
         elif name in usage_compare.NO_API:
             found[label] = [f"{label}: {usage_compare.NO_API[name]}"]
