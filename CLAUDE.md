@@ -474,9 +474,13 @@ loads neither pynput, sounddevice nor X11
   cloud stream's `seconds_sent`, a local stream, or a local final engine.
   Local usage is one line per engine (`line_name`: `local nemotron`; plain
   `local` for a record without an engine, #255). Each new record holds
-  `profile` (`profile_name`: `active_profile`, else `none`; a non-name,
-  absolute or `..` path is `none`); `summary(..., by="profile")` /
-  `--by-profile` add a profile's engines up, old records are `unknown`;
+  `profile` (`profile_name`: `usage_profile`, else `none`; a non-name,
+  absolute or `..` path or control character is `none`; no length cap or
+  stripping, a selectable name is kept whole); `usage_profile` is the
+  name below profiles/ (`Profile.below_root`), `.external` for a file
+  elsewhere; `summary(..., by="profile")` /
+  `--by-profile` add a profile's engines up, old records are `.unknown`
+  (dot names can't be selected, so no profile clashes);
   balances and `unused_providers` stay by provider (`name.split()[0]`).
   `talktype.el`'s usage buffer toggles the view with `P`.
   `tests/conftest.py` points `usage.usage_file` at a temporary file, so
