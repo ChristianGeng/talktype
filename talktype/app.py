@@ -6310,7 +6310,12 @@ def watch_recording(guard: autostop.AutoStop, ended: threading.Event, stop, held
     """
     if wait is None:
         def wait():
-            return ended.wait(AUTOSTOP_CHECK_S)
+            # Also wake for a warning due before the next poll (#260).
+            try:
+                due = guard.next_warning_in(autostop_clock(), held())
+            except Exception:
+                due = None
+            return ended.wait(AUTOSTOP_CHECK_S if due is None else min(AUTOSTOP_CHECK_S, due))
     while not wait():
         try:
             verdict = guard.check(autostop_clock(), held())

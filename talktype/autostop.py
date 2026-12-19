@@ -251,6 +251,21 @@ class AutoStop:
             return "warn"
         return None
 
+    def next_warning_in(self, now: float, held: bool = False):
+        """Seconds until a warning still to come, or None if none is pending.
+
+        The watchdog polls once per second; a warning closer than that to the
+        stop would fall between two polls, so it also wakes for this.
+        """
+        if (held or not self.silence_stop_s or self.warn_s is None
+                or self.warn_s == NO_WARNING):
+            return None
+        last = self._last_speech
+        if self._warned_for == last:
+            return None
+        remaining = last + self.warn_s - now
+        return remaining if remaining > 0 else None
+
     def describe(self, verdict: str) -> str:
         """Why the recording ended, for the log."""
         if verdict == "stop-max":

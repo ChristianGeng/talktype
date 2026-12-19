@@ -222,6 +222,31 @@ def test_the_watchdog_survives_an_error_in_one_check(recorder, capsys):
     assert "auto-stop check failed: RuntimeError('X went away')" in capsys.readouterr().out
 
 
+def test_a_warning_less_than_a_poll_before_the_stop_is_not_skipped(monkeypatch):
+    """Silence stop 15 s, warning 0.5 s before: polls at 14.1 s and 15.1 s
+    straddle the warning window, so the watchdog wakes for its deadline."""
+    now = [14.1]
+    beeps, stops = [], []
+    monkeypatch.setattr(t, "autostop_clock", lambda: now[0])
+    monkeypatch.setattr(t, "beep_warn", lambda: beeps.append(now[0]))
+    guard = t.autostop.AutoStop(15, 0, warn_s=14.5, now=0.0)
+
+    class Ended:
+        def __init__(self):
+            self.timeouts = []
+
+        def wait(self, timeout):
+            self.timeouts.append(timeout)
+            now[0] += timeout
+            return False
+
+    ended = Ended()
+    t.watch_recording(guard, ended, stops.append, lambda: False)
+    assert beeps and beeps[0] == pytest.approx(14.5)
+    assert ended.timeouts[0] == pytest.approx(0.4)
+    assert stops == ["stop-silence"]
+
+
 def test_a_key_press_before_the_watchdog_stops_once(recorder):
     rec = recorder()
     rec.press()
