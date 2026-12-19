@@ -485,6 +485,8 @@ def provider_after_args(parser, args, trans: dict) -> None:
         for key in provider_settings.KEY_SOURCES:
             if key not in flagged:
                 setattr(args, key, None)
+    if args.translate is True:
+        return  # translate turns streaming off: no stream connection takes the key (#262)
     engine = args.stream_engine
     if resolved.used is None or engine not in capabilities.STREAM_URLS:
         return
@@ -1317,6 +1319,8 @@ def needs_local_model() -> bool:
     """Whether Whisper loads (with mode local): not if a cloud engine
     (engines.CLOUD) streams and final_engine is api, as then nothing
     transcribes locally (#126, #132, #135, #134, #171, #200)."""
+    if translating() and config.final_engine == "api" and not engines.installed("local"):
+        return False  # the API translates, Whisper isn't installed (#262)
     return not (
         config.stream and config.stream_engine in engines.CLOUD and config.final_engine == "api"
     )
@@ -2427,12 +2431,12 @@ def switch_to_local(source: str, stream_engine: str | None = None, why: str = ""
     return None
 
 
-def dropped(text: str, local: str | None) -> bool:
+def dropped(text: str, local: str | None, audio: np.ndarray | None = None) -> bool:
     """Whether `text` is a made-up answer to drop: the API's (`local` None),
     or local Whisper's; Nemotron's is not checked."""
     if local == "nemotron":
         return False
-    return made_up(text, False if local else api_hosted())
+    return made_up(text, False if local else api_hosted(), audio)
 
 
 def transcribe_api_or_local(
@@ -2493,7 +2497,7 @@ def rescue_credit(live, audio: np.ndarray, text: str) -> bool:
         log_stream_safely(f"credit: local {local} failed: {type(e).__name__}")
         return False
     record_usage("final", capabilities.ENTRIES[local], len(audio) / SAMPLE_RATE)
-    if not heard or dropped(heard, local):
+    if not heard or dropped(heard, local, audio):
         return False
     try:
         rest = streaming.aligned_rest(live.raw.split(), heard.split())
@@ -2537,7 +2541,8 @@ def transcribe_api(wav_buffer: io.BytesIO, kind: str = "final") -> str:
     if speechmatics.is_speechmatics(url):
         return transcribe_speechmatics(url, wav_buffer, kind)
 
-    if is_openai_api(url):
+    openai_form = is_openai_api(url)  # before the translations URL below
+    if openai_form:
         # OpenAI-compatible API format
         files = {"file": ("audio.wav", wav_buffer, "audio/wav")}
         data = apiprompt.form(
@@ -2580,9 +2585,17 @@ def transcribe_api(wav_buffer: io.BytesIO, kind: str = "final") -> str:
     # Handle both JSON {"text": "..."} and plain text responses
     try:
         result = resp.json()
-        return result.get("text", "").strip()
-    except:
-        return resp.text.strip()
+        text = result.get("text", "").strip()
+    except Exception:
+        result, text = {}, resp.text.strip()
+    if translating() and not openai_form and result.get("task") != translate.TASK:
+        # A server that ignores `task` (an older one) answers in the spoken
+        # language: the recording stays for the retry key (#262).
+        raise RuntimeError(
+            f"the server at {redacted(url)} did not translate (it must answer "
+            f'"task": "translate"; update talktype.whisper_server)'
+        )
+    return text
 
 
 def transcribe_deepgram(url: str, wav_buffer: io.BytesIO, kind: str = "final") -> str:
@@ -3070,13 +3083,32 @@ def api_hosted() -> bool:
     return capabilities.hosted_provider(api_endpoint(), getattr(config, "api_model", None))
 
 
-def made_up(text: str, hosted: bool) -> bool:
+def made_up(text: str, hosted: bool, audio: np.ndarray | None = None) -> bool:
     """Whether `text` is likely a "Thank you." Whisper made up: a hosted
     provider's answer is what was said; Whisper's, local or behind an API,
     goes through the hallucination check (#155), and so does text.prompt
     echoed back (#192). The stop, the retry key and the API after a stream
-    engine heard no words all use this rule."""
-    return not hosted and (is_hallucination(text) or apiprompt.echoes(text, api_prompt()))
+    engine heard no words all use this rule.
+
+    With translate (#262) the English text no longer tells what was said
+    ("Vielen Dank" is "Thank you."), so the phrase list is not applied to a
+    recording with clear speech in it: that is the evidence of speech
+    instead; `audio` is that recording."""
+    if not hosted and apiprompt.echoes(text, api_prompt()):
+        return True
+    if hosted or (translating() and has_clear_speech(audio)):
+        return False
+    return is_hallucination(text)
+
+
+def has_clear_speech(audio: np.ndarray | None) -> bool:
+    """Whether `audio` is long and loud enough to hold speech
+    (transcribe()'s own tests)."""
+    return (
+        audio is not None
+        and len(audio) >= SAMPLE_RATE * autostop.MIN_SPEECH_S
+        and autostop.peak_level(audio, SAMPLE_RATE) > autostop.SPEECH_RMS
+    )
 
 
 def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = None) -> Transcript:
@@ -6103,7 +6135,7 @@ def transcribe_and_paste(
                 heard = realtime.clean(heard)
                 # The recording was loud, but a Whisper server still makes
                 # up a "Thank you."; a dropped one stays for the retry key.
-                if heard and not dropped(heard, answered):
+                if heard and not dropped(heard, answered, audio):
                     raw, written = heard, written_form(heard)
                     # Through the session's route (Emacs, kitty, terminal),
                     # which also records it for the undo key.
@@ -6184,7 +6216,7 @@ def transcribe_and_paste(
             log_stream(f"final pass: {took:.1f} s for {(len(audio) - start) / SAMPLE_RATE:.1f} s of audio")
         # A quiet tail gets "Thank you."; a tail continuing the typed words
         # ("How thank you.") is real speech.
-        if text and made_up(text, hosted) and not streaming.shares_words(typed, text.split()):
+        if text and made_up(text, hosted, audio) and not streaming.shares_words(typed, text.split()):
             text = ""
         if on_screen or text:
             rest = streaming.final_remainder(typed, text.split())
@@ -6571,7 +6603,7 @@ def create_retry_handler(retry_key):
                     text = transcribe_locally(audio, local)
                     record_usage("retry", capabilities.ENTRIES[local], len(audio) / SAMPLE_RATE)
 
-                if text and not dropped(text, local):
+                if text and not dropped(text, local, audio):
                     raw, text = text, written_form(text)
                     last_dictation.begin()
                     try:
@@ -6924,7 +6956,7 @@ def resolve_engines(failed: dict[str, str] | None = None) -> str | None:
     )
     choice = engines.choose(
         config.stream, stream_engine, final_engine, failed=failed, api_url=api_endpoint(),
-        api_key=has_key,
+        api_key=has_key, local_optional=translating() and final_engine == "api",
     )
     if choice.error:
         sys.exit(choice.error)

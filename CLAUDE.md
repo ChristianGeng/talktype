@@ -287,7 +287,15 @@ loads neither pynput, sounddevice nor X11
   error, `whisper_task()` adds `task="translate"` to every
   `whisper_model.transcribe` call, `transcribe_api` sends the `task` form
   field to a Whisper server (`whisper_server.py` passes it on), and numbers
-  use `en` (`numbers_language`). `tests/test_translate.py`.
+  use `en` (`numbers_language`). `made_up(text, hosted, audio)` /
+  `dropped(…, audio)` skip the phrase list when translating and
+  `has_clear_speech(audio)` (the English text doesn't tell what was said);
+  every caller passes its audio. `transcribe_api` requires the custom
+  server's answer to carry `"task": "translate"` (else `RuntimeError`, the
+  recording kept). `engines.choose(local_optional=…)` and
+  `needs_local_model()` let an `api` final engine translate without the
+  `local` extra; `provider_after_args` skips the stream host check with
+  translate (streaming is off). The suites run in `tests/test_translate.py`.
 - **`talktype/engines.py`** — which engines run (`choose`): a configured
   `stream_engine` or `final_engine` whose extra is missing falls back to
   an installed one (stream: nemotron, else parakeet, else whisper; final:

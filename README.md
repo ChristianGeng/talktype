@@ -591,7 +591,10 @@ Only Whisper translates, so only these engines can:
 
 - local Whisper (faster-whisper's `task="translate"`, also for the retry key);
 - TalkType's own [Whisper server](#whisper-api-server), which takes a
-  `task` form field (`transcribe` or `translate`);
+  `task` form field (`transcribe` or `translate`) and answers with the
+  `task` it ran: a server that doesn't (an older TalkType server, another
+  one ignoring `task`) makes the dictation fail with a message and keeps
+  the recording, instead of pasting untranslated text;
 - OpenAI's API with `whisper-1`, which gets `/v1/audio/translations`
   (OpenAI's docs list only `whisper-1` for translations). That endpoint
   takes no language, so none is sent.
@@ -599,7 +602,13 @@ Only Whisper translates, so only these engines can:
 Parakeet, Nemotron, the cloud stream engines and other API models can't.
 Streaming is turned off with `translate` (the start-up says so) and the
 final pass after you stop translates; a start whose final engine can't
-translate stops with an error naming the engines that can. Put it in a
+translate stops with an error naming the engines that can. With
+`final_engine: api` the API translates and Whisper (the `local` extra) is
+not needed, also with a cloud `stream_engine` the provider doesn't name
+(streaming is off, so it is never keyed). The English text can't be
+checked against Whisper's made-up "Thank you." phrases ("Vielen Dank" is
+"Thank you."), so with `translate` a recording with clear speech in it
+skips that phrase list (a recording of silence still gets it). Put it in a
 [profile](#profiles) (e.g. `local/translate`) to switch with
 `talktype-profile`. Numbers and replacements apply to the English text, so
 numbers are written as digits as for `en`. The start-up line reads

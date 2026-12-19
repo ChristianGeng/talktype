@@ -338,6 +338,7 @@ async def transcribe(
             "language": info.language,
             "language_probability": info.language_probability,
             "model": m,
+            "task": task,
             "segments": segments_list,
             "duration": audio_duration,
         }
