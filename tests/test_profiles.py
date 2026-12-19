@@ -179,7 +179,7 @@ def test_with_the_profiles_directory_a_nested_profile_is_named_by_its_path(
 ):
     root, link = nested(tmp_path)
     assert profiles.read(link, root) == profiles.Profile(
-        "api/openai", {"transcription": {"mode": "api"}}
+        "api/openai", {"transcription": {"mode": "api"}}, True
     )
     # Named directly (--profile PATH), too.
     assert profiles.read(root / "api" / "openai.yaml", root).name == "api/openai"
@@ -208,7 +208,7 @@ def test_a_path_in_the_directory_is_named_by_itself_not_its_link(tmp_path):
     os.symlink("../api/openai.yaml", root / "work" / "openai.yaml")
     profile = profiles.read(root / "work" / "openai.yaml", root)
     assert profile == profiles.Profile(
-        "work/openai", {"transcription": {"mode": "api"}}
+        "work/openai", {"transcription": {"mode": "api"}}, True
     )
 
 
