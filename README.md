@@ -629,7 +629,9 @@ talktype --file talk.mp4 --language de --final-engine api
   it, never an empty text.
 - **Long files.** Local engines take any length. An API with a request size
   limit (OpenAI: 25 MB, about 13 minutes as 16 kHz WAV) refuses a longer file
-  with an error saying so; nothing is cut. Split the file, or use a local
+  with an error saying so, before a WAV is read; nothing is cut. A WAV is
+  read in chunks and band-limited, so any length fits in memory. `--output`
+  may not be the input file. Split the file, or use a local
   engine or another provider.
 - **Usage.** The file is counted in [the usage file](#usage-and-cost) as
   kind `file`, at the engine's price. The API key never appears in any output.

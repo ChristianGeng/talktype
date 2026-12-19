@@ -14,7 +14,10 @@ def wants_file(argv: list[str]) -> bool:
     for arg in argv:
         if arg == "--":
             return False
-        if arg == "--file" or arg.startswith("--file="):
+        name = arg.split("=", 1)[0]
+        # argparse takes any unambiguous prefix: `--fil` (`--fi` is also
+        # `--final-engine`, which the parser refuses as ambiguous).
+        if len(name) >= len("--fil") and "--file".startswith(name):
             return True
     return False
 

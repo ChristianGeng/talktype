@@ -213,8 +213,13 @@ loads neither pynput, sounddevice nor X11
   [--output FILE]` (#263, README's [Transcribing a file](README.md#transcribing-a-file)).
   The `talktype` command is `talktype.cli:console`, which looks for `--file`
   (`wants_file`) before importing `talktype.app` (pynput, sounddevice), which
-  it imports only for the other modes; `app.main` also hands `--file` over,
-  and `app.parse_args` lists `--file` / `--output` for `--help` only.
+  it imports only for the other modes (`--fil`, argparse's abbreviation,
+  counts); `app.parse_args` lists `--file` / `--output` for `--help` only and
+  refuses them, so a stray one never starts a dictation. `--output` may not
+  be the input (`same_file`, hard links too); `--api` keeps only the key
+  flags given with it (as `provider_after_args`); a WAV is read in chunks
+  (`CHUNK_FRAMES`) through `scipy.signal.resample_poly`, and an API size
+  limit is checked from its header; a Speechmatics job is deleted.
   `transcribe_file` never imports the app (`tests/test_package_imports.py`,
   and a subprocess test with a real HTTP server): config through
   `usage.load_config`, `settings_from` (engine: `--api` / `mode: api` →

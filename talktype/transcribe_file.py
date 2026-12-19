@@ -17,6 +17,7 @@ the APIs get a recording.
 
 import argparse
 import io
+import math
 import os
 import sys
 import urllib.parse
@@ -26,17 +27,23 @@ from typing import Callable, NamedTuple
 
 import numpy as np
 import requests
+from scipy.signal import resample_poly
 
 from talktype import apikey, apiprompt, capabilities, deepgram, elevenlabs, engines
 from talktype import language as languages
 from talktype import nemotron, numerals, parakeet, replacements, speechmatics, usage
 
 SAMPLE_RATE = 16000
+# A WAV is read this many frames at a time, with this many frames of its
+# neighbours on each side for the resampling filter (a few tenths of a second).
+CHUNK_FRAMES = 1 << 21
+CONTEXT_FRAMES = 1 << 13
 REQUEST_TIMEOUT_S = 240
 # Providers whose request size is limited; the file is refused, not cut.
 API_MAX_BYTES = {"openai-api": 25 * 1024 * 1024}
 
 KIND = "file"
+SPEECHMATICS_DELETE_TIMEOUT_S = 5
 
 
 class FileError(Exception):
@@ -46,38 +53,79 @@ class FileError(Exception):
 # === Reading the audio ===
 
 
-def _wav(path: Path) -> np.ndarray | None:
-    """A PCM WAV as 16 kHz mono float32; None if it isn't one."""
-    try:
-        with wave.open(str(path), "rb") as w:
-            channels, width, rate = w.getnchannels(), w.getsampwidth(), w.getframerate()
-            frames = w.readframes(w.getnframes())
-    except (wave.Error, EOFError):
-        return None
+def _pcm(frames: bytes, width: int, channels: int) -> np.ndarray:
+    """Whole frames of PCM as mono float32 at the file's rate."""
     if width == 1:
         data = (np.frombuffer(frames, np.uint8).astype(np.float32) - 128) / 128
     elif width == 2:
         data = np.frombuffer(frames, np.int16).astype(np.float32) / 32768
     elif width == 4:
         data = np.frombuffer(frames, np.int32).astype(np.float32) / 2147483648
-    elif width == 3:
-        raw = np.frombuffer(frames, np.uint8).reshape(-1, 3).astype(np.int32)
+    else:  # 3
+        raw = np.frombuffer(frames, np.uint8)
+        raw = raw[: len(raw) // 3 * 3].reshape(-1, 3).astype(np.int32)
         value = raw[:, 0] | (raw[:, 1] << 8) | (raw[:, 2] << 16)
         value = np.where(value >= 1 << 23, value - (1 << 24), value)
         data = value.astype(np.float32) / (1 << 23)
-    else:
-        return None
     if channels > 1:
         data = data[: len(data) // channels * channels].reshape(-1, channels).mean(axis=1)
-    return resample(data, rate)
+    return data
+
+
+def wav_info(path: Path) -> tuple[int, int, int, int] | None:
+    """(channels, sample width, rate, frames) of a PCM WAV from its header;
+    None if it isn't one."""
+    try:
+        with wave.open(str(path), "rb") as w:
+            info = (w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes())
+    except (wave.Error, EOFError):
+        return None
+    return info if info[1] in (1, 2, 3, 4) and info[0] >= 1 and info[2] >= 1 else None
+
+
+def _ratio(rate: int) -> tuple[int, int]:
+    g = math.gcd(SAMPLE_RATE, rate)
+    return SAMPLE_RATE // g, rate // g
+
+
+def _wav(path: Path) -> np.ndarray | None:
+    """A PCM WAV as 16 kHz mono float32; None if it isn't one. Read and
+    resampled `CHUNK_FRAMES` at a time with `CONTEXT_FRAMES` of the
+    neighbours on each side for the filter, so the memory is the 16 kHz
+    result plus one chunk, however long the file is."""
+    info = wav_info(path)
+    if info is None:
+        return None
+    channels, width, rate, total = info
+    up, down = _ratio(rate)
+    # Chunk and context are multiples of `down`: each chunk then maps to a
+    # whole number of output samples and the chunks join exactly.
+    chunk = max(down, CHUNK_FRAMES // down * down)
+    context = -(-CONTEXT_FRAMES // down) * down
+    pieces = []
+    with wave.open(str(path), "rb") as w:
+        for pos in range(0, total, chunk):
+            low = max(0, pos - context)
+            high = min(total, pos + chunk + context)
+            w.setpos(low)
+            data = _pcm(w.readframes(high - low), width, channels)
+            pieces.append(_slice(data, pos - low, min(chunk, total - pos), up, down))
+    return np.concatenate(pieces).astype(np.float32) if pieces else np.zeros(0, np.float32)
+
+
+def _slice(data: np.ndarray, lead: int, count: int, up: int, down: int) -> np.ndarray:
+    """The `count` frames after the first `lead` of `data`, at 16 kHz."""
+    if up == down:
+        return data[lead : lead + count]
+    out = resample_poly(data, up, down)
+    start = lead // down * up
+    return out[start : start + -(-count * up // down)]
 
 
 def resample(data: np.ndarray, rate: int) -> np.ndarray:
-    """`data` at `rate` as float32 at 16 kHz (linear interpolation)."""
+    """`data` at `rate` as float32 at 16 kHz (band-limited)."""
     if rate != SAMPLE_RATE and len(data):
-        target = int(round(len(data) * SAMPLE_RATE / rate))
-        positions = np.linspace(0, len(data) - 1, target)
-        data = np.interp(positions, np.arange(len(data)), data)
+        data = resample_poly(data, *_ratio(rate))
     return np.asarray(data, dtype=np.float32)
 
 
@@ -209,8 +257,16 @@ def settings_from(config: dict, args: argparse.Namespace) -> Settings:
     terms, warnings = replacements.read_vocabulary(text.get("vocabulary"), text.get("vocabulary_files"))
     spellings = replacements.vocabulary(terms)
     replaced = replacements.parse(config.get("replacements"))
-    for key in ("api_key_env", "api_key_command"):
-        value = trans.get(key)
+    # As the app's provider_after_args: `--api` is an explicit URL, whose key
+    # is the command line's own key flags (never the config's or the
+    # provider's, which belong to another host); a key flag alone is the one
+    # key source.
+    flagged = args.api_key_env is not None or args.api_key_command is not None
+    if args.api or flagged:
+        key_sources = (args.api_key_env, args.api_key_command)
+    else:
+        key_sources = (trans.get("api_key_env"), trans.get("api_key_command"))
+    for key, value in zip(("api_key_env", "api_key_command"), key_sources):
         if value is not None and not (isinstance(value, str) and value.strip()):
             raise ValueError(f"transcription.{key} must be text, got {value!r}")
     cpu = trans.get("cpu_threads", min(8, os.cpu_count() or 4))
@@ -219,7 +275,7 @@ def settings_from(config: dict, args: argparse.Namespace) -> Settings:
         language=language,
         url=url,
         api_model=trans.get("api_model"),
-        key=apikey.ApiKey(trans.get("api_key_env"), trans.get("api_key_command")),
+        key=apikey.ApiKey(*key_sources),
         model=args.model or trans.get("model") or "base",
         parakeet_model=trans.get("parakeet_model") or parakeet.DEFAULT_MODEL,
         nemotron_model=trans.get("nemotron_model") or nemotron.DEFAULT_MODEL,
@@ -315,12 +371,17 @@ def safe_for_key(url: str | None) -> bool:
     return parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1", "::1")
 
 
-def check_size(s: Settings, wav: bytes, seconds: float) -> None:
+def wav_bytes(seconds: float) -> int:
+    """The size of `seconds` of audio as the 16 kHz mono WAV the APIs get."""
+    return int(seconds * SAMPLE_RATE) * 2 + 44
+
+
+def check_size(s: Settings, size: int, seconds: float) -> None:
     provider = capabilities.api_provider(s.url)
     limit = API_MAX_BYTES.get(provider)
-    if limit and len(wav) > limit:
+    if limit and size > limit:
         raise FileError(
-            f"the file is {seconds / 60:.1f} minutes ({len(wav) / 1e6:.1f} MB as 16 kHz WAV); "
+            f"the file is {seconds / 60:.1f} minutes ({size / 1e6:.1f} MB as 16 kHz WAV); "
             f"{provider} accepts at most {limit / 1e6:.0f} MB. Split the file, or use a local "
             "engine (transcription.final_engine) or an API without this limit"
         )
@@ -330,7 +391,7 @@ def transcribe_api(s: Settings, wav: bytes, seconds: float) -> str:
     """The WAV through the batch API at s.url, as app.transcribe_api sends a
     recording; FileError for a refusal, never naming the key."""
     url = s.url
-    check_size(s, wav, seconds)
+    check_size(s, len(wav), seconds)
     kind = capabilities.api_provider(url)
     terms = s.vocabulary if s.api_vocabulary else []
     buffer = io.BytesIO(wav)
@@ -383,6 +444,7 @@ def transcribe_api(s: Settings, wav: bytes, seconds: float) -> str:
         raise FileError(f"API refused the key (HTTP {resp.status_code}) from {s.key.describe()}")
     if resp.status_code >= 400:
         raise FileError(f"API at {redacted(url)} answered HTTP {resp.status_code}")
+    job = speechmatics.job_id(resp.text) if kind == "speechmatics-api" else ""
     try:
         if kind == "deepgram-api":
             return deepgram.transcript(resp.text)
@@ -392,6 +454,17 @@ def transcribe_api(s: Settings, wav: bytes, seconds: float) -> str:
             return speechmatics.batch_text(resp.text)[1]
     except ValueError as e:
         raise FileError(f"API at {redacted(url)}: {e}") from None
+    finally:
+        # Speechmatics keeps the recording with the job, also one not done
+        # in time or rejected; a failed delete never costs the text.
+        if job:
+            try:
+                requests.delete(
+                    speechmatics.job_url(url, job), auth=kwargs["auth"],
+                    timeout=SPEECHMATICS_DELETE_TIMEOUT_S, allow_redirects=False,
+                )
+            except requests.RequestException as e:
+                say(f"speechmatics: the job was not deleted: {type(e).__name__}")
     try:
         return resp.json().get("text", "").strip()
     except Exception:
@@ -412,9 +485,20 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--profile", help="profile path, or none (default: as the service)")
     p.add_argument("--language", help="language code (default: transcription.language)")
     p.add_argument("--api", metavar="URL", help="transcribe through this API")
+    p.add_argument("--api-key-env", metavar="VAR", help="environment variable with the API key")
+    p.add_argument("--api-key-command", metavar="CMD", help="command that prints the API key")
     p.add_argument("--final-engine", choices=engines.FINAL_ENGINES, help="whisper, parakeet, nemotron or api")
     p.add_argument("--model", help="Whisper model (default: transcription.model)")
     return p
+
+
+def same_file(source: Path, output: Path) -> bool:
+    """Whether `output` is `source` itself: the same path, a symlink to it or
+    a hard link (an output not there yet is none of these)."""
+    try:
+        return output.exists() and os.path.samefile(source, output)
+    except OSError:
+        return False
 
 
 def run(args: argparse.Namespace) -> int:
@@ -427,7 +511,15 @@ def run(args: argparse.Namespace) -> int:
     for warning in s.warnings:
         say(f"Warning: {warning}")
     try:
-        audio = decode(Path(args.file))
+        source = Path(args.file)
+        if args.output and same_file(source, Path(args.output)):
+            raise FileError(f"--output {args.output} is the same file as the input; it would be overwritten")
+        if s.engine == "api":
+            info = wav_info(source) if source.is_file() else None
+            if info:  # a PCM WAV's length is in its header: refuse before reading it
+                seconds = info[3] / info[2]
+                check_size(s, wav_bytes(seconds), seconds)
+        audio = decode(source)
         seconds = len(audio) / SAMPLE_RATE
         if s.engine == "api":
             heard = transcribe_api(s, to_wav(audio), seconds)

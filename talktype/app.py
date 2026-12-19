@@ -1060,6 +1060,12 @@ Examples:
         help="With --file: write the text to FILE instead of stdout"
     )
     args = parser.parse_args()
+    # talktype.cli runs --file before this module loads; one that gets here
+    # (an option it did not recognise) must not start a dictation (#263).
+    if args.output and not args.file:
+        parser.error("--output needs --file")
+    if args.file:
+        parser.error("--file was not recognised by the command's entry point; write it as --file PATH")
     if args.which_key:
         return args
     # YAML values bypass argparse's choices; `stream_engine:` left empty is the default.
