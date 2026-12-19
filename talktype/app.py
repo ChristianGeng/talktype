@@ -2210,6 +2210,15 @@ def _start_problem(name: str) -> str | None:
     url = trans.get("api_url")
     if cli_values.get("api"):  # as parse_args: --api, or mode: api's api_url
         return None
+    if stream_engine in capabilities.STREAM_URLS:  # as provider_after_args, which checks the host
+        url_key = capabilities.STREAM_URLS[stream_engine][0]
+        own_url = trans.get(url_key)
+        if isinstance(own_url, str) and not own_url.strip():
+            own_url = None
+        try:
+            provider_settings.stream_url(resolved, stream_engine, own_url)
+        except provider_settings.ProviderError as e:
+            return str(e)
     if (trans.get("mode") == "api" or final_engine == "api") and isinstance(url, str) and url.strip():
         try:
             urllib.parse.urlsplit(url)  # as start-up, which parses only a used endpoint (#251)

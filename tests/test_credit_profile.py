@@ -476,3 +476,17 @@ def test_an_unused_malformed_api_url_does_not_refuse_a_local_fallback(linked, mo
         encoding="utf-8",
     )
     assert t.fallback_start_problem("local/nemotron") is None  # start-up never parses it
+
+
+def test_a_provider_with_only_a_malformed_url_cannot_key_the_fallback_stream(linked, monkeypatch):
+    monkeypatch.setenv("SET_FALLBACK_KEY", "k")
+    (linked.directory / "config.yaml").write_text(
+        "providers:\n  deep:\n    api_url: https://[::1/v1/listen\n    api_key_env: SET_FALLBACK_KEY\n",
+        encoding="utf-8",
+    )
+    (linked.directory / "profiles" / "local" / "nemotron.yaml").write_text(
+        "transcription:\n  provider: deep\n  streaming: true\n  stream_engine: deepgram-realtime\n",
+        encoding="utf-8",
+    )
+    problem = t.fallback_start_problem("local/nemotron")
+    assert problem and "cannot key" in problem  # the next start exits with this
