@@ -388,3 +388,37 @@ def test_typed_words_the_final_confirms_are_certain():
     t.feed(resp(tok("send it ", False)))
     assert t.handle(resp(tok("send"), tok(" it"), tok("<end>"))) == ""
     assert not t.uncertain
+
+
+def test_key_type_by_prefix():
+    assert soniox.key_type("snx_org_abc") == "organization"
+    assert soniox.key_type("snx_proj_abc") == "project"
+    assert soniox.key_type("old-key") is None and soniox.key_type("") is None
+
+
+def test_the_stream_refuses_an_organization_key_without_showing_it():
+    key = "snx_org_secretsecret"
+    problem = soniox.stream_key_problem(key)
+    assert "organization key" in problem and "snx_proj_" in problem and key not in problem
+    assert soniox.stream_key_problem("snx_proj_x") is None
+    assert soniox.stream_key_problem("legacy") is None
+
+
+def test_the_balance_refuses_a_project_key_without_showing_it():
+    key = "snx_proj_secretsecret"
+    problem = soniox.balance_key_problem(key)
+    assert "project key" in problem and "snx_org_" in problem and key not in problem
+    assert soniox.balance_key_problem("snx_org_x") is None
+
+
+def test_a_403_permission_error_is_refused_but_other_errors_are_not():
+    def refused(**event):
+        tr = soniox.Transcript()
+        tr.feed(event)
+        return tr.refused
+
+    assert refused(error_code=401, error_message="x")
+    assert refused(error_code=403, error_type="permission_denied")
+    assert not refused(error_code=403, error_type="rate_limited")
+    assert not refused(error_code=429, error_type="permission_denied")
+    assert not refused(error_code=402, error_type="organization_balance_exhausted")

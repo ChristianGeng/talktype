@@ -2863,3 +2863,166 @@ under a mode line of BACKGROUND and FOREGROUND."
                      (current-buffer)))))
         (should (equal (cadr (should-error (talktype--icon-download url)))
                        "not a PNG or SVG image"))))))
+
+;;; The tail's colour (#258)
+
+(defun talktype-test--luminance (hex)
+  "WCAG relative luminance of the #RRGGBB colour HEX."
+  (let ((channels (mapcar (lambda (c)
+                            (if (<= c 0.03928) (/ c 12.92)
+                              (expt (/ (+ c 0.055) 1.055) 2.4)))
+                          (talktype--color-rgb hex))))
+    (+ (* 0.2126 (nth 0 channels)) (* 0.7152 (nth 1 channels))
+       (* 0.0722 (nth 2 channels)))))
+
+(defun talktype-test--contrast (a b)
+  (let ((la (talktype-test--luminance a)) (lb (talktype-test--luminance b)))
+    (/ (+ (max la lb) 0.05) (+ (min la lb) 0.05))))
+
+(defun talktype-test--between (colour a b)
+  "Non-nil if every channel of COLOUR lies between those of A and B."
+  (cl-every (lambda (c x y) (<= (- (min x y) 0.003) c (+ (max x y) 0.003)))
+            (talktype--color-rgb colour) (talktype--color-rgb a)
+            (talktype--color-rgb b)))
+
+(ert-deftest talktype-test-tail-colour-dark-theme ()
+  ;; doom-henna's default face: the old shadow was 1.2:1.
+  (let ((colour (talktype--tail-color "#bbc2cf" "#21272e" 0.5)))
+    (should (stringp colour))
+    (should (> (talktype-test--contrast colour "#21272e") 3.0))
+    (should (talktype-test--between colour "#bbc2cf" "#21272e"))))
+
+(ert-deftest talktype-test-tail-colour-light-theme ()
+  (let ((colour (talktype--tail-color "#202020" "#fafafa" 0.5)))
+    (should (> (talktype-test--contrast colour "#fafafa") 3.0))
+    (should (talktype-test--between colour "#202020" "#fafafa"))))
+
+(ert-deftest talktype-test-tail-colour-share ()
+  (should (equal (talktype--tail-color "#ffffff" "#000000" 1.0) "#ffffff"))
+  (should (equal (talktype--tail-color "#ffffff" "#000000" 0.0) "#000000"))
+  ;; A share outside 0..1 is clamped.
+  (should (equal (talktype--tail-color "#ffffff" "#000000" 7) "#ffffff")))
+
+(ert-deftest talktype-test-tail-colour-unspecified ()
+  (dolist (none '(nil "unspecified-fg" "unspecified-bg" "no-such-colour" 42))
+    (should-not (talktype--tail-color none "#000000" 0.5))
+    (should-not (talktype--tail-color "#ffffff" none 0.5)))
+  (should-not (talktype--tail-color "#ffffff" "#000000" "half"))
+  (should-not (talktype--tail-color "#ffffff" "#000000" nil)))
+
+(defmacro talktype-test--tail-face (fg bg &rest body)
+  "Run BODY with a fresh `talktype-tentative' under a default face FG on BG."
+  (declare (indent 2))
+  `(let ((saved-spec (get 'talktype-tentative 'face-override-spec))
+         (saved-theme (get 'talktype-tentative 'theme-face))
+         (talktype--tail-applied nil)
+         (talktype-tail-blend 0.5))
+     (unwind-protect
+         (progn
+           (face-spec-set 'talktype-tentative nil 'face-override-spec)
+           (put 'talktype-tentative 'theme-face nil)
+           (cl-letf (((symbol-function 'face-attribute)
+                      (let ((real (symbol-function 'face-attribute)))
+                        (lambda (face attr &rest more)
+                          (if (and (eq face 'default) (eq attr :foreground))
+                              ,fg
+                            (if (and (eq face 'default) (eq attr :background))
+                                ,bg
+                              (apply real face attr more)))))))
+             ,@body))
+       (face-spec-set 'talktype-tentative saved-spec 'face-override-spec)
+       (put 'talktype-tentative 'theme-face saved-theme))))
+
+(defun talktype-test--spec-colour ()
+  (plist-get (cdar (get 'talktype-tentative 'face-override-spec))
+             :foreground))
+
+(ert-deftest talktype-test-tail-face-gets-the-blend ()
+  (talktype-test--tail-face "#bbc2cf" "#21272e"
+    (talktype--tail-update)
+    (should (equal (talktype-test--spec-colour)
+                   (talktype--tail-color "#bbc2cf" "#21272e" 0.5)))
+    (should (eq (plist-get (cdar (get 'talktype-tentative 'face-override-spec))
+                           :slant)
+                'italic))))
+
+(ert-deftest talktype-test-tail-face-follows-a-theme-switch ()
+  (talktype-test--tail-face "#bbc2cf" "#21272e"
+    (talktype--tail-update)
+    (let ((dark (talktype-test--spec-colour)))
+      (cl-letf (((symbol-function 'face-attribute)
+                 (let ((outer (symbol-function 'face-attribute)))
+                   (lambda (face attr &rest more)
+                     (cond ((not (eq face 'default))
+                            (apply outer face attr more))
+                           ((eq attr :foreground) "#202020")
+                           (t "#fafafa"))))))
+        (talktype--tail-theme-changed 'light)
+        (should (equal (talktype-test--spec-colour)
+                       (talktype--tail-color "#202020" "#fafafa" 0.5)))
+        (should-not (equal (talktype-test--spec-colour) dark))))))
+
+(ert-deftest talktype-test-tail-face-blend-option ()
+  (talktype-test--tail-face "#ffffff" "#000000"
+    (let ((talktype-tail-blend 1.0))
+      (talktype--tail-update)
+      (should (equal (talktype-test--spec-colour) "#ffffff")))))
+
+(ert-deftest talktype-test-tail-face-unspecified-falls-back ()
+  (talktype-test--tail-face "unspecified-fg" "unspecified-bg"
+    (talktype--tail-update)
+    (let ((spec (cdar (get 'talktype-tentative 'face-override-spec))))
+      (should-not (plist-get spec :foreground))
+      (should (eq (plist-get spec :inherit) 'shadow))
+      (should (eq (plist-get spec :slant) 'italic)))))
+
+(ert-deftest talktype-test-tail-face-fallback-drops-an-old-colour ()
+  (talktype-test--tail-face "#bbc2cf" "#21272e"
+    (talktype--tail-update)
+    (should (talktype-test--spec-colour))
+    (cl-letf (((symbol-function 'face-attribute)
+               (lambda (&rest _) "unspecified-fg")))
+      (talktype--tail-update))
+    (should-not (talktype-test--spec-colour))))
+
+(ert-deftest talktype-test-tail-face-themed-is-left-alone ()
+  (talktype-test--tail-face "#bbc2cf" "#21272e"
+    (put 'talktype-tentative 'theme-face
+         '((user ((t :foreground "blue")))))
+    (talktype--tail-update)
+    (should-not (get 'talktype-tentative 'face-override-spec))))
+
+(ert-deftest talktype-test-tail-face-user-attribute-is-left-alone ()
+  (talktype-test--tail-face "#bbc2cf" "#21272e"
+    (cl-letf (((symbol-function 'face-attribute)
+               (let ((outer (symbol-function 'face-attribute)))
+                 (lambda (face attr &rest more)
+                   (if (eq face 'talktype-tentative)
+                       "red"
+                     (apply outer face attr more))))))
+      (talktype--tail-update)
+      (should-not (get 'talktype-tentative 'face-override-spec)))))
+
+(ert-deftest talktype-test-tail-face-user-spec-is-left-alone ()
+  ;; Something else wrote the override spec: not ours, so not replaced.
+  (talktype-test--tail-face "#bbc2cf" "#21272e"
+    (put 'talktype-tentative 'face-override-spec '((t :foreground "green")))
+    (talktype--tail-update)
+    (should (equal (talktype-test--spec-colour) "green"))))
+
+(ert-deftest talktype-test-tail-hooks-while-a-dictation-is-open ()
+  (skip-unless (boundp 'enable-theme-functions))
+  (with-temp-buffer
+    (let ((window (selected-window)))
+      (set-window-buffer window (current-buffer))
+      (should-not (memq #'talktype--tail-theme-changed enable-theme-functions))
+      (talktype-begin)
+      (unwind-protect
+          (progn
+            (should (memq #'talktype--tail-theme-changed enable-theme-functions))
+            (should (memq #'talktype--tail-theme-changed
+                          disable-theme-functions)))
+        (talktype-end))
+      (should-not (memq #'talktype--tail-theme-changed enable-theme-functions))
+      (should-not (memq #'talktype--tail-theme-changed
+                        disable-theme-functions)))))

@@ -25,6 +25,8 @@ from typing import NamedTuple
 
 import requests
 
+from talktype import soniox as soniox_module  # the `soniox` query below takes the name
+
 TIMEOUT_S = 10
 PROJECTS_CACHE_NAME = "deepgram_projects.json"
 # How long the listed projects are trusted: a key that gains a project is
@@ -296,6 +298,7 @@ def soniox(key: str, get: Get = requests.get, timeout: float = TIMEOUT_S) -> Cre
     speech-to-text one is answered 403, which is named as such. With
     invoice billing there is no prepaid balance to show.
     """
+    wrong_type = soniox_module.balance_key_problem(key)
     data = _json(
         get,
         f"{SONIOX_URL}/organization/balance",
@@ -303,7 +306,10 @@ def soniox(key: str, get: Get = requests.get, timeout: float = TIMEOUT_S) -> Cre
         timeout,
         "Soniox balance",
         forbidden=(
-            "the key lacks the organization permission (HTTP 403); "
+            f"{wrong_type} (HTTP 403); set usage.soniox_key_command or "
+            f"soniox_key_env to one, from {SONIOX_CONSOLE}"
+            if wrong_type
+            else "the key lacks the organization permission (HTTP 403); "
             "use a key with it (usage.soniox_key_command or soniox_key_env) "
             f"from {SONIOX_CONSOLE}"
         ),

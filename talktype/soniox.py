@@ -52,12 +52,57 @@ CHUNK_BYTES = RATE * 2
 TERM_BYTES = 6000
 # Final tokens that mark an end, not words: an endpoint, a finalize.
 MARKERS = ("<end>", "<fin>")
-# The error codes that mean the key: read it again next time.
+# The error codes that mean the key: read it again next time. A 403 counts
+# only when its type says permission (`permission_denied`: the key is of the
+# wrong type); a rate limit or a spent balance (#153) never does.
 REFUSED = (401,)
+PERMISSION = 403
+# Soniox has two key types: a project key transcribes, an organization key
+# reads the balance (#221); neither does both. The prefix tells them apart
+# (older keys have none of these: they go on as before).
+ORG_PREFIX = "snx_org_"
+PROJECT_PREFIX = "snx_proj_"
 # Anything as long as a key that looks like one is cut from error texts.
 _KEY_LIKE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9_-]{32,}(?![A-Za-z0-9])")
 # A last provisional word ending so is complete; else it may still grow.
 _WORD_END = (".", ",", "!", "?", ";", ":")
+
+
+def key_type(key: str) -> str | None:
+    """"organization" or "project" by the key's prefix; None for any other."""
+    if isinstance(key, str):
+        if key.startswith(ORG_PREFIX):
+            return "organization"
+        if key.startswith(PROJECT_PREFIX):
+            return "project"
+    return None
+
+
+def stream_key_problem(key: str) -> str | None:
+    """Why `key` can't dictate, or None; the text never holds the key."""
+    if key_type(key) == "organization":
+        return (
+            f"Soniox organization key (balance only); dictation needs a "
+            f"project key ({PROJECT_PREFIX}…)"
+        )
+    return None
+
+
+def balance_key_problem(key: str) -> str | None:
+    """Why `key` can't read the balance, or None; never holds the key."""
+    if key_type(key) == "project":
+        return (
+            f"Soniox project key (dictation only); the balance needs an "
+            f"organization key ({ORG_PREFIX}…)"
+        )
+    return None
+
+
+def _is_refused(event: dict) -> bool:
+    code = event.get("error_code")
+    if code in REFUSED:
+        return True
+    return code == PERMISSION and "permission" in str(event.get("error_type") or "").lower()
 
 
 def language(code: str | None) -> str | None:
@@ -177,7 +222,7 @@ class Transcript:
     interim: str = ""  # the held word and the provisional text after it
     held: str = ""  # final text not written yet: a word that may still grow
     error: str | None = None  # the first error, which ends the session
-    refused: bool = False  # the error is 401: read the key again
+    refused: bool = False  # the error is 401 or a 403 permission error: read the key again
     quota: bool = False  # the error is a used-up credit or quota (#153), not a rate limit
     # "no", "sent" (the empty text frame), then "answered" (finished)
     final_commit: str = "no"
@@ -195,7 +240,7 @@ class Transcript:
             return []
         if event.get("error_code") is not None or event.get("error_type"):
             self.error = self.error or _reason(event)
-            self.refused = self.refused or event.get("error_code") in REFUSED
+            self.refused = self.refused or _is_refused(event)
             # 402: the balance is used up ("Organization balance exhausted"),
             # https://soniox.com/docs/stt/api-reference/websocket-api (error
             # codes); 429 is a rate limit and never counts.

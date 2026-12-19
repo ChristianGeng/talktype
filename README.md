@@ -2256,6 +2256,15 @@ transcription:
   sent. Without credit Soniox answers the start request with
   `organization_balance_exhausted` (402), which fails the stream like any
   other error.
+- **Two key types** (#253). Soniox has project keys (`snx_proj_…`), which
+  transcribe, and organization keys (`snx_org_…`), which only read the
+  balance; neither does both, so the stream's `api_key_*` needs a project
+  key and `usage.soniox_key_*` an organization key. A stream started with
+  an `snx_org_` key fails at once, without connecting, saying so
+  (`⚠️ STREAM FAILED`); the key is never shown. Keys with another prefix
+  go on as before. A 401, or a 403 `permission_denied`, makes TalkType
+  read the key again at the next dictation, so a key fixed in your
+  password store works without a restart.
 - **Balance** (#221). `talktype-usage` reads the prepaid USD left
   (`GET /v1/organization/balance`) and `usage.low_balance.soniox` warns at
   start, see [Usage and cost](#usage-and-cost). The key needs Soniox's
@@ -2266,7 +2275,9 @@ transcription:
   Soniox).
   A speech-to-text-only key gets HTTP 403, shown as a balance line that
   names the missing permission and the console
-  (`https://console.soniox.com`), never an error. An exhausted balance is
+  (`https://console.soniox.com`), never an error; for a `snx_proj_` key
+  the line says it is a project key and the balance needs an
+  organization key (`snx_org_…`). An exhausted balance is
   shown as such (with autopay, if on); with invoice billing there is no
   prepaid balance and the line says so.
 
@@ -2601,6 +2612,15 @@ the functions in [`talktype.el`](talktype.el):
 - `talktype-set-tail` shows the words a Whisper or Parakeet pass heard but
   has not settled on yet, dimmed (face `talktype-tentative`) at the end of
   the region, and the next pass rewrites them; see the tail below.
+  The face is italic, in a colour halfway between the `default` face's
+  foreground and background, computed from the current theme and again
+  when you switch themes (some themes make `shadow`, the old look,
+  almost the background). `talktype-tail-blend` (default `0.5`) is the
+  share of the foreground: 1 is the text's own colour. On a text
+  terminal where no colour can be computed it stays `shadow` in italics.
+  To set your own look, customize the face (`M-x customize-face`,
+  `custom-set-faces`, `set-face-attribute`, or define it in your theme):
+  TalkType then leaves it alone.
 - `talktype-end` removes the tail and the underline and closes the region. The whole
   dictation is one undo step, unless you edited the buffer yourself
   meanwhile: then its chunks stay separate undo steps, so undoing the
@@ -2712,6 +2732,27 @@ instead of using a clone: in Doom's `packages.el`
 and `(use-package! talktype)` in `config.el`, then `doom sync` and restart
 Emacs (`doom/reload` does not add a newly installed package to the
 `load-path`).
+
+From MELPA (once the package is accepted there; until then use the clone
+or the recipe above), the package is `talktype`:
+
+```elisp
+(require 'package)
+(add-to-list 'package-archives '("melpa" . "https://melpa.org/packages/") t)
+(use-package talktype
+  :ensure t)                                ; or M-x package-install RET talktype RET
+```
+
+The recipe MELPA is given is
+
+```elisp
+(talktype :fetcher github :repo "ChristianGeng/talktype" :files ("talktype.el" "LICENSE"))
+```
+
+Installing the package gives Emacs the functions and the lighter
+(`talktype-mode`); it does nothing else without the TalkType program, which
+records, transcribes and calls the functions through `emacsclient`. Install
+that first (see [Installation](#installation)).
 
 `talktype.el` is only the Emacs side: the dictation, the profiles and the
 service come from TalkType itself, installed as a uv tool (see
