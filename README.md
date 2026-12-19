@@ -601,6 +601,42 @@ talktype --stream
 Every option can also be set in the config file; command-line flags win.
 `talktype --help` lists them all.
 
+### Transcribing a file
+
+`talktype --file PATH` transcribes an audio or video file and exits:
+
+```bash
+talktype --file meeting.m4a                    # the text on stdout
+talktype --file meeting.m4a --output notes.txt # or into a file
+talktype --file talk.mp4 --language de --final-engine api
+```
+
+- **Engine.** The one a dictation's final pass uses (`transcription.final_engine`,
+  else local Whisper): Whisper, Parakeet, Nemotron, or the batch API of
+  `transcription.api_url` as the retry key sends a recording (`--api URL`,
+  `mode: api`, or `final_engine: api`). Never a stream engine. Config, profile,
+  `language.yaml`, vocabulary, `text.prompt`, `text.numbers` and `replacements`
+  apply as for a dictation; `--profile`, `--language`, `--api`,
+  `--final-engine` and `--model` override them.
+- **Beside the service.** No hotkeys, no display, no microphone (PortAudio),
+  no instance lock: it runs while TalkType does, and imports neither pynput
+  nor sounddevice. The text goes to stdout alone; progress, warnings and
+  errors go to stderr, with exit status 1 for an error (an unreadable file,
+  a refused API request, a bad config).
+- **Formats.** A PCM WAV is read directly; mp3, m4a, ogg, flac, video and the
+  rest through PyAV (FFmpeg), which the `local` extra installs. Every file is
+  converted to 16 kHz mono first. A file that can't be read is an error naming
+  it, never an empty text.
+- **Long files.** Local engines take any length. An API with a request size
+  limit (OpenAI: 25 MB, about 13 minutes as 16 kHz WAV) refuses a longer file
+  with an error saying so; nothing is cut. Split the file, or use a local
+  engine or another provider.
+- **Usage.** The file is counted in [the usage file](#usage-and-cost) as
+  kind `file`, at the engine's price. The API key never appears in any output.
+- **Emacs.** `M-x talktype-transcribe-file` asks for a file, runs
+  `talktype --file` in the background (`talktype-command`) and inserts the text
+  where point was, as one undo step; errors show in the echo area.
+
 ### Configuration file
 
 `~/.config/talktype/config.yaml`, with every key and its default. Keys whose
@@ -759,7 +795,7 @@ Balances
 - **What is counted.** Each use of an engine appends one line to
   `~/.cache/talktype/usage.jsonl` (readable by you only, like the
   history): the time, the kind (`stream` while you speak, `final` after
-  you stop, `retry` from the retry key), the engine, the provider, the
+  you stop, `retry` from the retry key, `file` from `talktype --file`), the engine, the provider, the
   model, the language, the seconds of audio and the price per minute
   then. A cloud stream counts the audio it sent; an API request the
   recording it sent, once the API answered. Streaming and an API final

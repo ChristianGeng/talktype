@@ -209,6 +209,26 @@ loads neither pynput, sounddevice nor X11
   `ProfileError` into a config error; `tests/conftest.py` sets
   `TALKTYPE_PROFILE=none` so a developer's own profile never reaches the
   tests.
+- **`talktype/cli.py`, `talktype/transcribe_file.py`** — `talktype --file PATH
+  [--output FILE]` (#263, README's [Transcribing a file](README.md#transcribing-a-file)).
+  The `talktype` command is `talktype.cli:console`, which looks for `--file`
+  (`wants_file`) before importing `talktype.app` (pynput, sounddevice), which
+  it imports only for the other modes; `app.main` also hands `--file` over,
+  and `app.parse_args` lists `--file` / `--output` for `--help` only.
+  `transcribe_file` never imports the app (`tests/test_package_imports.py`,
+  and a subprocess test with a real HTTP server): config through
+  `usage.load_config`, `settings_from` (engine: `--api` / `mode: api` →
+  api, else `final_engine`, else whisper; never a stream engine), `decode`
+  (PCM WAV with the standard library, else PyAV, 16 kHz mono float32;
+  `FileError` for a file it can't read), local engines through
+  `load_whisper` (tests replace it) / parakeet / nemotron, and `transcribe_api`,
+  a copy of the app's batch requests (Deepgram, ElevenLabs, Speechmatics,
+  OpenAI form, custom server) taking explicit `Settings`; a change to
+  `app.transcribe_*` must be made here too. `API_MAX_BYTES` refuses a file
+  over a provider's size limit (OpenAI 25 MB). Usage kind `file`
+  (`usage.KINDS`). Text on stdout alone, everything else on stderr.
+  `talktype-transcribe-file` in `talktype.el` runs `talktype-command --file`
+  asynchronously (ERT tests with script commands).
 - **`talktype/profile_cli.py`** — the `talktype-profile` command
   (`talktype.profile_cli:main`, behaviour in the README's
   [Profiles](README.md#profiles)): `selectable` names (`/` for folders
