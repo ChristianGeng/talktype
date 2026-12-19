@@ -29,6 +29,7 @@ SECTIONS = (
     "replacements",
     "usage",
     "providers",
+    "log",
 )
 
 

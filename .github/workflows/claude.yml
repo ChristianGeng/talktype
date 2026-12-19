@@ -90,6 +90,15 @@ jobs:
       # pull request that a person reviews and merges.
       # It may open that pull request itself (`gh pr create`; the repository
       # lets Actions create pull requests), never merge it.
+      # It may fetch and merge main into its branch (`git fetch`, `git merge`)
+      # to resolve conflicts; it commits and pushes through the action.
+      # On a pull request the action restores CLAUDE.md (and .claude/ etc.)
+      # from the base branch before Claude starts, so a pull request cannot
+      # give Claude instructions (docs/security.md of the action). Our PRs
+      # change CLAUDE.md, so that copy shows as an uncommitted edit: git merge
+      # refuses and a commit would revert the branch's notes. Having read the
+      # base copy at start, Claude may take the branch's back with exactly
+      # `git checkout HEAD -- CLAUDE.md` before merging, editing or committing.
       - name: Trusted thread
         id: trust
         env:
@@ -112,7 +121,7 @@ jobs:
             echo "::notice::Text by others in #$N: Claude runs without shell tools."
             echo 'args=' >> "$GITHUB_OUTPUT"
           else
-            echo 'args=--allowedTools "Bash(uv:*),Bash(xvfb-run:*),Bash(emacs:*),Bash(TALKTYPE_EXPECT_BEAUPY=*),Bash(TALKTYPE_REQUIRE_E2E=*),Bash(bash -n:*),Bash(shellcheck:*),Bash(gh pr create:*),WebFetch,WebSearch"' >> "$GITHUB_OUTPUT"
+            echo 'args=--allowedTools "Bash(uv:*),Bash(xvfb-run:*),Bash(emacs:*),Bash(TALKTYPE_EXPECT_BEAUPY=*),Bash(TALKTYPE_REQUIRE_E2E=*),Bash(bash -n:*),Bash(shellcheck:*),Bash(gh pr create:*),Bash(git fetch:*),Bash(git merge:*),Bash(git checkout HEAD -- CLAUDE.md),WebFetch,WebSearch" --append-system-prompt "CLAUDE.md in the working tree is the base branch copy the action restored before you started (this branch version is in .claude-pr/CLAUDE.md). Before git merge, before editing CLAUDE.md and before committing, run: git checkout HEAD -- CLAUDE.md. Never commit the base copy over this branch version."' >> "$GITHUB_OUTPUT"
           fi
           rm authors.txt
       - name: Run Claude

@@ -156,8 +156,8 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
 - New behaviour comes with tests (pytest, and ERT for `talktype.el`).
   Keep logic that can be tested without audio or X11 in its own module in
   `talktype/`, as
-  `apikey.py`, `engines.py`, `capabilities.py`, `comparison.py`, `balance.py`, `usage.py`, `profiles.py`, `profile_cli.py`, `providers.py`, `language.py`, `streaming.py`, `numerals.py`,
-  `replacements.py`, `interim.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py`, `elevenlabs.py`, `gemini.py`, `speechmatics.py`, `soniox.py`, `emacssocket.py`, `emacstext.py`,
+  `apikey.py`, `engines.py`, `capabilities.py`, `credit.py`, `comparison.py`, `balance.py`, `usage.py`, `profiles.py`, `profile_cli.py`, `providers.py`, `language.py`, `streaming.py`, `numerals.py`,
+  `replacements.py`, `interim.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py`, `elevenlabs.py`, `gemini.py`, `speechmatics.py`, `soniox.py`, `gladia.py`, `emacssocket.py`, `emacstext.py`,
   `modifiers.py` and `wizard_config.py` do.
 - `requirements.txt` is the older all-in-one list: the core dependencies
   from `[project] dependencies` (platform markers included) plus the
@@ -188,6 +188,15 @@ loads neither pynput, sounddevice nor X11
   returns a `Transcript`, whose `hosted` is false after the Whisper
   fallback), on the retry key and in the API after a stream engine heard
   no words.
+- **Status lines and dictated text (#245)** — `show_status` prints to stdout,
+  the journal under the service. A detail holding dictated words goes through
+  `dictated(text)` in `talktype/app.py` (the first 50 characters on a
+  terminal, else `(N words)`, unless `log.dictated_text` /
+  `--log-dictated-text`, read by `log_dictated_text()`); a new status quoting
+  text must use it. `set_terminal_title` writes nothing and minimal mode
+  prints plain lines when `stdout_is_terminal()` is false. `log` is in
+  `profiles.SECTIONS`, so a profile switch refuses a non-mapping `log`.
+  `tests/test_status_privacy.py`.
 - **`talktype/apikey.py`** — `ApiKey`, the [API key](README.md#api-key) the API
   mode sends as a Bearer token, from `api_key_env` or the first line of
   `api_key_command`, read on the first request (not at start), kept in
@@ -300,14 +309,125 @@ loads neither pynput, sounddevice nor X11
   `engines.choose`); `entry()` is one engine's entry for the app's
   settings. `cost_per_min()` reads the config's `cost_per_min:`
   overrides, which price the usage records (#138); `balance` is
-  `balance.deepgram` for the Deepgram entries and `balance.elevenlabs`
-  for the ElevenLabs ones. `hosted_provider` tells a hosted provider
+  `balance.deepgram` for the Deepgram entries, `balance.elevenlabs`
+  for the ElevenLabs ones and `balance.soniox` for Soniox's (#221). `hosted_provider` tells a hosted provider
   not running Whisper from Whisper (#155): the Whisper server, an
   OpenAI-compatible API, and OpenAI or OpenRouter with a `whisper-*`
   model (`whisper_model`; `whisper-1` without `api_model`).
   `tests/test_capabilities.py`
   checks the entries against the
   modules that build the requests, and `capabilities_for` against the app.
+- **`talktype/credit.py`** — a cloud stream engine whose credit or quota is
+  used up (#153; README's [When the cloud credit runs out](README.md#when-the-cloud-credit-runs-out)).
+  Each provider's own module decides which of its errors that is, as a
+  `quota` flag on its `Transcript` (and `realtime.RealtimeError.quota` for
+  an HTTP 402 handshake; `elevenlabs.batch_quota`, `deepgram.batch_quota`,
+  `gladia.quota_error`), with the doc page named in a comment. Shared here:
+  `lacks` / `error_lacks` (words of a spent balance, never a rate limit:
+  429, concurrency, "per minute", "retry in" exclude), `payment_required`
+  (HTTP 402), `local_engine` (Nemotron if installed, else Whisper) and the
+  status / log wording (names only, never a key or text). In
+  `talktype/app.py`, `RealtimeSession._fail` sets `quota` (from the
+  transcript or `RealtimeError`), shows `⚠️ CREDIT` and plays no error beep;
+  `transcribe_and_paste` then calls `rescue_credit()` before the API
+  "asking" branch and the retry-key failure path: `switch_to_local()` loads
+  the engine on demand (`load_nemotron`, `load_whisper_late`; the other
+  one if it fails; `None` if both, and then the old failure path runs),
+  sets `config.stream_engine` (a cloud one) to it for the rest of the run
+  and `credit_local` (the engine the retry key then uses, Nemotron maybe
+  being the only one loaded); `final_engine` (`api`) follows only if the
+  API is the vendor that ran out (`capabilities.same_vendor`, by host: the
+  stream's `vendor_hosts` or the vendor's batch-host test in
+  `BATCH_VENDOR`, `speechmatics.is_speechmatics`, `deepgram.is_deepgram`,
+  `elevenlabs.is_elevenlabs`; the WebSocket host validation is
+  unchanged; the batch path, where the API itself refused, always), and
+  `transcribe_locally()` transcribes the whole recording, of which
+  `streaming.aligned_rest` writes the words not typed. `rescue_credit`
+  returns False (STREAM FAILED, recording kept for the retry key) when the
+  local engine hears nothing, only what `dropped()` calls made up, or when
+  `aligned_rest` finds no boundary (None). `aligned_rest` accepts only a
+  tight span (`_span_ends`): typed words in order, the last matched, at
+  most `max(1, len(typed) // 5)` transcript words skipped and as many
+  typed words unmatched, no skipped word ending a sentence, the span
+  starting within that many words of the transcript's start, the first
+  typed word allowed to be missing; all matches must end at one word and
+  the last typed word must not occur again after it. So "22" against
+  "twenty two" passes only in a long phrase, and a phrase stitched from
+  other sentences never does. The search is bounded: a best-first search
+  over matched words (heap on typed words used, then lost + skipped), a
+  state dominated by one with no more lost and skipped words at the same
+  (typed words used, last index) dropped, a stop at a second distinct end,
+  and `ALIGN_MAX_STATES` expansions (and `ALIGN_MADE_PER_STATE` times as
+  many queued) before it gives up with None, so a few minutes of agreeing
+  text is a few hundred states and a pathological one keeps the recording.
+  `rescue_credit` catches any exception from the alignment, `MemoryError`
+  too, logs its type and returns False, so the pending audio is cleared
+  only after a rescue that worked. The batch APIs raise
+  `CreditExhausted` (a `RuntimeError`, the old message), which
+  `transcribe()`, the retry key and the empty-stream recovery turn into the
+  same switch (`transcribe_api_or_local`).
+  `transcription.credit_fallback` / `--credit-fallback` (#238): `local`
+  (default; `true`), `error` or `off` (`false`, `--no-credit-fallback`),
+  normalised by `credit.mode` in `parse_args()` (else a config error naming
+  the three) and read with `credit_mode()` (`credit_fallback_on()` is
+  `local`). The status carries the provider's message: `credit.reason`
+  scrubs it (given secrets, URLs, `key=`, key-like runs; the session's
+  `_secret` and `credit_secrets()`, the API key), `status_detail` /
+  `error_detail` shorten it into 50 characters, `now <engine>` always kept;
+  `RealtimeSession._fail` stores it as `credit_why`. Under `error`:
+  `_fail` shows `❌ CREDIT` with a beep and `block_credit()` records the
+  engine (stream) or host (batch: `refuse_credit`, which also puts the
+  status on `CreditExhausted.detail`) in `credit_blocked`; no switch, no
+  asking the API after the stream; the recording stays for the retry key,
+  also when words were typed already (the `CreditExhausted` handler of
+  `transcribe_and_paste` returns before the pending audio is cleared);
+  `credit_refusal()` (the record key's `on_press`, before `RecordKey`
+  moves) refuses a dictation that needs that account until restart: its
+  stream engine, or a batch pass it can't finish without
+  (`batch_is_mandatory()`: the API mode, or `final_engine: api` beside
+  Whisper or Parakeet). Beside Nemotron or a cloud stream the API is only
+  a backup: `backup_refusal()` is checked when the stop is about to call
+  it, which then sends no request, shows `❌ CREDIT` and keeps the
+  recording. The retry key is never refused and shows `❌ CREDIT` for a
+  refusal. `tests/conftest.py` resets `credit_blocked`.
+  **The profile follows the engine (#246,
+  `transcription.credit_fallback_profile`, default `credit.DEFAULT_PROFILE`
+  `local/nemotron`, `none` off):** `switch_to_local` calls
+  `switch_credit_profile(kind, source)` after the in-process switch: it
+  links the profile with `profile_cli.use` (shared code, atomic rename, no
+  subprocess, **never `restart`**), only if `profile_owns[kind]`
+  (`stream` or `batch`): `load_config_file` records `profile_keys` (the
+  linked profile's `transcription` keys) and `profile_linked` (not
+  `--profile` / `$TALKTYPE_PROFILE`), `parse_args` decides
+  `profile_owns` through `decide_profile_owns(given_options, args)` and
+  `credit.profile_selected` (stream: `stream_engine` set by the profile,
+  no flag; batch: the profile's `api_url`, or its `provider` while
+  config.yaml (`base_keys`) sets no `api_url`; never `mode` or
+  `final_engine`; no `--api` or key flag, `credit.KEY_FLAGS`). It also
+  records `profile_link` (the link's target at start) and `cli_values`
+  (the stream flag, engines and `--api` the command line gave). A switch
+  needs `link_unchanged()` (a `use --no-restart` since is the user's) and
+  `fallback_start_problem(name)`, side-effect-free: the profile over
+  config.yaml (`providers.resolve`) and the language override, the engine
+  names, key settings as text, `engines.choose` with the installed extras
+  (skipped for an API-only start: `--api`, or `mode: api` with an
+  `api_url`); the same check is the start-up warning. It never raises: an
+  unexpected error is a problem named by its type, so the start and the
+  rescue go on. `base_keys` holds only keys with a set value
+  (`providers._is_set`), as the resolver counts a base `api_url`. `credit_profile_name()` keeps a parsed `None` as off
+  (the default only for a missing attribute). A failure (`SwitchError`, a
+  profile the next start rejects) only logs
+  `credit: profile not switched: …`; `credit_profile_problem()` is the
+  start-up warning in `print_banner` (only when `profile_owns`). The log
+  line is `credit.profile_line`, the status `status_detail(…, profile)`
+  (`; profile NAME` replaces `; now ENGINE`). `tests/conftest.py` resets
+  `profile_owns` so no test touches a real link. `talktype.el`'s watch
+  sees the rename (ERT test).
+  `tests/test_credit.py` (pure, per provider)
+  and `tests/test_credit_session.py` (fake sessions);
+  `tests/test_credit_profile_pure.py` and `tests/test_credit_profile.py`
+  for the profile. **Written from the
+  docs, never run against an account without credit.**
 - **`talktype/comparison.py`** — the README's engine comparison table
   ([Choosing an engine](README.md#choosing-an-engine), #140), generated
   from `capabilities.ENTRIES` (plus `engines.ENGINE_EXTRA` and
@@ -324,8 +444,24 @@ loads neither pynput, sounddevice nor X11
   provider by day and month; `settings` checks the config's `usage:`
   section (balance keys, `low_balance`), `balances` and `low_balances`
   query `talktype/balance.py` (Deepgram's projects and balances with a
-  `billing:read` key, ElevenLabs' subscription; OpenAI and Mistral are
-  console only), `warn_at_start` in a thread of its own;
+  `billing:read` key, ElevenLabs' subscription, Soniox's
+  `/v1/organization/balance` with an organization-permission key: a 403
+  is a line naming the permission, invoice billing an error, an exhausted
+  balance a note; `settings` takes `soniox_key_*`, else the Soniox stream's
+  `api_key_*`; OpenAI and Mistral are console only), `warn_at_start` in a thread of its own;
+  `balances` and `low_balances` ask the providers in parallel
+  (`_in_parallel`: one daemon thread each, key command included, so a
+  blocked key store never delays the interpreter's exit; output order
+  fixed), the queries share one `requests.Session` each,
+  `balance.ProjectCache` keeps Deepgram's project ids for
+  `PROJECTS_MAX_AGE_S` (listed again on 403/404, when older, and on
+  `--refresh`), and `balances.json` (`read_balance_cache`,
+  `remember_balances`, `usage.balance_cache_s`, `--refresh`; #226) shows
+  young balances with their age. Each entry carries a `scope`, a hash of
+  the provider, the key settings (command or variable name, never a
+  value) and the Deepgram project: another profile's balance is neither
+  shown nor offered as last known; `tests/conftest.py` points
+  `balance.cache_dir` at a temporary directory;
   `unused_providers` (#159) names the providers the profiles use
   (`profile_cli.available`, each merged over config.yaml without the
   active profile or language file) with no usage in the listed days and
@@ -345,12 +481,17 @@ loads neither pynput, sounddevice nor X11
   (`/projects/{id}/usage/breakdown?endpoint=listen`, `hours` × 3600, a
   key with the usage scope; a refusal says so) return `{day: Billed}` or
   raise `BalanceError`; `own` sums a provider's records by UTC day,
-  `lines` words each day (matches / not from this machine / more than
-  billed). ElevenLabs, OpenAI and Mistral are `NO_API`. `usage.compare`
-  reads the keys (`usage.soniox_key_*`, Deepgram's billing key and
-  project) through `_ask`, asks the providers in parallel and never puts a
-  key into a line; `talktype-usage-compare` in `talktype.el` passes
-  `--compare`.
+  `lines` words each day. Soniox's figure is dollars and TalkType's is
+  minutes × the recorded price (an estimate, a `cost_per_min` override may
+  be low), so a surplus is "billed above that estimate", never attributed
+  to another machine; only Deepgram's audio time says "not from this
+  machine". Records name no project, so with `deepgram_project` set no
+  match is claimed. The window ends on the UTC day. ElevenLabs, OpenAI and
+  Mistral are `NO_API`. `usage.compare` reads the keys
+  (`usage.soniox_key_*`, Deepgram's billing key and project) through
+  `_ask`, asks the providers through `_in_parallel` and never puts a key
+  into a line; `talktype-usage-compare` in `talktype.el` passes
+  `--compare` (not with the prefix argument).
 - **`talktype/streaming.py`** — which words of a growing transcript are safe to
   type (stable prefix, sentence cut, remainder) and which form the
   unsettled tail (`tail`), and where the final pass after streaming starts
@@ -418,7 +559,12 @@ loads neither pynput, sounddevice nor X11
   `talktype/app.py` asks it once per second and stops through the record
   key's stop path, never from the audio callback. Also `peak_level`
   (the loudest 50 ms segment, as `has_speech()` measures it) and
-  `silence_reason`, the cause in every NO SPEECH line.
+  `silence_reason`, the cause in every NO SPEECH line. `DecodeWatch`
+  (#124) is `NemotronSession`'s diagnostic: from each batch of audio fed
+  and whether it gave words it returns the log lines (first sound and
+  first word delays, a run of `LOUD_RUN_S` loud audio without words, loud
+  audio after the last word at `finish()`); seconds and levels only, no
+  text, no audio kept; times come from `stream_clock`.
 - **`talktype/undo.py`** — `LastDictation`, what the undo key removes: the last
   dictation's routes, kitty window, the text written (after
   replacements; its length is the DEL count, a line break refuses),
@@ -788,6 +934,78 @@ loads neither pynput, sounddevice nor X11
   the output, a status, a close reason or the usage file, with the real
   client too. No retry engine: the async API needs upload, job and
   polling; the retry goes to Whisper or an `api_url`.
+- **`talktype/assemblyai.py`** — AssemblyAI streaming for
+  `stream_engine: assemblyai-realtime` (#215, same extra; behaviour in the
+  README's [AssemblyAI section](README.md#assemblyai-a-turns-final-text-while-you-speak-a-live-tail-in-emacs);
+  the doc pages each detail comes from are in the module docstring; **not
+  run live**: no key in CI): `stream_url` (the settings in the query:
+  `speech_model`, `pcm_s16le`, 16 kHz, `language_codes` as a JSON list of
+  the language part, a bias, `keyterms_prompt` within `keyterms_that_fit`:
+  100 terms of at most 50 characters; the URL's other parameters kept; **no
+  key**: it goes as the `Authorization` header alone, no scheme,
+  `realtime.connect(..., header="Authorization")`), `chunks` (binary,
+  100 ms; the server wants 20 to 1000 ms, so a remainder under 20 ms joins
+  the piece before or is padded), `terminate` (`{"type": "Terminate"}`,
+  which finalizes the open turn), `REGION_HOSTS` (the US and EU hosts, for
+  `providers.stream_url`) and `Transcript`: a `Turn` with `end_of_turn` is
+  written whole and ends a turn (the `("", True)` marker), once per
+  `turn_order` (a formatted repeat is ignored; an empty one writes
+  nothing); a partial `Turn` is `interim` (the Emacs tail), and with
+  `type_interim` goes through `interim.Segment` (the last word only
+  complete after a space or sentence mark); `Termination` after
+  `committing()` answers, and a turn still open then (or `flush()` after a
+  failure) is written from its partial text and sets `uncertain`;
+  `Error` (`error_code`, `error`) sets `error`, and 1008 or
+  "Unauthorized Connection" `refused` (`refused_text`: AssemblyAI closes
+  with 1008, no HTTP status, so `AssemblyAIRealtimeSession._fail` also
+  forgets the key by it); `scrub` cuts the session's own key (`_secret`,
+  any length) and key-like runs from every failure text.
+  `tests/test_assemblyai_session.py` fails if the key reaches a message, the
+  URL, the output, a status, a close reason or the usage file, with the
+  real client too. `AssemblyAIRealtimeSession` in `talktype/app.py` is
+  `DeepgramRealtimeSession` with these hooks (`_setup` returns None).
+  No `text.verbatim` switch, no `text.prompt`; no retry engine (the retry
+  goes to Whisper or an `api_url`, as Soniox).
+  `Termination`'s `session_duration_seconds` (what AssemblyAI bills) and
+  `audio_duration_seconds` are kept (`_seconds`: finite numbers >= 0, a
+  later unusable value keeps the earlier one);
+  `AssemblyAIRealtimeSession.billed_seconds()` returns the session time,
+  else `seconds_sent` (`RealtimeSession`'s default), and `record_dictation`
+  writes it to the usage file.
+- **`talktype/gladia.py`** — Gladia live for `stream_engine: gladia-realtime`
+  (#216, same extra; behaviour in the README's
+  [Gladia section](README.md#gladia-final-utterances-while-you-speak-a-live-tail-in-emacs)).
+  The one cloud engine that starts with HTTP: `init_body` (model, `wav/pcm`
+  16 kHz mono, `language_config.languages` from `language`, partial and
+  final transcripts, `endpointing` `ENDPOINTING_S`, the vocabulary as
+  `realtime_processing.custom_vocabulary` within `terms_that_fit`, 100
+  terms: the docs name no limit) and `headers` (the key as `x-gladia-key`,
+  never in the body) make `POST /v2/live`; `websocket_url` takes the
+  answer's `url` (wss, or ws to this machine; ValueError otherwise), which
+  holds a temporary token; `error_message` reads a refused request's body.
+  Audio is binary frames (`chunks`, at most a second), the end is
+  `end()` = `{"type": "stop_recording"}`. `Transcript`: `transcript`
+  messages with `data.is_final` (final utterances written with a space
+  before, each ending a turn; partial ones are `interim`, the Emacs tail,
+  and with `type_interim` an `interim.Segment`); the answer is
+  `post_final_transcript` after `committing()`, or a clean close after it
+  (`close()`); an `error` object (`status_code`, `exception`, `message`)
+  sets `error`, 401/403 `refused`; typed words no final confirmed at the
+  end set `uncertain`. **The key and the WebSocket URL's token must never
+  reach a log line, error, status, close reason or usage record**: `scrub`
+  cuts the secrets given (key and `token_values(url)`), `token=` queries
+  and key-like runs. `GladiaRealtimeSession` in `talktype/app.py` is
+  `DeepgramRealtimeSession` with `_init` (the POST through
+  `requests.post`, `allow_redirects=False`, errors named by
+  `redacted(url)` and status only), `_connect` (init, then
+  `realtime.connect(ws_url, key, in_url=True)`: no key header on the
+  socket), `_fail` (scrubs key and token) and `_closed_complete`.
+  `gladia_realtime_url` is the https init URL, which the config check
+  accepts instead of wss (`capabilities.STREAM_URLS` holds it too; the
+  vendor host for providers is `api.gladia.io`). No retry engine
+  (pre-recorded is an upload and a job): the retry goes to Whisper or an
+  `api_url`. No filler switch, no `text.prompt`. **Written from the docs,
+  never run against the live service** (no key in CI).
 - **`talktype/setup_wizard.py`** — first-run wizard (mode, hotkey by key press,
   model, language, optional systemd user service); writes the config.
   `wizard_config.py` (`updated`, `clashes`, `shown`) is its config logic
@@ -860,7 +1078,18 @@ In the repository root:
   follows, so the other elements are wrapped unchanged as one element
   behind `""` and TalkType's follow. The emacsclient
   functions never depend on it. `talktype-command-map` is unbound
-  (`talktype-mode-map` stays empty).
+  (`talktype-mode-map` stays empty). The lighter's mouse-1 and mouse-3
+  (`talktype--status-mouse-map`) call `talktype-status-menu` (#213), a
+  popup of `talktype--status-menu` (an `easy-menu` list; the items are in
+  the README's [Mode line section](README.md#emacs)), built from
+  `talktype--status-listing` only (never a process; "not read yet"
+  without a listing; the empty folder is "Top-level profiles", an
+  errored language listing ticks nothing). Opening it starts
+  `talktype--status-refresh`, since the watch ignores profile files.
+  `talktype-dispatch` is a `transient` prefix over
+  `talktype--dispatch-suffixes`, defined on first call after
+  `(require 'transient nil t)`, else the popup at point; `d` in
+  `talktype-command-map`.
 - **`install.sh`** — Linux installer: system packages per distro
   (apt/dnf/pacman/zypper), uv via the official installer if missing, then
   `uv tool install --force --managed-python --python 3.13 'talktype[<extras>] @ git+…'`

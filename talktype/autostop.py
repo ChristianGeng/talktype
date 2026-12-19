@@ -76,6 +76,98 @@ class LoudnessMeter:
         return bool(np.any(rms > self.threshold))
 
 
+LOUD_RUN_S = 3.0  # loud audio without words this long is logged (#124)
+LOUD_REPORT_S = 0.5  # loud audio after the last word, logged at the end
+
+
+class DecodeWatch:
+    """Where Nemotron's words stop while the audio is loud (#124).
+
+    Diagnostic only: it keeps no audio and its lines hold seconds and
+    levels, never text. feed() gets each batch of audio the model was given,
+    whether it gave words, and the time; finish() the end. Both return the
+    lines to log:
+
+    - the delay from the start to the first sound above the speech
+      threshold and to the first word (a late-waking microphone shows as a
+      late first sound, a held word as a late first word);
+    - one line per run of loud audio without words once it lasts `run_s`
+      (Nemotron decodes whole 560 ms chunks and needs 1.6-2.7 s for its
+      first word, so shorter runs are normal);
+    - at the end, the loud audio after the last word, if at least `report_s`.
+
+    Loudness is counted in 50 ms segments over the continuous audio, as
+    has_speech() measures it. The audio of a batch that gave words is not
+    counted: the words cover it.
+    """
+
+    def __init__(self, now: float = 0.0, sample_rate: int = 16000,
+                 threshold: float = SPEECH_RMS, run_s: float = LOUD_RUN_S,
+                 report_s: float = LOUD_REPORT_S):
+        self._t0 = now
+        self._threshold = threshold
+        self._seg = max(1, int(sample_rate * SEGMENT_S))
+        self._run_s = run_s
+        self._report_s = report_s
+        self._tail = np.zeros(0, np.float32)
+        self._first_sound: float | None = None
+        self._first_word: float | None = None
+        self._loud = 0  # loud segments since the last words
+        self._peak = 0.0  # loudest segment since the last words
+        self._reported = False  # this run is logged
+
+    def _levels(self, block: np.ndarray) -> np.ndarray:
+        samples = np.concatenate((self._tail, np.asarray(block, np.float32).reshape(-1)))
+        full = len(samples) // self._seg * self._seg
+        self._tail = samples[full:].copy()
+        if not full:
+            return np.zeros(0, np.float32)
+        return np.sqrt(np.mean(samples[:full].reshape(-1, self._seg) ** 2, axis=1))
+
+    def _seconds(self, segments: int) -> float:
+        return segments * SEGMENT_S
+
+    def _heard_sound(self, now: float):
+        if self._first_sound is None:
+            self._first_sound = now - self._t0
+
+    def _words(self, now: float) -> list[str]:
+        self._loud, self._peak, self._reported = 0, 0.0, False
+        if self._first_word is not None:
+            return []
+        self._first_word = now - self._t0
+        if self._first_sound is None:
+            return [f"no sound above the speech level, first word after {self._first_word:.1f} s"]
+        return [f"first sound after {self._first_sound:.1f} s, first word after {self._first_word:.1f} s"]
+
+    def feed(self, audio: np.ndarray, words: bool, now: float) -> list[str]:
+        levels = self._levels(audio)
+        loud = levels[levels > self._threshold]
+        if len(loud):
+            self._heard_sound(now)
+        if words:
+            return self._words(now)
+        self._loud += len(loud)
+        self._peak = max(self._peak, float(loud.max())) if len(loud) else self._peak
+        if not self._reported and self._seconds(self._loud) >= self._run_s - 1e-9:
+            self._reported = True
+            return [f"{self._seconds(self._loud):.1f} s loud, no words (peak {self._peak:.4f})"]
+        return []
+
+    def finish(self, now: float, flushed_words: bool) -> list[str]:
+        """The recording ended; the model's flush gave words or not."""
+        if flushed_words:
+            return self._words(now)
+        lines = []
+        seconds = self._seconds(self._loud)
+        if self._first_word is None and self._first_sound is not None:
+            lines.append(f"first sound after {self._first_sound:.1f} s, no word")
+        if seconds >= self._report_s - 1e-9:
+            after = " after the last word" if self._first_word is not None else ", no word at all"
+            lines.append(f"{seconds:.1f} s of loud audio{after} (peak {self._peak:.4f})")
+        return lines
+
+
 class AutoStop:
     """When a recording should warn or stop by itself.
 

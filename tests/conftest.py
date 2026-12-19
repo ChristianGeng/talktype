@@ -31,6 +31,15 @@ def usage_file_of_the_test(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def balance_caches_of_the_test(monkeypatch, tmp_path):
+    """The balance caches (#226) live in the test's directory, never in the
+    real ~/.cache/talktype."""
+    from talktype import balance
+
+    monkeypatch.setattr(balance, "cache_dir", lambda: tmp_path / "balance-cache")
+
+
+@pytest.fixture(autouse=True)
 def clipboard_restores_finish(monkeypatch):
     """A session's clipboard restore ends within its test (#108).
 
@@ -108,6 +117,22 @@ def no_sound_on_the_desk(monkeypatch):
         monkeypatch.setattr(sd, "wait", lambda *a, **kw: None)
         monkeypatch.setattr(sd, "OutputStream", _no_output_stream)
     return played
+
+
+@pytest.fixture(autouse=True)
+def no_credit_block_left(monkeypatch):
+    """`credit_fallback: error` (#238) remembers the account that ran out
+    for the rest of the run: no test leaves it for the next."""
+    app = sys.modules.get("talktype.app")
+    if app is not None:
+        monkeypatch.setattr(app, "credit_blocked", None)
+        # #246: no test switches a developer's real profile link.
+        monkeypatch.setattr(app, "profile_owns", {"stream": False, "batch": False})
+        monkeypatch.setattr(app, "profile_keys", set())
+        monkeypatch.setattr(app, "profile_linked", False)
+        monkeypatch.setattr(app, "base_keys", set())
+        monkeypatch.setattr(app, "profile_link", None)
+        monkeypatch.setattr(app, "cli_values", {})
 
 
 @pytest.fixture

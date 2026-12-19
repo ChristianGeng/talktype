@@ -16,6 +16,7 @@ an estimate, and asks the providers that tell it for the balance:
     talktype-usage               the last 7 days, every month, balances
     talktype-usage --days 30     the last 30 days
     talktype-usage --no-balance  no network
+    talktype-usage --refresh     ask even where a cached balance is young
     talktype-usage --json        the same as JSON
 
 Balances (balance.py) need keys of their own, in the config's `usage:`
@@ -27,13 +28,14 @@ TalkType and is tested without a display.
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import math
 import os
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterable, Mapping
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import yaml
@@ -49,11 +51,13 @@ SECTION = "usage"
 DAYS = 7
 # Balance queries at start: a short wait, in a thread of its own.
 START_TIMEOUT_S = 5
+# Balances shown again, with their age, instead of asked, for this long (#226).
+DEFAULT_CACHE_S = 300
+BALANCE_CACHE_NAME = "balances.json"
 # usage: keys, by provider: the key's command and variable, and Deepgram's project.
 KEY_SETTINGS = {
     "deepgram": ("deepgram_billing_key_command", "deepgram_billing_key_env"),
     "elevenlabs": ("elevenlabs_key_command", "elevenlabs_key_env"),
-    # Only for `--compare` (#227): Soniox's usage summary takes the plain key.
     "soniox": ("soniox_key_command", "soniox_key_env"),
 }
 TEXT_SETTINGS = (
@@ -334,15 +338,16 @@ def render(data: dict, balances: list[tuple[str, str]] | None, days: int = DAYS)
 # === Settings and balances ===
 
 
-def settings(config: Mapping) -> dict:
-    """The config's `usage:` section, checked; ValueError for a bad value."""
+def settings(config: Mapping, stream: Mapping | None = None) -> dict:
+    """The config's `usage:` section, checked; ValueError for a bad value.
+
+    `stream` is the transcription settings in effect (the app passes the
+    command line's over the file's); default: the config's own."""
     given = config.get(SECTION)
-    if given is None:
-        return {}
-    if not isinstance(given, Mapping):
+    if given is not None and not isinstance(given, Mapping):
         raise ValueError(f"{SECTION} must be a mapping, got {given!r}")
     checked = {}
-    for key, value in given.items():
+    for key, value in (given or {}).items():
         if key in TEXT_SETTINGS:
             if value is None:
                 continue
@@ -352,9 +357,50 @@ def settings(config: Mapping) -> dict:
             checked[key] = value if key.endswith("_command") else value.strip()
         elif key == "low_balance":
             checked[key] = _thresholds(value)
+        elif key == "balance_cache_s":
+            if value is None:
+                continue
+            number = _number(value)
+            if number is None:
+                raise ValueError(
+                    f"{SECTION}.balance_cache_s must be a finite number >= 0, got {value!r}"
+                )
+            checked[key] = value
         else:
-            known = ", ".join((*TEXT_SETTINGS, "low_balance"))
+            known = ", ".join((*TEXT_SETTINGS, "low_balance", "balance_cache_s"))
             raise ValueError(f"{SECTION}: unknown key {key!r}; one of {known}")
+    return _soniox_stream_key(
+        config.get("transcription") if stream is None else stream, checked
+    )
+
+
+def _soniox_stream_key(transcription, checked: dict) -> dict:
+    """Without a key of its own for Soniox's balance (#221), the Soniox
+    stream's key is tried; it reads the balance only with the organization
+    permission, else the balance line says so. Only for a stream on
+    Soniox's own hosts: the key of a local or other server never goes to
+    Soniox."""
+    command_key, env_key = KEY_SETTINGS["soniox"]
+    if (
+        command_key in checked
+        or env_key in checked
+        or not isinstance(transcription, Mapping)
+        or transcription.get("stream_engine") != "soniox-realtime"
+    ):
+        return checked
+    url = transcription.get("soniox_realtime_url")
+    if url is not None and not (
+        isinstance(url, str)
+        and capabilities._host(url) in capabilities.vendor_hosts("soniox-realtime")
+    ):
+        return checked
+    for source, setting in (
+        ("api_key_command", command_key),
+        ("api_key_env", env_key),
+    ):
+        value = transcription.get(source)
+        if isinstance(value, str) and value.strip():
+            checked[setting] = value if source.endswith("command") else value.strip()
     return checked
 
 
@@ -392,12 +438,22 @@ def query(
     checked: Mapping,
     queries: Mapping[str, Callable] = balance.QUERIES,
     timeout: float = balance.TIMEOUT_S,
+    refresh: bool = False,
 ) -> balance.Credit:
-    """`name`'s balance; BalanceError if it can't be read (no key in the message)."""
-    return _ask(name, checked, queries[name], timeout)
+    """`name`'s balance; BalanceError if it can't be read (no key in the message).
+    `refresh` makes Deepgram list its projects again instead of trusting
+    the cached list."""
+    return _ask(name, checked, queries[name], timeout, refresh=refresh)
 
 
-def _ask(name: str, checked: Mapping, call: Callable, timeout: float, *args):
+def _ask(
+    name: str,
+    checked: Mapping,
+    call: Callable,
+    timeout: float,
+    *args,
+    refresh: bool = False,
+):
     """Read `name`'s key and call `call(secret, *args, **options)`; a
     BalanceError without the key in it."""
     key = key_for(name, checked)
@@ -416,6 +472,8 @@ def _ask(name: str, checked: Mapping, call: Callable, timeout: float, *args):
     kwargs = {"timeout": timeout}
     if name == "deepgram" and checked.get("deepgram_project"):
         kwargs["project"] = checked["deepgram_project"]
+    if name == "deepgram" and refresh:
+        kwargs["refresh"] = True
     try:
         return call(secret, *args, **kwargs)
     except balance.BalanceError as e:
@@ -425,25 +483,191 @@ def _ask(name: str, checked: Mapping, call: Callable, timeout: float, *args):
         raise balance.BalanceError(message) from None
 
 
+def _in_parallel(names: Iterable[str], work: Callable[[str], object]) -> dict:
+    """`work(name)` for every name, each in a daemon thread of its own (the
+    key command included), so the wait is the slowest one's; results by
+    name. Not a ThreadPoolExecutor: the interpreter joins its workers at
+    exit, so a key command stuck on a locked store would hold TalkType
+    after "Bye!"; a daemon thread is left behind. An exception in `work`
+    is raised here, the first one in `names` order."""
+    names = list(names)
+    results, errors = {}, {}
+
+    def run(name: str) -> None:
+        try:
+            results[name] = work(name)
+        except BaseException as e:  # raised in the caller, not lost in a thread
+            errors[name] = e
+
+    threads = [
+        threading.Thread(target=run, args=(n,), name=f"balance-{n}", daemon=True)
+        for n in names
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    for name in names:
+        if name in errors:
+            raise errors[name]
+    return {name: results[name] for name in names}
+
+
+def scope(name: str, checked: Mapping) -> str:
+    """Whose balance `name`'s cache entry is: a hash of the provider, where
+    its key comes from (the command or variable name as written, never a
+    value) and, for Deepgram, the configured project (none: all of the
+    key's). Another profile's account gets another scope, so its cached
+    amount is neither shown nor kept as last known."""
+    command_key, env_key = KEY_SETTINGS[name]
+    parts = [name, checked.get(command_key), checked.get(env_key)]
+    if name == "deepgram":
+        parts.append(checked.get("deepgram_project"))
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:16]
+
+
+def _cached(data) -> tuple[balance.Credit, float, str] | None:
+    """A cache entry as (credit, time, scope), None if it isn't a good one."""
+    if not isinstance(data, dict):
+        return None
+    amount, when = _number_any(data.get("amount")), _number_any(data.get("time"))
+    unit, detail = data.get("unit"), data.get("detail", "")
+    owner = data.get("scope")
+    if (
+        amount is None
+        or when is None
+        or not isinstance(unit, str)
+        or not isinstance(detail, str)
+        or not isinstance(owner, str)
+    ):
+        return None
+    return balance.Credit(amount, unit, detail), when, owner
+
+
+def _number_any(value) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def _read_entries() -> dict[str, tuple[balance.Credit, float, str]]:
+    """Every cached balance by provider, whatever its scope; a broken file
+    or entry is none."""
+    data = balance.read_json(balance.cache_dir() / BALANCE_CACHE_NAME)
+    found = {}
+    for name, entry in (data.items() if isinstance(data, dict) else ()):
+        entry = _cached(entry)
+        if name in balance.QUERIES and entry:
+            found[name] = entry
+    return found
+
+
+def read_balance_cache(checked: Mapping) -> dict[str, tuple[balance.Credit, float]]:
+    """The cached balances by provider that belong to `checked`'s accounts
+    (`scope`); another profile's entry is not here."""
+    return {
+        name: (credit, when)
+        for name, (credit, when, owner) in _read_entries().items()
+        if owner == scope(name, checked)
+    }
+
+
+def remember_balances(
+    checked: Mapping, fresh: Mapping[str, balance.Credit], now: float
+) -> None:
+    """Add what was just read (amounts, the time and the scope, never a
+    key) to the cache file. A failed query isn't in `fresh`: its old value
+    stays; a provider's entry of another scope is replaced."""
+    if not fresh:
+        return
+    merged = {
+        **_read_entries(),
+        **{n: (c, now, scope(n, checked)) for n, c in fresh.items()},
+    }
+    data = {
+        name: {
+            "amount": credit.amount,
+            "unit": credit.unit,
+            "detail": credit.detail,
+            "time": when,
+            "scope": owner,
+        }
+        for name, (credit, when, owner) in merged.items()
+    }
+    try:
+        balance.write_private(balance.cache_dir() / BALANCE_CACHE_NAME, data)
+    except OSError:  # a cache that can't be written must not fail the report
+        pass
+
+
+def age(seconds: float) -> str:
+    """How long ago, for people: `just now`, `2 min ago`, `3 h ago`, `2 d ago`."""
+    if seconds < 60:
+        return "just now"
+    if seconds < 3600:
+        return f"{seconds / 60:.0f} min ago"
+    if seconds < 86400:
+        return f"{seconds / 3600:.0f} h ago"
+    return f"{seconds / 86400:.0f} d ago"
+
+
 def balances(
     checked: Mapping,
     used: Iterable[str],
     queries: Mapping[str, Callable] = balance.QUERIES,
+    refresh: bool = False,
+    now: float | None = None,
 ) -> list[tuple[str, str]]:
     """What to show per provider: the balance where a key is configured,
     else how to get it for a provider in `used`; `console only` for
-    OpenAI and Mistral when used."""
+    OpenAI and Mistral when used.
+
+    The providers are asked at the same time, the lines stay in
+    `balance.QUERIES` order. A balance read less than `balance_cache_s`
+    ago (default 300) is shown with its age instead of being asked,
+    unless `refresh`; a failed query shows its error and the last good
+    value (never overwritten) with its age (#226)."""
     used = set(used)
+    now = time.time() if now is None else now
+    max_age = checked.get("balance_cache_s", DEFAULT_CACHE_S)
+    cache = read_balance_cache(checked)
+    keyed = [name for name in balance.QUERIES if key_for(name, checked) is not None]
+    young = {
+        name
+        for name in keyed
+        if not refresh and name in cache and 0 <= now - cache[name][1] < max_age
+    }
+
+    def read(name: str):
+        try:
+            return query(name, checked, queries, refresh=refresh)
+        except balance.BalanceError as e:
+            return f"not read: {e}"
+        except Exception as e:  # a bug: one line, not a traceback mid-report
+            return f"not read: {type(e).__name__}"
+
+    answers = _in_parallel((n for n in keyed if n not in young), read)
+    remember_balances(
+        checked,
+        {n: a for n, a in answers.items() if isinstance(a, balance.Credit)},
+        now,
+    )
     shown = []
     for name in balance.QUERIES:
         label = balance.LABELS[name]
-        if key_for(name, checked) is not None:
-            try:
-                shown.append((label, str(query(name, checked, queries))))
-            except balance.BalanceError as e:
-                shown.append((label, f"not read: {e}"))
-            except Exception as e:  # a bug: one line, not a traceback mid-report
-                shown.append((label, f"not read: {type(e).__name__}"))
+        if name in young:
+            credit, when = cache[name]
+            shown.append((label, f"{credit} (cached, {age(now - when)})"))
+        elif name in answers:
+            answer = answers[name]
+            if isinstance(answer, balance.Credit):
+                shown.append((label, str(answer)))
+            elif name in cache:
+                credit, when = cache[name]
+                last = f"last known {credit}, {age(max(0, now - when))}"
+                shown.append((label, f"{answer} ({last})"))
+            else:
+                shown.append((label, answer))
         elif name in used:
             command_key = KEY_SETTINGS[name][0]
             shown.append((label, f"set {SECTION}.{command_key} to see it"))
@@ -486,9 +710,8 @@ def compare(
 
     found: dict[str, list[str]] = {}
     if asked:
-        with ThreadPoolExecutor(max_workers=len(asked)) as pool:
-            for name, lines in zip(asked, pool.map(one, asked)):
-                found[usage_compare.LABELS[name]] = lines
+        for name, lines in _in_parallel(asked, one).items():
+            found[usage_compare.LABELS[name]] = lines
     for name in sorted(used):
         label = usage_compare.LABELS.get(name, name.capitalize())
         if name in queries and name not in asked:
@@ -507,12 +730,25 @@ def low_balances(
     """Warnings for the balances below `low_balance`, and for those that
     could not be read; nothing without `low_balance`."""
     warnings = []
-    for name, threshold in checked.get("low_balance", {}).items():
-        label = balance.LABELS[name]
+    thresholds = checked.get("low_balance", {})
+
+    def read(name: str):
         try:
-            credit = query(name, checked, queries, timeout)
+            return query(name, checked, queries, timeout)
         except balance.BalanceError as e:
-            warnings.append(f"{label} balance not read: {e}")
+            return e
+
+    answers = _in_parallel(thresholds, read)
+    remember_balances(
+        checked,
+        {n: a for n, a in answers.items() if isinstance(a, balance.Credit)},
+        time.time(),
+    )
+    for name, threshold in thresholds.items():
+        label = balance.LABELS[name]
+        credit = answers[name]
+        if isinstance(credit, balance.BalanceError):
+            warnings.append(f"{label} balance not read: {credit}")
             continue
         if credit.amount < threshold:
             limit = (
@@ -673,6 +909,12 @@ def parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--no-balance", action="store_true", help="don't ask the providers")
     p.add_argument(
+        "--refresh",
+        action="store_true",
+        help="ask the providers even for balances cached less than "
+        f"usage.balance_cache_s ({DEFAULT_CACHE_S}) seconds ago",
+    )
+    p.add_argument(
         "--compare",
         action="store_true",
         help="also ask the providers that report usage (Soniox, Deepgram) for "
@@ -712,7 +954,7 @@ def main(argv=None, today: dt.date | None = None, queries=balance.QUERIES) -> in
         else:
             used = set(data["total"]) | providers_in_use(config)
             if not args.no_balance:
-                shown = balances(checked, used, queries)
+                shown = balances(checked, used, queries, refresh=args.refresh)
             if args.compare:
                 # The providers' days are UTC, so the window ends on UTC's today.
                 today_ = today or dt.datetime.now(dt.timezone.utc).date()

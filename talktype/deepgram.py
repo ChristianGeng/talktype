@@ -33,6 +33,7 @@ import re
 import urllib.parse
 from dataclasses import dataclass, field
 
+from talktype import credit
 from talktype.interim import Segment
 from talktype.realtime import clean
 
@@ -159,6 +160,7 @@ class Transcript:
 
     interim: str = ""  # the latest interim result, "" after a final one
     error: str | None = None  # the first error that ends the session
+    quota: bool = False  # the error is a used-up credit or quota (#153), not a rate limit
     # "no", "sent" (CloseStream), then "answered" (its Metadata)
     final_commit: str = "no"
     type_interim: bool = False  # write agreed interim words (#186)
@@ -189,6 +191,7 @@ class Transcript:
             self.final_commit = "answered"
         elif kind == "Error":
             self.error = self.error or _reason(event)
+            self.quota = self.quota or _quota(event)
         return []
 
     def handle(self, event: dict) -> str:
@@ -252,6 +255,29 @@ def listen_url(
     fixed = {"model": model or DEFAULT_MODEL, "language": language(code)}
     defaults = {"smart_format": "true"} if verbatim else {"smart_format": "true", **NO_FILLERS}
     return _with(base, fixed, defaults, keyterms_that_fit(keyterms or []))
+
+
+def _quota(event: dict) -> bool:
+    """An Error that says the credit is gone: `INSUFFICIENT_CREDITS`
+    (https://developers.deepgram.com/reference/speech-to-text/listen-streaming,
+    https://developers.deepgram.com/docs/errors; HTTP 402 "Payment Required"
+    when the handshake fails). Rate limits (429, `TOO_MANY_REQUESTS`) never
+    count."""
+    return credit.lacks(
+        event.get("err_code"), event.get("variant"), event.get("err_msg"), event.get("description")
+    ) or credit.payment_required(event.get("code"))
+
+
+def batch_quota(status: int, body: str) -> bool:
+    """Whether a refused pre-recorded request says the credit is gone
+    (#153): HTTP 402, or an answer with `err_code` INSUFFICIENT_CREDITS."""
+    if credit.payment_required(status):
+        return True
+    try:
+        answer = json.loads(body)
+    except (TypeError, ValueError):
+        return False
+    return isinstance(answer, dict) and credit.lacks(answer.get("err_code"), answer.get("err_msg"))
 
 
 def error_message(body: str) -> str:

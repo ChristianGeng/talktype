@@ -617,11 +617,27 @@ and `notes'."
                         ((equal code "auto") "  (the engine detects it)")
                         ((equal code "none")
                          "  (the profile's or config's language)"))))))
-    (completing-read (format "TalkType language (active: %s%s): "
-                             current
-                             (if override ", set here" ""))
-                     choices nil (and (alist-get 'only data) t) nil nil
-                     current)))
+    (talktype--check-language
+     (completing-read (format "TalkType language (active: %s%s): "
+                              current
+                              (if override ", set here" ""))
+                      choices nil nil nil nil current)
+     choices
+     (alist-get 'only data))))
+
+(defun talktype--check-language (code choices only)
+  "Return CODE if the engine takes it, else signal a `user-error'.
+When ONLY is non-nil CHOICES is the complete list of codes; a regional
+code such as \"pt-PT\" is taken when its language part (before `-' or
+`_') is in CHOICES, as `talktype-profile language' checks it.  Without
+ONLY any text is returned and the command validates it."
+  (let ((base (downcase (car (split-string (or code "") "[-_]" t)))))
+    (if (or (not only)
+            (string-empty-p (or code ""))
+            (member code choices)
+            (member base choices))
+        code
+      (user-error "The active engine does not take the language %s" code))))
 
 ;;;###autoload
 (defun talktype-set-language (code)
@@ -679,66 +695,204 @@ it to a key to switch with one press."
 (defconst talktype--usage-buffer "*TalkType usage*"
   "The buffer `talktype-usage' shows the summary in.")
 
+;; Buffer-local state of the usage buffer, kept across refreshes.
+(defvar-local talktype--usage-no-balance nil
+  "Whether the summary in this buffer was made with `--no-balance'.")
+(defvar-local talktype--usage-refreshing nil
+  "The process `g' started for this buffer and waits for, else nil.
+It is t when the process is not known.")
+(defvar-local talktype--usage-applied 0
+  "The serial of the newest request whose output this buffer shows.")
+(defvar talktype--usage-serial 0
+  "Counts the requests `talktype--usage-start' made.")
+
+(defcustom talktype-usage-timeout 120
+  "Seconds after which a running `talktype-usage-command' is killed.
+A hung command would otherwise keep `g' from refreshing for good.
+nil: never."
+  :type '(choice (natnum :tag "Seconds") (const :tag "Never" nil))
+  :group 'talktype)
+
+(defconst talktype--usage-header
+  '(:eval (if talktype--usage-refreshing
+              "TalkType usage: refreshing..."
+            "TalkType usage: g refreshes (gr in evil), q closes"))
+  "The header line of `talktype--usage-buffer'.")
+
+(define-derived-mode talktype-usage-mode special-mode "TalkType-usage"
+  "Major mode of the buffer `talktype-usage' shows its summary in.
+\\{talktype-usage-mode-map}"
+  :group 'talktype)
+
+(define-key talktype-usage-mode-map "g" #'revert-buffer)
+(define-key talktype-usage-mode-map "q" #'quit-window)
+
+(declare-function evil-set-initial-state "evil-core")
+(declare-function evil-define-key* "evil-core")
+
+(defun talktype--usage-evil-setup ()
+  "Make the usage buffer refresh under evil, which takes `g' for itself.
+The mode starts in motion state, where `gr' (evil-collection's key
+for refreshing) reverts the buffer and `q' closes it."
+  (evil-set-initial-state 'talktype-usage-mode 'motion)
+  (evil-define-key* 'motion talktype-usage-mode-map
+                    "gr" #'revert-buffer
+                    "q" #'quit-window))
+
+(with-eval-after-load 'evil
+  (talktype--usage-evil-setup))
+
+(defun talktype--usage-done (process)
+  "Mark the refresh of PROCESS as over, if it is the one being waited for."
+  (let ((timer (process-get process 'talktype-timer))
+        (buffer (get-buffer talktype--usage-buffer)))
+    (when timer (cancel-timer timer))
+    (when buffer
+      (with-current-buffer buffer
+        (when (or (eq talktype--usage-refreshing process)
+                  (eq talktype--usage-refreshing t))
+          (setq talktype--usage-refreshing nil))
+        (force-mode-line-update)))))
+
+(defun talktype--usage-lines ()
+  "The line of point, then (WINDOW . LINE) for each window of this buffer."
+  (cons (line-number-at-pos (point) t)
+        (mapcar (lambda (window)
+                  (cons window (line-number-at-pos (window-point window) t)))
+                (get-buffer-window-list nil nil t))))
+
+(defun talktype--usage-line-position (line)
+  "The position of LINE, or of the last line if the buffer has fewer."
+  (save-excursion
+    (goto-char (point-min))
+    (forward-line (1- line))
+    (when (and (eobp) (not (bobp)) (bolp))
+      (forward-line -1))
+    (point)))
+
+(defun talktype--usage-show (output process)
+  "Put OUTPUT of PROCESS into the usage buffer, keeping every point's line."
+  (with-current-buffer (get-buffer-create talktype--usage-buffer)
+    (let* ((shown (get-buffer-window (current-buffer) t))
+           (lines (talktype--usage-lines))
+           (inhibit-read-only t))
+      (erase-buffer)
+      (insert output)
+      (goto-char (talktype--usage-line-position (car lines)))
+      (unless (derived-mode-p 'talktype-usage-mode)
+        (talktype-usage-mode))
+      (setq talktype--usage-no-balance
+            (process-get process 'talktype-no-balance)
+            talktype--usage-applied (process-get process 'talktype-serial)
+            header-line-format talktype--usage-header
+            revert-buffer-function #'talktype--usage-revert)
+      (dolist (entry (cdr lines))
+        (when (window-live-p (car entry))
+          (set-window-point (car entry)
+                            (talktype--usage-line-position (cdr entry)))))
+      ;; A refresh doesn't bring back a view the user closed.
+      (when (or shown (not (process-get process 'talktype-refresh)))
+        (display-buffer (current-buffer))))))
+
 (defun talktype--usage-sentinel (process _event)
   "Show the output of the usage PROCESS once it has ended.
 The summary goes to `talktype--usage-buffer', also when the command
 failed after printing it (a config it can't read for the balances);
-without output, the echo area says how it ended."
+without output, the echo area says how it ended.  Output older than
+what the buffer shows is dropped."
   (unless (process-live-p process)
-    (let ((buffer (process-buffer process))
-          (output ""))
-      (when (buffer-live-p buffer)
-        (setq output (with-current-buffer buffer (buffer-string)))
-        (kill-buffer buffer))
-      (if (string-empty-p (string-trim output))
-          (message "TalkType: %s"
-                   (if (eq (process-status process) 'exit)
-                       (format "%s exited with %d" talktype-usage-command
-                               (process-exit-status process))
-                     (format "%s %s" talktype-usage-command
-                             (process-status process))))
-        (with-current-buffer (get-buffer-create talktype--usage-buffer)
-          (let ((inhibit-read-only t))
-            (erase-buffer)
-            (insert output)
-            (goto-char (point-min)))
-          (special-mode)
-          (display-buffer (current-buffer)))
-        (message "TalkType: usage%s"
-                 (if (and (eq (process-status process) 'exit)
-                          (/= (process-exit-status process) 0))
-                     (format " (%s exited with %d)" talktype-usage-command
-                             (process-exit-status process))
-                   ""))))))
+    (unwind-protect
+        (let ((buffer (process-buffer process))
+              (output ""))
+          (when (buffer-live-p buffer)
+            (setq output (with-current-buffer buffer (buffer-string)))
+            (kill-buffer buffer))
+          (cond
+           ((string-empty-p (string-trim output))
+            (message "TalkType: %s"
+                     (if (eq (process-status process) 'exit)
+                         (format "%s exited with %d" talktype-usage-command
+                                 (process-exit-status process))
+                       (format "%s %s" talktype-usage-command
+                               (process-status process)))))
+           ((let ((current (get-buffer talktype--usage-buffer)))
+              (and current
+                   (<= (or (process-get process 'talktype-serial) 0)
+                       (buffer-local-value 'talktype--usage-applied current))))
+            (message "TalkType: ignored an older usage result"))
+           (t
+            (talktype--usage-show output process)
+            (message "TalkType: usage%s"
+                     (if (and (eq (process-status process) 'exit)
+                              (/= (process-exit-status process) 0))
+                         (format " (%s exited with %d)" talktype-usage-command
+                                 (process-exit-status process))
+                       "")))))
+      (talktype--usage-done process))))
+
+(defun talktype--usage-start (no-balance &optional refresh)
+  "Start `talktype-usage-command' in the background; NO-BALANCE as a prefix.
+REFRESH marks a request of `g'.  Return the process (t if none)."
+  (let ((buffer (generate-new-buffer " *talktype-usage*")))
+    (condition-case err
+        (let ((process
+               (make-process :name "talktype-usage"
+                             :buffer buffer
+                             :command (append (list talktype-usage-command)
+                                              (and no-balance
+                                                   '("--no-balance"))
+                                              (and (not no-balance)
+                                                   talktype-usage-compare
+                                                   '("--compare")))
+                             :connection-type 'pipe
+                             :noquery t
+                             :sentinel #'talktype--usage-sentinel)))
+          (when process
+            (process-put process 'talktype-no-balance (and no-balance t))
+            (process-put process 'talktype-refresh refresh)
+            (process-put process 'talktype-serial
+                         (setq talktype--usage-serial
+                               (1+ talktype--usage-serial)))
+            (when talktype-usage-timeout
+              (process-put process 'talktype-timer
+                           (run-at-time talktype-usage-timeout nil
+                                        (lambda ()
+                                          (when (process-live-p process)
+                                            (delete-process process)))))))
+          (or process t))
+      (error
+       (kill-buffer buffer)
+       (user-error "TalkType: can't run %s: %s"
+                   talktype-usage-command (error-message-string err))))))
+
+(defun talktype--usage-revert (&rest _)
+  "Read the usage again, as `g' does: same arguments, in the background.
+The old text stays meanwhile; a second call while one runs does nothing."
+  (if (and talktype--usage-refreshing
+           (or (eq talktype--usage-refreshing t)
+               (process-live-p talktype--usage-refreshing)))
+      (message "TalkType: usage is already being refreshed")
+    (setq talktype--usage-refreshing
+          (talktype--usage-start talktype--usage-no-balance t))
+    (force-mode-line-update)
+    (message "TalkType: refreshing usage...")))
 
 ;;;###autoload
 (defun talktype-usage (&optional no-balance)
   "Show TalkType's dictation minutes, estimated cost and balances.
 Runs `talktype-usage-command' in the background, since asking the
 providers for their balances takes a moment; the summary appears in
-the buffer *TalkType usage*.  With a prefix argument NO-BALANCE, no
-provider is asked."
+the buffer *TalkType usage*, where `g' reads it again with the same
+arguments.  With a prefix argument NO-BALANCE, no provider is asked."
   (interactive "P")
-  (let ((buffer (generate-new-buffer " *talktype-usage*")))
-    (condition-case err
-        (make-process :name "talktype-usage"
-                      :buffer buffer
-                      :command (append (list talktype-usage-command)
-                                       (and no-balance '("--no-balance"))
-                                       (and (not no-balance) talktype-usage-compare
-                                            '("--compare")))
-                      :connection-type 'pipe
-                      :noquery t
-                      :sentinel #'talktype--usage-sentinel)
-      (error
-       (kill-buffer buffer)
-       (user-error "TalkType: can't run %s: %s"
-                   talktype-usage-command (error-message-string err)))))
+  (talktype--usage-start no-balance)
   (message "TalkType: reading usage..."))
 
 ;;; Status in the mode line (#183)
 
 (defvar talktype-mode)                  ; the minor mode below
+(declare-function talktype--transient "talktype")
+(declare-function image-flush "image")
 (declare-function file-notify-add-watch "filenotify")
 (declare-function file-notify-rm-watch "filenotify")
 (declare-function file-notify-valid-p "filenotify")
@@ -815,7 +969,9 @@ config.yaml reads the profile and language again."
     ("nemotron" . "Nem")
     ("parakeet" . "Pk")
     ("speechmatics" . "SM")
-    ("soniox" . "Snx"))
+    ("soniox" . "Snx")
+    ("assemblyai" . "AAI")
+    ("gladia" . "Gla"))
   "How `talktype-mode' shortens the profile's name in the mode line.
 An alist of (REGEXP . REPLACEMENT), applied in order with
 `replace-regexp-in-string' to the last part of the profile's path, each
@@ -876,7 +1032,9 @@ show keeps the text of `talktype-status-abbreviations'."
     ("Nem" . "https://www.nvidia.com/content/dam/en-zz/Solutions/about-nvidia/logo-and-brand/01-nvidia-logo-vert-500x200-2c50-d@2x.png")
     ("Pk" . "https://www.nvidia.com/content/dam/en-zz/Solutions/about-nvidia/logo-and-brand/01-nvidia-logo-vert-500x200-2c50-d@2x.png")
     ("SM" . "https://www.speechmatics.com/apple-touch-icon.png")
-    ("Snx" . "https://soniox.com/icons/apple-touch-icon.png"))
+    ("Snx" . "https://soniox.com/icons/apple-touch-icon.png")
+    ("AAI" . "https://avatars.githubusercontent.com/u/24515738?s=128")
+    ("Gla" . "https://www.gladia.io/favicon.svg"))
   "Where `talktype-fetch-icons' gets the logo for each abbreviation.
 An alist of (ABBREVIATION . URL): ABBREVIATION is text that
 `talktype-status-abbreviations' leaves in the lighter, URL a PNG or SVG
@@ -908,7 +1066,7 @@ $XDG_CACHE_HOME/talktype/icons/, else ~/.cache/talktype/icons/."
   :group 'talktype)
 
 (defcustom talktype-status-icon-light-background
-  '("11L" "OAI" "SM" "Snx" "Nem" "Pk")
+  '("11L" "OAI" "SM" "Snx" "AAI" "Nem" "Pk")
   "Abbreviations whose logo is a PNG on a white square.
 With `talktype-status-icon-style' `adapt', their white turns
 transparent, and on a dark mode line their dark parts are lightened
@@ -1286,15 +1444,16 @@ redisplay."
   "The tooltip of the status: the whole profile path and the language.
 PARTS as for `talktype--status-text'."
   (pcase (or parts (talktype--status-parts))
-    ('off "TalkType: not running; mouse-1: the services")
-    ('nil "TalkType: profile and language not read yet; mouse-1: the services")
+    ('off "TalkType: not running; mouse-1: menu")
+    ('nil "TalkType: profile and language not read yet; mouse-1: menu")
     (`(,profile ,language)
-     (format "TalkType: %s, language %s; mouse-1: the services"
+     (format "TalkType: %s, language %s; mouse-1: menu"
              (or profile "no profile") language))))
 
 (defvar talktype--status-mouse-map
   (let ((map (make-sparse-keymap)))
-    (define-key map [mode-line mouse-1] #'talktype-status-click)
+    (define-key map [mode-line mouse-1] #'talktype-status-menu)
+    (define-key map [mode-line mouse-3] #'talktype-status-menu)
     map)
   "Keymap of the status in the mode line.")
 
@@ -1305,6 +1464,122 @@ PARTS as for `talktype--status-text'."
                 'help-echo (talktype--status-help parts)
                 'mouse-face 'mode-line-highlight
                 'local-map talktype--status-mouse-map)))
+
+;;; The menu of the lighter (#213)
+
+(defun talktype--menu-profile-items ()
+  "The Profile submenu's items, from the cached listing; runs no process.
+Profiles are grouped by folder (`groups'), the active one is a ticked
+radio item.  \"none\" is always offered."
+  (let ((listing talktype--status-listing))
+    (if (not listing)
+        (list ["not read yet" ignore :active nil])
+      (let* ((state (alist-get 'state listing))
+             ;; "file": a regular profile.yaml, so nothing is ticked.
+             (active (cond ((equal state "file") nil)
+                           ((member state '("none" "missing")) "none")
+                           (t (or (alist-get 'active listing) "none"))))
+             (item (lambda (name)
+                     (vector (file-name-nondirectory name)
+                             `(talktype-switch-profile ,name)
+                             :style 'radio :selected (equal name active)
+                             ;; A regular profile.yaml: `use' refuses.
+                             :active (not (equal state "file")))))
+             (items nil))
+        (pcase-dolist (`(,folder . ,names) (alist-get 'groups listing))
+          ;; The empty folder (profiles/NAME.yaml) needs a label: GTK
+          ;; draws a submenu with an empty one as a separator.
+          (let ((label (if (symbolp folder) (symbol-name folder) folder)))
+            (push (cons (if (string-empty-p label) "Top-level profiles" label)
+                        (mapcar item names))
+                  items)))
+        (setq items (nreverse items))
+        ;; Without groups, the flat list.
+        (when (and (null items) (alist-get 'profiles listing))
+          (setq items (mapcar item (alist-get 'profiles listing))))
+        (append items (list "--" (funcall item "none")))))))
+
+(defun talktype--menu-language-items ()
+  "The Language submenu's items, from the cached listing; runs no process."
+  (if (not talktype--status-listing)
+      (list ["not read yet" ignore :active nil])
+    (let* ((info (alist-get 'language talktype--status-listing))
+           (unknown (alist-get 'error info))
+           (current (or (alist-get 'language info) "auto")))
+      ;; An unreadable config: nothing is ticked, as the lighter shows ?.
+      (append
+       (mapcar (lambda (code)
+                 (vector code `(talktype-set-language ,code)
+                         :style 'radio
+                         :selected (and (not unknown) (equal code current))))
+               ;; The current code too, when only its base is a choice
+               ;; (en-GB with en); not a stale one, which the engine
+               ;; lacks and `talktype-set-language' would refuse.
+               (delete-dups
+                (append (list "auto")
+                        (and (not unknown) (stringp current)
+                             (null (alist-get 'stale info))
+                             (list current))
+                        (alist-get 'choices info))))
+       ;; Drop the override: the profile's or config's language again.
+       (list "--" (vector "none" '(talktype-set-language "none")))))))
+
+(defun talktype--status-menu ()
+  "The lighter's menu as an `easy-menu' definition, built from the cache."
+  `("TalkType"
+    ("Profile" ,@(talktype--menu-profile-items))
+    ("Language" ,@(talktype--menu-language-items))
+    ["Usage and cost" talktype-usage]
+    ["Services" talktype-status-click]
+    "--"
+    ["Reload logos" talktype-reload-icons]
+    ["Fetch logos" talktype-fetch-icons]
+    "--"
+    ["Turn off the lighter" (talktype-mode -1)]))
+
+(defun talktype--menu-keymap ()
+  "The lighter's menu as a keymap for `popup-menu'."
+  (easy-menu-create-menu "TalkType" (cdr (talktype--status-menu))))
+
+(defun talktype-status-menu (event)
+  "Pop up the lighter's menu at EVENT: profile, language, usage, services."
+  (interactive "e")
+  ;; Read again in the background, so the next menu knows profiles
+  ;; added since: the watch ignores profile files.  Never waits.
+  (talktype--status-refresh)
+  (popup-menu (talktype--menu-keymap) event))
+
+(defun talktype-mode-off ()
+  "Turn `talktype-mode' off."
+  (interactive)
+  (talktype-mode -1))
+
+(defconst talktype--dispatch-suffixes
+  '(("p" "Profile" talktype-switch-profile)
+    ("l" "Language" talktype-set-language)
+    ("t" "Toggle language" talktype-toggle-language)
+    ("u" "Usage and cost" talktype-usage)
+    ("s" "Services" talktype-status-click)
+    ("r" "Reload logos" talktype-reload-icons)
+    ("f" "Fetch logos" talktype-fetch-icons)
+    ("o" "Turn off the lighter" talktype-mode-off))
+  "The suffixes of `talktype-dispatch': key, description, command.")
+
+;;;###autoload
+(defun talktype-dispatch ()
+  "Show TalkType's actions in a `transient' prefix.
+Without transient, the lighter's menu pops up at point."
+  (interactive)
+  (if (require 'transient nil t)
+      (progn
+        (unless (fboundp 'talktype--transient)
+          (eval `(transient-define-prefix talktype--transient ()
+                   "TalkType's actions."
+                   [:description "TalkType" ,@talktype--dispatch-suffixes])
+                t))
+        (funcall 'talktype--transient))
+    (talktype--status-refresh)
+    (popup-menu (talktype--menu-keymap) (posn-at-point))))
 
 (defun talktype-status-click ()
   "Show the user's services (`daemons'), where TalkType's is started and stopped."
@@ -1521,6 +1796,7 @@ above 0, not %S" talktype-status-interval))
     (define-key map "l" #'talktype-set-language)
     (define-key map "t" #'talktype-toggle-language)
     (define-key map "u" #'talktype-usage)
+    (define-key map "d" #'talktype-dispatch)
     (define-key map "z" #'talktype-undo-last)
     map)
   "TalkType's commands, for a prefix key of your choice:
@@ -1534,8 +1810,9 @@ above 0, not %S" talktype-status-interval))
 (define-minor-mode talktype-mode
   "Show TalkType's profile and language in the mode line.
 The status, ` TT:PROFILE/LANGUAGE', or ` TT:off' while TalkType's
-service is not running, goes into `global-mode-string'; mouse-1 on it
-opens `daemons', where the service is started and stopped.  It is
+service is not running, goes into `global-mode-string'; mouse-1 or
+mouse-3 on it opens a menu (profile, language, usage, services,
+logos); `talktype-dispatch' offers the same on the keyboard.  It is
 read in the background: the profile and language when a file in
 `talktype-config-directory' changes and after
 `talktype-switch-profile' and `talktype-set-language', the service
