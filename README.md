@@ -2256,6 +2256,15 @@ transcription:
   sent. Without credit Soniox answers the start request with
   `organization_balance_exhausted` (402), which fails the stream like any
   other error.
+- **Two key types** (#253). Soniox has project keys (`snx_proj_…`), which
+  transcribe, and organization keys (`snx_org_…`), which only read the
+  balance; neither does both, so the stream's `api_key_*` needs a project
+  key and `usage.soniox_key_*` an organization key. A stream started with
+  an `snx_org_` key fails at once, without connecting, saying so
+  (`⚠️ STREAM FAILED`); the key is never shown. Keys with another prefix
+  go on as before. A 401, or a 403 `permission_denied`, makes TalkType
+  read the key again at the next dictation, so a key fixed in your
+  password store works without a restart.
 - **Balance** (#221). `talktype-usage` reads the prepaid USD left
   (`GET /v1/organization/balance`) and `usage.low_balance.soniox` warns at
   start, see [Usage and cost](#usage-and-cost). The key needs Soniox's
@@ -2266,7 +2275,9 @@ transcription:
   Soniox).
   A speech-to-text-only key gets HTTP 403, shown as a balance line that
   names the missing permission and the console
-  (`https://console.soniox.com`), never an error. An exhausted balance is
+  (`https://console.soniox.com`), never an error; for a `snx_proj_` key
+  the line says it is a project key and the balance needs an
+  organization key (`snx_org_…`). An exhausted balance is
   shown as such (with autopay, if on); with invoice billing there is no
   prepaid balance and the line says so.
 
