@@ -3140,7 +3140,7 @@ def made_up(text: str, hosted: bool, audio: np.ndarray | None = None) -> bool:
     return is_hallucination(text)
 
 
-CLEAR_SPEECH_S = 0.3  # loud time that counts as a spoken word, not a bump
+CLEAR_SPEECH_S = 0.15  # loud time that counts as a spoken word (three 50 ms segments), not a bump
 
 
 def has_clear_speech(audio: np.ndarray | None) -> bool:
@@ -6265,8 +6265,12 @@ def transcribe_and_paste(
             log_stream(f"final pass: {took:.1f} s for {(len(audio) - start) / SAMPLE_RATE:.1f} s of audio")
         # A quiet tail gets "Thank you."; a tail continuing the typed words
         # ("How thank you.") is real speech.
+        rejected = False
         if text and made_up(text, hosted, audio) and not streaming.shares_words(typed, text.split()):
             text = ""
+            # A translation (#262) the filter judged made up may be a false
+            # positive: the recording stays for the retry key.
+            rejected = translating()
         if on_screen or text:
             rest = streaming.final_remainder(typed, text.split())
             if live:
@@ -6316,7 +6320,7 @@ def transcribe_and_paste(
                 len(audio) >= SAMPLE_RATE * autostop.MIN_SPEECH_S
                 and autostop.peak_level(audio, SAMPLE_RATE) > autostop.SPEECH_RMS
             )
-            if history and not (uses_api_after_stop() and loud):
+            if history and not ((uses_api_after_stop() and loud) or (rejected and loud)):
                 history.clear_pending_audio()
     except Exception as e:
         beep_error()
@@ -6693,7 +6697,8 @@ def create_retry_handler(retry_key):
                     # The API's empty answer may be a passing failure: keep the
                     # recording for another try (#92). Local Whisper would only
                     # give the same answer again.
-                    if history and not api:
+                    # A translation the filter rejected stays too (#262).
+                    if history and not api and not (text and translating()):
                         history.clear_pending_audio()
             except Exception as e:
                 beep_error()

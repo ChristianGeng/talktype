@@ -332,6 +332,95 @@ def test_a_loud_bump_is_not_speech_evidence_with_translate(monkeypatch):
     assert t.made_up("Thank you.", False, short_word) is False
 
 
+def short_word(seconds=0.2, total=1.5):
+    audio = np.zeros(int(t.SAMPLE_RATE * total), np.float32)
+    start = int(t.SAMPLE_RATE * 0.6)
+    audio[start:start + int(t.SAMPLE_RATE * seconds)] = 0.1
+    return audio
+
+
+class StopHistory:
+    def __init__(self):
+        self.added, self.cleared, self.saved = [], 0, 0
+
+    def add(self, text, raw=None):
+        self.added.append(text)
+
+    def clear_pending_audio(self):
+        self.cleared += 1
+
+    def save_pending_audio(self, wav):
+        self.saved += 1
+
+    def get_last(self):
+        return None
+
+
+@pytest.fixture
+def stop(monkeypatch):
+    """transcribe_and_paste without a stream: what the final pass wrote."""
+    history = StopHistory()
+    pasted = []
+    monkeypatch.setattr(t, "history", history)
+    monkeypatch.setattr(t, "write_text", lambda text: pasted.append(text) or "paste")
+    monkeypatch.setattr(t, "report_done", lambda *a, **k: None)
+    monkeypatch.setattr(t, "record_prompt", lambda *a, **k: "")
+    monkeypatch.setattr(t, "show_status", lambda *a, **k: None)
+    monkeypatch.setattr(t, "beep_error", lambda *a, **k: None)
+    monkeypatch.setattr(t, "set_terminal_title", lambda *a, **k: None)
+    monkeypatch.setattr(t, "record_usage", lambda *a, **k: None, raising=False)
+    monkeypatch.setattr(t, "record_dictation", lambda *a, **k: None, raising=False)
+    history.pasted = pasted
+    return history
+
+
+class Says:
+    def __init__(self, text):
+        self.text = text
+
+    def transcribe(self, audio, **kw):
+        words = [argparse.Namespace(word=" " + w, start=0.0) for w in self.text.split()]
+        return [argparse.Namespace(text=" " + self.text, words=words)], argparse.Namespace(
+            language="de"
+        )
+
+
+@pytest.mark.parametrize("text", ["Thank you.", "Thanks."])
+def test_a_short_spoken_translation_is_written(stop, monkeypatch, text):
+    """A quick "Danke" (200 ms of voice in a second and a half) comes back
+    as "Thank you.": it is what was said, so it is written (#262 review)."""
+    started(monkeypatch)
+    monkeypatch.setattr(t, "whisper_model", Says(text))
+    monkeypatch.setattr(t, "hotwords", None)
+    audio = short_word()
+    assert t.has_speech(audio)
+    t.transcribe_and_paste(audio, None)
+    assert [p.strip() for p in stop.pasted] == [text]
+
+
+def test_a_rejected_translation_keeps_the_recording(stop, monkeypatch):
+    """Nothing is written for a "Thank you." the filter judged made up, but
+    the recording stays for the retry key: a false positive is recoverable."""
+    started(monkeypatch)
+    monkeypatch.setattr(t, "whisper_model", Says("Thank you."))
+    monkeypatch.setattr(t, "hotwords", None)
+    bump = np.zeros(t.SAMPLE_RATE * 2, np.float32)
+    bump[8000:8800] = 0.5
+    t.transcribe_and_paste(bump, None)
+    assert stop.pasted == []
+    assert stop.cleared == 0
+
+
+def test_silence_without_translate_is_still_cleared(stop, monkeypatch):
+    started(monkeypatch, translate=False)
+    monkeypatch.setattr(t, "whisper_model", Says("Thank you."))
+    monkeypatch.setattr(t, "hotwords", None)
+    bump = np.zeros(t.SAMPLE_RATE * 2, np.float32)
+    bump[8000:8800] = 0.5
+    t.transcribe_and_paste(bump, None)
+    assert stop.pasted == [] and stop.cleared == 1
+
+
 def test_the_prompt_echo_is_dropped_with_translate(monkeypatch):
     started(monkeypatch)
     monkeypatch.setattr(t, "api_prompt", lambda: "alpha beta gamma delta")
