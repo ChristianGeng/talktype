@@ -434,7 +434,9 @@ loads neither pynput, sounddevice nor X11
   needs `link_unchanged()` (a `use --no-restart` since is the user's) and
   `fallback_start_problem(name)`, side-effect-free: the profile over
   config.yaml (`providers.resolve`) and the language override, the engine
-  names, key settings as text, `engines.choose` with the installed extras
+  names, the stream URL (#272: `stream_url_problem` / `stream_option_problem`,
+  shared with `parse_args`; the URL flags are kept in `cli_values`, the flag
+  winning over the profile and provider), key settings as text, `engines.choose` with the installed extras
   (skipped for an API-only start: `--api`, or `mode: api` with an
   `api_url`); the same check is the start-up warning. It never raises: an
   unexpected error is a problem named by its type, so the start and the

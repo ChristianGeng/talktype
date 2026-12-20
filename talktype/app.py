@@ -466,6 +466,54 @@ def given_options(parser) -> set[str]:
     return set(vars(probe.parse_args()))
 
 
+STREAM_URL_KEYS = {
+    "openai-realtime": "realtime_url",
+    "mistral-realtime": "mistral_realtime_url",
+    "deepgram-realtime": "deepgram_realtime_url",
+    "elevenlabs-realtime": "elevenlabs_realtime_url",
+    "gemini-realtime": "gemini_realtime_url",
+    "speechmatics-realtime": "speechmatics_realtime_url",
+    "soniox-realtime": "soniox_realtime_url",
+    "assemblyai-realtime": "assemblyai_realtime_url",
+    "gladia-realtime": "gladia_realtime_url",
+}
+
+
+def stream_url_problem(engine: str, url) -> str | None:
+    """Why `url` can't be the URL of the cloud stream `engine`, else None:
+    the one check of parse_args and of a fallback profile's start (#272)."""
+    if engine not in STREAM_URL_KEYS:
+        return None
+    key = STREAM_URL_KEYS[engine]
+    if not (isinstance(url, str) and url.strip()):
+        return f"transcription.{key} must be text, got {url!r}"
+    # Gladia's key goes with an HTTP request: https, or http to this machine.
+    schemes = ("https", "http") if engine == "gladia-realtime" else ("wss", "ws")
+    try:
+        parts = urllib.parse.urlsplit(url)
+        safe = safe_for_key(url) and parts.scheme in schemes and bool(parts.hostname)
+    except ValueError:
+        safe = False
+    if safe:
+        return None
+    # The key goes with the connection: wss, or ws to this machine.
+    if schemes[0] == "https":
+        return f"transcription.{key} must be an https:// URL (http:// only to this machine)"
+    return f"transcription.{key} must be a wss:// URL (ws:// only to this machine)"
+
+
+def stream_option_problem(engine: str, url) -> str | None:
+    """What a streaming `engine` refuses in its URL's query (ElevenLabs'
+    unsupported options), else None; for a stream that is on."""
+    if engine == "elevenlabs-realtime" and isinstance(url, str) and elevenlabs.unsupported(url):
+        given = ", ".join(elevenlabs.unsupported(url))
+        return (
+            f"transcription.elevenlabs_realtime_url: {given} is not supported; "
+            "TalkType types the committed transcript as it is"
+        )
+    return None
+
+
 def provider_after_args(parser, args, trans: dict) -> None:
     """The provider's endpoint against the command line (#130). `--api URL`
     is an explicit URL: its key source is only the command line's own key
@@ -1146,32 +1194,10 @@ Examples:
         parser.error(f"transcription.gemini_type_interim must be true or false, got {args.gemini_type_interim!r}")
     if args.type_interim is not None and not isinstance(args.type_interim, bool):
         parser.error(f"transcription.type_interim must be true or false, got {args.type_interim!r}")
-    url_key = {
-        "openai-realtime": "realtime_url",
-        "mistral-realtime": "mistral_realtime_url",
-        "deepgram-realtime": "deepgram_realtime_url",
-        "elevenlabs-realtime": "elevenlabs_realtime_url",
-        "gemini-realtime": "gemini_realtime_url",
-        "speechmatics-realtime": "speechmatics_realtime_url",
-        "soniox-realtime": "soniox_realtime_url",
-        "assemblyai-realtime": "assemblyai_realtime_url",
-        "gladia-realtime": "gladia_realtime_url",
-    }
-    if args.stream_engine in url_key:
-        key = url_key[args.stream_engine]
-        url = getattr(args, key)
-        # Gladia's key goes with an HTTP request: https, or http to this machine.
-        schemes = ("https", "http") if args.stream_engine == "gladia-realtime" else ("wss", "ws")
-        try:
-            parts = urllib.parse.urlsplit(url)
-            safe = safe_for_key(url) and parts.scheme in schemes and bool(parts.hostname)
-        except ValueError:
-            safe = False
-        if not safe:
-            # The key goes with the connection: wss, or ws to this machine.
-            if schemes[0] == "https":
-                parser.error(f"transcription.{key} must be an https:// URL (http:// only to this machine)")
-            parser.error(f"transcription.{key} must be a wss:// URL (ws:// only to this machine)")
+    if args.stream_engine in STREAM_URL_KEYS:
+        problem = stream_url_problem(args.stream_engine, getattr(args, STREAM_URL_KEYS[args.stream_engine]))
+        if problem:
+            parser.error(problem)
     # Checked only when used, like the URL: a profile with another engine
     # must not fail on it.
     if args.stream_engine == "mistral-realtime" and not mistral_realtime.valid_delay(
@@ -1187,17 +1213,10 @@ Examples:
                 "transcription.speechmatics_max_delay must be 0.7 to 4 seconds, "
                 f"got {args.speechmatics_max_delay!r}"
             )
-    if (
-        args.stream
-        and not args.api
-        and args.stream_engine == "elevenlabs-realtime"
-        and elevenlabs.unsupported(args.elevenlabs_realtime_url)
-    ):
-        given = ", ".join(elevenlabs.unsupported(args.elevenlabs_realtime_url))
-        parser.error(
-            f"transcription.elevenlabs_realtime_url: {given} is not supported; "
-            "TalkType types the committed transcript as it is"
-        )
+    if args.stream and not args.api:
+        problem = stream_option_problem(args.stream_engine, args.elevenlabs_realtime_url)
+        if problem:
+            parser.error(problem)
     if not isinstance(args.log_dictated_text, bool):
         parser.error(f"log.dictated_text must be true or false, got {args.log_dictated_text!r}")
     if not isinstance(args.numbers, bool):
@@ -2241,6 +2260,24 @@ def _start_problem(name: str) -> str | None:
     ):
         if value is not None and value not in allowed:
             return f"transcription.{key} must be one of {', '.join(allowed)}"
+    # The URL the stream engine would connect to, as parse_args decides it:
+    # the flag, else the merged config's (the provider's included), else the default.
+    if stream_engine in STREAM_URL_KEYS:
+        url_key = STREAM_URL_KEYS[stream_engine]
+        flagged = url_key in cli_values
+        stream_url = cli_values[url_key] if flagged else trans.get(url_key)
+        if resolved.used is not None and not flagged:
+            try:
+                stream_url = provider_settings.stream_url(resolved, stream_engine, stream_url) or stream_url
+            except provider_settings.ProviderError as e:
+                return str(e)
+        if stream_url is None:
+            stream_url = capabilities.STREAM_URLS[stream_engine][1]
+        problem = stream_url_problem(stream_engine, stream_url)
+        if problem is None and stream and not cli_values.get("api"):
+            problem = stream_option_problem(stream_engine, stream_url)
+        if problem:
+            return problem
     command = trans.get("api_key_command")
     env = trans.get("api_key_env")
     # Only the merged config counts: a key flag of this run is not there at the next start (#251).

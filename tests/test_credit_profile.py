@@ -436,6 +436,48 @@ def test_a_real_base_url_still_beats_the_profiles_provider(monkeypatch, tmp_path
     assert config_dir_with(monkeypatch, tmp_path, base, profile) is False
 
 
+def write_profile(linked, name, text):
+    path = linked.directory / "profiles" / f"{name}.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+DEEPGRAM = "transcription:\n  stream_engine: deepgram-realtime\n"
+
+
+def test_a_retained_url_flag_the_start_rejects_blocks_the_link(linked, monkeypatch):
+    # #272: the flag is accepted while Deepgram is inactive, but a restart with
+    # the fallback selecting Deepgram would refuse its https:// URL.
+    write_profile(linked, "api/deepgram-live", DEEPGRAM)
+    monkeypatch.setattr(t, "cli_values", {"deepgram_realtime_url": "https://api.deepgram.com/v1/listen"})
+    problem = t.fallback_start_problem("api/deepgram-live")
+    assert problem and "deepgram_realtime_url must be a wss://" in problem
+
+
+def test_a_retained_url_flag_the_start_accepts_still_links(linked, monkeypatch):
+    write_profile(linked, "api/deepgram-live", DEEPGRAM)
+    monkeypatch.setattr(t, "cli_values", {"deepgram_realtime_url": "wss://api.deepgram.com/v1/listen"})
+    assert t.fallback_start_problem("api/deepgram-live") is None
+
+
+def test_a_configured_url_with_a_bad_scheme_blocks_the_link(linked):
+    write_profile(
+        linked, "api/deepgram-live",
+        DEEPGRAM + "  deepgram_realtime_url: https://api.deepgram.com/v1/listen\n",
+    )
+    assert "must be a wss://" in t.fallback_start_problem("api/deepgram-live")
+
+
+def test_unsupported_elevenlabs_options_block_a_streaming_fallback(linked, monkeypatch):
+    write_profile(
+        linked, "api/eleven-flag",
+        "transcription:\n  streaming: true\n  stream_engine: elevenlabs-realtime\n",
+    )
+    url = "wss://api.elevenlabs.io/v1/speech-to-text/realtime?entity_redaction=pii"
+    monkeypatch.setattr(t, "cli_values", {"elevenlabs_realtime_url": url})
+    assert "not supported" in t.fallback_start_problem("api/eleven-flag")
+
+
 def test_an_unmatched_ipv6_bracket_refuses_an_api_only_fallback(linked, monkeypatch):
     monkeypatch.setattr(t.engines, "installed", lambda extra: extra != "local")
     (linked.directory / "profiles" / "local" / "nemotron.yaml").write_text(
