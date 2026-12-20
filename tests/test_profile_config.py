@@ -159,6 +159,26 @@ def test_an_empty_selected_profile_is_named(home):
     assert t.active_profile == "quiet"
 
 
+def test_usage_names_a_profile_below_profiles_by_its_path(home):
+    (home / "profile.yaml").symlink_to(home / "profiles" / "api.yaml")
+    t.load_config_file()
+    assert t.usage_profile == "api"
+
+
+def test_usage_never_takes_a_bare_stem_of_a_file_elsewhere(home, monkeypatch):
+    # #255: /elsewhere/api.yaml is not profiles/api.yaml, whatever the stem says.
+    elsewhere = home / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "api.yaml").write_text(API)
+    monkeypatch.setattr(sys, "argv", ["talktype", "--profile", str(elsewhere / "api.yaml")])
+    t.load_config_file()
+    assert t.active_profile == "api"  # the start-up line still names it
+    assert t.usage_profile == ".external"
+    monkeypatch.setattr(sys, "argv", ["talktype"])
+    t.load_config_file()
+    assert t.usage_profile is None
+
+
 # The language set by `talktype-profile language` (#139)
 
 

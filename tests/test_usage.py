@@ -28,6 +28,7 @@ def rec(
     usd=0.0058,
     time="2026-12-09T10:00:00+01:00",
     price="2026-12",
+    **extra,
 ):
     return {
         "time": time,
@@ -39,6 +40,22 @@ def rec(
         "seconds": seconds,
         "usd_per_min": usd,
         "price": price,
+        **extra,
+    }
+
+
+def local_rec(engine, seconds=60.0, time="2026-12-09T10:00:00+01:00", **extra):
+    return {
+        "time": time,
+        "kind": "stream",
+        "engine": engine,
+        "provider": "local",
+        "model": None,
+        "language": None,
+        "seconds": seconds,
+        "usd_per_min": 0.0,
+        "price": "local",
+        **extra,
     }
 
 
@@ -59,7 +76,100 @@ def test_a_record_holds_what_was_sent_and_its_price_but_no_key_or_text():
         "seconds": 30.12,
         "usd_per_min": 0.0058,  # multi: no language set
         "price": capabilities.PRICE_DATE,
+        "profile": "none",
     }
+
+
+def test_a_record_names_the_profile_and_none_without_one():
+    named = usage.record(
+        "stream", ENTRIES["nemotron"], 5, None, None, {}, WHEN, profile="local/nemotron"
+    )
+    assert named["profile"] == "local/nemotron"
+    plain = usage.record("stream", ENTRIES["nemotron"], 5, None, None, {}, WHEN)
+    assert plain["profile"] == "none"
+
+
+@pytest.mark.parametrize(
+    "name", ["/etc/passwd", "../x", "a/../b", "", "a\nb", 5, None]
+)
+def test_a_profile_that_is_no_name_below_the_profiles_directory_is_none(name):
+    line = usage.record(
+        "stream", ENTRIES["nemotron"], 5, None, None, {}, WHEN, profile=name
+    )
+    assert line["profile"] == "none"
+
+
+def test_local_engines_are_counted_one_line_each_by_day_and_month():
+    records = [
+        local_rec("nemotron", 120),
+        local_rec("nemotron", 60),
+        local_rec("parakeet", 30),
+        local_rec("whisper", 6, kind="retry"),
+        rec(),
+    ]
+    data = usage.summary(records, TODAY)
+    day = data["days"]["2026-12-09"]
+    assert set(day) == {"local nemotron", "local parakeet", "local whisper", "deepgram"}
+    assert day["local nemotron"]["minutes"] == pytest.approx(3.0)
+    assert data["months"]["2026-12"]["local whisper"]["minutes"] == pytest.approx(0.1)
+    text = usage.render(data, None)
+    assert "local nemotron" in text and "3.0 min  free" in text
+    assert "local parakeet" in text and "local whisper" in text
+
+
+def test_a_local_record_without_an_engine_stays_local():
+    old = local_rec("nemotron")
+    del old["engine"]
+    assert set(usage.summary([old], TODAY)["days"]["2026-12-09"]) == {"local"}
+
+
+def test_the_default_summary_is_by_provider():
+    assert usage.summary([rec()], TODAY)["by"] == "provider"
+
+
+def test_a_profile_named_unknown_is_not_the_old_records():
+    records = [
+        rec("deepgram", seconds=60, usd=0.0058),  # before profiles were recorded
+        rec("deepgram", seconds=300, usd=0.0058, profile="unknown"),
+    ]
+    day = usage.summary(records, TODAY, by="profile")["days"]["2026-12-09"]
+    assert day["unknown"]["minutes"] == pytest.approx(5.0)
+    assert day[usage.UNKNOWN_PROFILE]["minutes"] == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("name", ["work/meeting ", " lead", "x" * 150, "a b"])
+def test_a_selectable_profile_name_is_kept_whole(name):
+    assert usage.profile_name(name) == name
+
+
+@pytest.mark.parametrize("name", ["", None, "/etc/x", "a/../b", "a\nb", "a\x07"])
+def test_a_name_no_profile_has_is_none(name):
+    assert usage.profile_name(name) == usage.NO_PROFILE
+
+
+def test_by_profile_adds_a_profiles_engines_up_and_old_records_are_unknown():
+    records = [
+        local_rec("nemotron", 120, profile="mixed/nemotron-openai"),
+        rec("openai", seconds=60, usd=0.003, profile="mixed/nemotron-openai"),
+        local_rec("nemotron", 60, profile="local/nemotron"),
+        rec("deepgram", seconds=60, usd=0.0058, profile="none"),
+        rec("deepgram", seconds=60, usd=0.0058),  # before profiles were recorded
+        rec("deepgram", seconds=60, usd=0.0058, profile=7),  # not a name
+    ]
+    data = usage.summary(records, TODAY, by="profile")
+    day = data["days"]["2026-12-09"]
+    mixed = day["mixed/nemotron-openai"]
+    assert mixed["minutes"] == pytest.approx(3.0)
+    assert mixed["usd"] == pytest.approx(0.003)
+    assert day["local/nemotron"]["usd"] == 0
+    assert day["none"]["minutes"] == pytest.approx(1.0)
+    assert day[usage.UNKNOWN_PROFILE]["minutes"] == pytest.approx(2.0)
+    month = data["months"]["2026-12"]["mixed/nemotron-openai"]
+    assert month["minutes"] == pytest.approx(3.0)
+    assert data["by"] == "profile"
+    text = usage.render(data, None)
+    assert "By profile" in text and "mixed/nemotron-openai" in text
+    assert "$0.00" in text and "local/nemotron" in text and "free" in text
 
 
 def test_the_price_follows_the_language_and_the_model():
@@ -523,6 +633,47 @@ def test_json_output(home, capsys):
     data = json.loads(capsys.readouterr().out)
     assert data["months"]["2026-12"]["deepgram"]["minutes"] == 1.0
     assert data["balances"] is None
+
+
+def test_json_splits_local_by_engine(home, usage_file_of_the_test, capsys):
+    usage.append(local_rec("nemotron", 60))
+    usage.append(local_rec("parakeet", 60))
+    usage.main(["--json", "--no-balance"], today=TODAY)
+    data = json.loads(capsys.readouterr().out)
+    assert set(data["months"]["2026-12"]) == {"local nemotron", "local parakeet"}
+
+
+def test_local_lines_are_not_named_unused_or_asked_a_balance(
+    home, usage_file_of_the_test, capsys
+):
+    usage.append(local_rec("nemotron", 60))
+    queries, asked = fake_queries()
+    usage.main(["--json"], today=TODAY, queries=queries)
+    data = json.loads(capsys.readouterr().out)
+    assert asked == [] and data["unused"] == {}
+
+
+def test_the_command_by_profile(home, usage_file_of_the_test, capsys):
+    usage.append(local_rec("nemotron", 60, profile="local/nemotron"))
+    usage.append(rec(profile="api/soniox-live"))
+    assert usage.main(["--by-profile", "--no-balance"], today=TODAY) == 0
+    out = capsys.readouterr().out
+    assert "local/nemotron" in out and "api/soniox-live" in out
+    assert "By profile" in out
+    usage.main(["--by-profile", "--json", "--no-balance"], today=TODAY)
+    data = json.loads(capsys.readouterr().out)
+    assert data["by"] == "profile"
+    assert set(data["months"]["2026-12"]) == {"local/nemotron", "api/soniox-live"}
+
+
+def test_by_profile_keeps_the_balances(home, usage_file_of_the_test, capsys, monkeypatch):
+    monkeypatch.setenv("TT_BILLING", SECRET)
+    write_config(home, "usage:\n  deepgram_billing_key_env: TT_BILLING\n")
+    usage.append(rec(profile="p"))
+    queries, _ = fake_queries()
+    usage.main(["--by-profile"], today=TODAY, queries=queries)
+    out = capsys.readouterr().out
+    assert "Deepgram     $172.54" in out and SECRET not in out
 
 
 # === Providers the profiles use, unused in the period ===

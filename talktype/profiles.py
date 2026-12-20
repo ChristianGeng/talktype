@@ -44,6 +44,8 @@ class Profile(NamedTuple):
     # a link.
     name: str
     data: dict
+    # Whether `name` is a path below profiles/ (an identity), not a bare stem.
+    below_root: bool = False
 
 
 def name_in(entry: Path, root: Path) -> str | None:
@@ -167,4 +169,4 @@ def read(path: Path, root: Path | None = None) -> Profile | None:
                 f"profile {path}: {section} must be a mapping, got {type(data[section]).__name__}"
             )
     name = (name_in(path, root) or name_in(entry, root)) if root is not None else None
-    return Profile(name or target.stem, data)
+    return Profile(name or target.stem, data, bool(name))
