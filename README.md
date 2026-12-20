@@ -729,7 +729,8 @@ talktype-usage               # the last 7 days and every month, then the balance
 talktype-usage --days 30     # the last 30 days
 talktype-usage --no-balance  # no network: the counts alone
 talktype-usage --refresh     # ask the providers even where a cached balance is young
-talktype-usage --json        # the same as JSON
+talktype-usage --json        # the same as JSON (indented on a terminal, one line when piped)
+talktype-usage --yaml        # the same as YAML
 talktype-usage --by-profile  # minutes and cost per profile instead of per provider
 talktype-usage --profile PATH  # the balance keys of that profile, as talktype --profile
 ```
@@ -1060,7 +1061,14 @@ talktype-profile                      # list the profiles, the active one marked
 talktype-profile use local/nemotron   # switch to profiles/local/nemotron.yaml (or just: talktype-profile local/nemotron)
 talktype-profile none                 # back to config.yaml alone (also: off, use none)
 talktype-profile --json               # the list as JSON: {"active": ..., "state": ..., "profiles": [...], "groups": {...}, "language": {...}}
+talktype-profile --yaml               # the same data as YAML (also: language --yaml)
 ```
+
+`--json` is indented when stdout is a terminal; piped or redirected it stays
+one compact line, which `talktype-switch-profile` and Emacs read.
+`--json --pretty` or `--json --compact` force either. `--yaml` is the same
+data (keys in the same order) and can't be combined with `--json`. Both
+commands, `talktype-usage` too, take these options.
 
 With many profiles, group them in folders below `profiles/`. A profile's
 name is then its path there without `.yaml`; profiles directly in
@@ -1224,7 +1232,7 @@ language on top of the active profile:
 talktype-profile language de       # German, whatever the profile says
 talktype-profile language auto     # let the engine detect the language
 talktype-profile language none     # the profile's or config.yaml's language again (also: off)
-talktype-profile language          # the language in use; --json for Emacs and scripts
+talktype-profile language          # the language in use; --json for Emacs and scripts, --yaml to read
 ```
 
 It writes `~/.config/talktype/language.yaml` (`language: de`), which

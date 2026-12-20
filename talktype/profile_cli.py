@@ -8,6 +8,7 @@ user service if it is running, so the new profile applies.
 
     talktype-profile                 list the profiles, mark the active one
     talktype-profile --json          the same as JSON (for Emacs, scripts)
+    talktype-profile --yaml          the same as YAML
     talktype-profile use NAME        switch to profiles/NAME.yaml
     talktype-profile NAME            the same
     talktype-profile none            remove the link: config.yaml alone
@@ -224,12 +225,20 @@ def set_language(directory: Path, value: str) -> dict:
 
 
 def language_command(
-    directory: Path, words: list[str], as_json: bool, no_restart: bool, run
+    directory: Path,
+    words: list[str],
+    as_json: bool,
+    no_restart: bool,
+    run,
+    dump=None,
 ) -> int:
-    """`language` (show it) or `language CODE` (set it, then restart)."""
+    """`language` (show it) or `language CODE` (set it, then restart).
+
+    `as_json`: print the data through `dump` (JSON unless given, or YAML)."""
+    dump = dump or json.dumps
     if len(words) == 1:
         info = language_info(directory)
-        print(json.dumps(info) if as_json else language_text(info))
+        print(dump(info) if as_json else language_text(info))
         if info.get("error"):
             if as_json:  # for Emacs, which shows stderr on failure
                 print(f"talktype-profile: {info['error']}", file=sys.stderr)
@@ -246,7 +255,7 @@ def language_command(
         print(f"talktype-profile: {e}", file=sys.stderr)
         return 1
     if as_json:
-        print(json.dumps({**info, "restart": note}))
+        print(dump({**info, "restart": note}))
     else:
         text = language_text(info)
         print(text[0].upper() + text[1:] + f". {note}")
@@ -265,10 +274,10 @@ def listing(directory: Path) -> dict:
     }
 
 
-def show(directory: Path, as_json: bool) -> str:
+def show(directory: Path, as_json: bool, dump=None) -> str:
     data = listing(directory)
     if as_json:
-        return json.dumps(data)
+        return (dump or json.dumps)(data)
     name, state = data["active"], data["state"]
     if state == "file":
         head = "active: profile.yaml (a file, not a link)"
@@ -398,12 +407,12 @@ def parser() -> argparse.ArgumentParser:
         metavar="COMMAND",
         help="list, use NAME, NAME, none, language or language CODE",
     )
-    p.add_argument(
-        "--json",
-        action="store_true",
-        help="list as JSON: active, state, profiles, groups, language; "
+    usage.add_format_options(
+        p,
+        "list as JSON: active, state, profiles, groups, language; "
         "with language: language, override, choices, only, engines, notes, "
-        "stale, or error; after a set also restart",
+        "stale, or error; after a set also restart. Indented on a terminal, "
+        "one line when piped or redirected (--pretty, --compact force either)",
     )
     p.add_argument(
         "--no-restart",
@@ -416,13 +425,17 @@ def parser() -> argparse.ArgumentParser:
 def main(argv=None, run=subprocess.run) -> int:
     p = parser()
     args = p.parse_args(argv)
+    dump = usage.formatter(p, args)
+    structured = dump is not None
     words = args.words
     directory = config_dir()
     if words in ([], ["list"]):
-        print(show(directory, args.json))
+        print(show(directory, structured, dump))
         return 0
     if words[0] == "language" and len(words) <= 2:
-        return language_command(directory, words, args.json, args.no_restart, run)
+        return language_command(
+            directory, words, structured, args.no_restart, run, dump
+        )
     if len(words) == 2 and words[0] == "use":
         name = words[1]
     elif len(words) == 1 and words[0] not in ("use", "list", "language"):

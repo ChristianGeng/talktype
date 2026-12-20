@@ -17,7 +17,8 @@ an estimate, and asks the providers that tell it for the balance:
     talktype-usage --days 30     the last 30 days
     talktype-usage --no-balance  no network
     talktype-usage --refresh     ask even where a cached balance is young
-    talktype-usage --json        the same as JSON
+    talktype-usage --json        the same as JSON (indented on a terminal)
+    talktype-usage --yaml        the same as YAML
     talktype-usage --by-profile  minutes and cost per profile, not per provider
 
 Balances (balance.py) need keys of their own, in the config's `usage:`
@@ -899,6 +900,54 @@ def unused_providers(
     return {p: sorted(found[p]) for p in sorted(found)}
 
 
+def stdout_is_terminal() -> bool:
+    return sys.stdout.isatty()
+
+
+def add_format_options(
+    p: argparse.ArgumentParser, json_help: str = "print JSON"
+) -> None:
+    """`--json` (`--pretty` / `--compact`) and `--yaml`, shared by the commands."""
+    kind = p.add_mutually_exclusive_group()
+    kind.add_argument("--json", action="store_true", help=json_help)
+    kind.add_argument(
+        "--yaml",
+        action="store_true",
+        help="the same data as YAML (for reading in a terminal)",
+    )
+    layout = p.add_mutually_exclusive_group()
+    layout.add_argument(
+        "--pretty",
+        action="store_true",
+        help="with --json: indent it (the default on a terminal)",
+    )
+    layout.add_argument(
+        "--compact",
+        action="store_true",
+        help="with --json: one line (the default when piped or redirected)",
+    )
+
+
+def formatter(p: argparse.ArgumentParser, args) -> Callable[[object], str] | None:
+    """The function turning the data into text for `--json` / `--yaml`, else None.
+
+    JSON is indented on a terminal and one compact line otherwise, unless
+    `--pretty` / `--compact` say which; so what Emacs and scripts read through
+    a pipe never changes."""
+    if (args.pretty or args.compact) and not args.json:
+        p.error("--pretty and --compact go with --json")
+    if args.yaml:
+        return lambda data: yaml.safe_dump(
+            data, sort_keys=False, allow_unicode=True
+        ).rstrip("\n")
+    if not args.json:
+        return None
+    pretty = args.pretty or (not args.compact and stdout_is_terminal())
+    if pretty:
+        return lambda data: json.dumps(data, indent=2, ensure_ascii=False)
+    return json.dumps
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="talktype-usage",
@@ -915,7 +964,11 @@ def parser() -> argparse.ArgumentParser:
         help="ask the providers even for balances cached less than "
         f"usage.balance_cache_s ({DEFAULT_CACHE_S}) seconds ago",
     )
-    p.add_argument("--json", action="store_true", help="print JSON")
+    add_format_options(
+        p,
+        "print JSON (indented on a terminal, one line when piped; "
+        "--pretty, --compact)",
+    )
     p.add_argument(
         "--by-profile",
         action="store_true",
@@ -930,7 +983,9 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None, today: dt.date | None = None, queries=balance.QUERIES) -> int:
-    args = parser().parse_args(argv)
+    p = parser()
+    args = p.parse_args(argv)
+    dump = formatter(p, args)
     if args.days < 1:
         parser().error("--days must be 1 or more")
     try:
@@ -962,12 +1017,12 @@ def main(argv=None, today: dt.date | None = None, queries=balance.QUERIES) -> in
             used |= providers_in_use(config)
             shown = balances(checked, used, queries, refresh=args.refresh)
     unused = unused_providers(by_provider, shown)
-    if args.json:
+    if dump:
         data["balances"] = None if shown is None else dict(shown)
         data["unused"] = unused
         if problem:
             data["error"] = problem
-        print(json.dumps(data))
+        print(dump(data))
     else:
         print(render(data, shown, args.days))
         if unused:
