@@ -441,3 +441,39 @@ def test_the_profile_listing_resolves_providers(tmp_path):
     )
     info = profile_cli.listing(tmp_path)["language"]
     assert "provider" not in (info.get("error") or "")
+
+
+# #273 review: a key kept for the cloud stream goes to no batch host. When
+# the command line makes the API the final engine (`--final-engine api`),
+# resolve is asked with it and the url layer's own key rules again.
+def _soniox_beside_unused_url():
+    base = layer(
+        provider="openai", api_url="https://batch.example.org/t", api_key_env="BATCH_KEY"
+    )
+    profile = {
+        "transcription": {
+            "stream_engine": "soniox-realtime",
+            "final_engine": "whisper",
+            "api_key_env": "SONIOX_API_KEY",
+        }
+    }
+    return base, profile
+
+
+def test_an_unused_url_keeps_the_stream_key():
+    base, profile = _soniox_beside_unused_url()
+    assert trans(base, profile)["api_key_env"] == "SONIOX_API_KEY"
+
+
+def test_the_command_lines_api_final_engine_makes_the_url_called():
+    base, profile = _soniox_beside_unused_url()
+    out = providers.resolve(base, profile, final_engine="api").config["transcription"]
+    assert out["api_url"] == "https://batch.example.org/t"
+    assert out["api_key_env"] == "BATCH_KEY"  # the URL layer's, not the stream's
+
+
+def test_the_final_engine_argument_changes_nothing_else():
+    base, profile = _soniox_beside_unused_url()
+    assert providers.resolve(base, profile, final_engine="whisper") == providers.resolve(
+        base, profile
+    )

@@ -503,7 +503,7 @@ def same_file(source: Path, output: Path) -> bool:
 
 def run(args: argparse.Namespace) -> int:
     try:
-        config = usage.load_config(profile=args.profile)
+        config = usage.load_config(profile=args.profile, final_engine=args.final_engine)
         s = settings_from(config, args)
     except ValueError as e:
         say(f"Config error: {e}")

@@ -1079,3 +1079,10 @@ def test_an_api_url_that_is_called_still_keeps_its_key_from_soniox(home):
     )
     config = usage.load_config(environ={})
     assert usage.settings(config) == {}
+
+
+def test_final_engine_api_asked_for_gives_the_url_its_own_key(home):
+    write_config(home, BASE_URL + "  api_key_env: BATCH_KEY\n  provider: openai\n" + PROVIDERS)
+    (home / "profile.yaml").write_text(SONIOX_PROFILE + "  final_engine: whisper\n")
+    config = usage.load_config(environ={}, final_engine="api")
+    assert config["transcription"]["api_key_env"] == "BATCH_KEY"

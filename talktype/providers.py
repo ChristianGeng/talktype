@@ -117,9 +117,13 @@ def _chosen(layer: Mapping) -> str | None:
     return chosen
 
 
-def resolve(base: Mapping, profile: Mapping | None = None) -> Resolved:
+def resolve(
+    base: Mapping, profile: Mapping | None = None, final_engine: str | None = None
+) -> Resolved:
     """config.yaml (`base`) with the `profile` on top, and the endpoint
     decided once (the rule above); neither argument is changed.
+    `final_engine` is the command line's `--final-engine`: it, not the
+    files' value, decides whether an `api_url` is called (#273).
     ProviderError for an unknown provider or invalid settings."""
     profile = profile or {}
     # A profile's definition of a name replaces config.yaml's whole.
@@ -141,7 +145,8 @@ def resolve(base: Mapping, profile: Mapping | None = None) -> Resolved:
     # With a cloud stream engine, an api_url no request goes to (neither the
     # API mode nor final_engine api, #273) decides no key: the merged ones,
     # the stream's, stay.
-    batch = trans.get("mode") == "api" or trans.get("final_engine") == "api"
+    final = final_engine or trans.get("final_engine")
+    batch = trans.get("mode") == "api" or final == "api"
     batch = batch or trans.get("stream_engine") not in engines.CLOUD
     kept = {key: trans[key] for key in KEY_SOURCES if key in trans}
     for key in KEY_SOURCES:

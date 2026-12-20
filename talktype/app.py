@@ -351,6 +351,8 @@ language_override: str | None = None
 # What transcription.provider resolved to (#130), for parse_args(): the
 # provider's stream URL and which key goes where depend on the command line.
 provider_resolved: "provider_settings.Resolved | None" = None
+# (config.yaml, profile) behind provider_resolved, for `--final-engine api` (#273).
+provider_inputs: tuple | None = None
 # The profile profile.yaml links to, for the credit fallback (#246): the
 # `transcription` keys it sets, whether it was chosen by the link (not
 # --profile / $TALKTYPE_PROFILE), and, decided by parse_args() with the
@@ -388,8 +390,8 @@ def with_providers(config: dict, profile_data: dict | None, wants_help: bool) ->
     """config.yaml and the profile merged, the endpoint decided by
     `providers.resolve` (#130); a config error, as for a broken profile.
     Sets `provider_resolved` for parse_args()."""
-    global provider_resolved
-    provider_resolved = None
+    global provider_resolved, provider_inputs
+    provider_resolved = provider_inputs = None
     try:
         resolved = provider_settings.resolve(config, profile_data)
     except provider_settings.ProviderError as e:
@@ -398,6 +400,7 @@ def with_providers(config: dict, profile_data: dict | None, wants_help: bool) ->
             return profiles.merge(config, profile_data or {})
         sys.exit(1)
     provider_resolved = resolved
+    provider_inputs = (config, profile_data)
     return resolved.config
 
 
@@ -483,6 +486,13 @@ def provider_after_args(parser, args, trans: dict) -> None:
                 setattr(args, key, None)
         args.api_url = None
         return
+    # `--final-engine api` calls the config's api_url, which the files alone
+    # left uncalled with the stream's key kept (#273): the URL's own key.
+    if "final_engine" in given and args.final_engine == "api" and provider_inputs:
+        again = provider_settings.resolve(*provider_inputs, final_engine="api")
+        for key in provider_settings.KEY_SOURCES:
+            if key not in given:
+                setattr(args, key, again.config["transcription"].get(key))
     # A key flag given alone is the one key source, provider used or not:
     # every other source (the provider's, the profile's, config's) is cleared.
     flagged = [k for k in provider_settings.KEY_SOURCES if k in given]

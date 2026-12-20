@@ -685,3 +685,23 @@ def test_a_config_without_a_provider_keeps_the_key_with_the_api_flag(home, monke
     (home / "profile.yaml").write_text("transcription:\n  mode: api\n")
     monkeypatch.setattr(sys, "argv", ["talktype", "--api", "http://localhost:8002/t"])
     assert t.parse_args().api_key_env == "BASE_KEY"
+
+
+# #273 review: the stream's key must not follow `--final-engine api` to the
+# config's batch host.
+def test_final_engine_api_flag_does_not_send_the_stream_key_to_the_url(home, monkeypatch):
+    (home / "config.yaml").write_text(
+        "transcription:\n  provider: openai\n  api_url: https://batch.example.org/t\n"
+        "  api_key_env: BATCH_KEY\n"
+        "providers:\n  openai:\n    api_url: https://api.openai.com/v1/audio/transcriptions\n"
+        "    api_key_env: OPENAI_API_KEY\n"
+    )
+    (home / "profile.yaml").write_text(
+        "transcription:\n  stream_engine: soniox-realtime\n  final_engine: whisper\n"
+        "  api_key_env: SONIOX_API_KEY\n"
+    )
+    monkeypatch.setattr(sys, "argv", ["talktype"])
+    assert t.parse_args().api_key_env == "SONIOX_API_KEY"  # unused URL: the stream's
+    monkeypatch.setattr(sys, "argv", ["talktype", "--final-engine", "api"])
+    args = t.parse_args()
+    assert args.final_engine == "api" and args.api_key_env == "BATCH_KEY"
