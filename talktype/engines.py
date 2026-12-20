@@ -145,6 +145,7 @@ def choose(
     failed: Mapping[str, str] | None = None,
     api_url: str | None = None,
     api_key: bool = False,
+    local_optional: bool = False,
 ) -> Choice:
     """The engines to run with and what to tell the user about them.
 
@@ -155,7 +156,8 @@ def choose(
     missing extras and failed engines, but not for a reason that is a
     ModelFailure (a broken or missing model). final_engine `api` needs
     `api_url` and no extra; without one it falls back to whisper. The CLOUD stream engines
-    need `api_key` (api_key_env or api_key_command set).
+    need `api_key` (api_key_env or api_key_command set). `local_optional`
+    lets an api final engine run without the `local` extra (nothing streams).
     """
     failed = failed or {}
     present = {extra for extra in EXTRA_MODULE if installed(extra)}
@@ -198,6 +200,10 @@ def choose(
     native = stream and stream_engine in NATIVE and usable(stream_engine)
     # Streaming from the cloud, retry by the API: no local model at all.
     cloud = native and stream_engine in CLOUD and final_engine == "api"
+    # `local_optional` (a translation, #262): the API is the final engine and
+    # nothing streams, so Whisper is not needed. Judged after a fallback: an
+    # api final engine that was not usable became whisper.
+    cloud = cloud or (local_optional and not stream and final_engine == "api")
     wanted = ([stream_engine] if stream else []) + ([] if native else [final_engine or "whisper"])
     command = install_command(extras([e for e in wanted if e != "api"], installed, local=not cloud))
     if "local" not in present and not cloud:

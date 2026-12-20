@@ -125,6 +125,9 @@ class Capability:
     verbatim_switch: str | None = None  # VERBATIM_SWITCHES
     # Whether text.prompt (#192) is sent: a real prompt, not a term list.
     takes_prompt: bool = False
+    # Whether it translates speech to English (transcription.translate,
+    # #262); the OpenAI API only with whisper-1 (translate.can).
+    translates: bool = False
     # The vendor's pricing page the prices come from (every priced entry).
     price_url: str | None = None
     # The vendor's changelog for its API (every cloud entry with a vendor),
@@ -132,7 +135,9 @@ class Capability:
     api_docs_url: str | None = None
 
 
-def _local(name, label, output, languages, hint=None, prompt=False) -> Capability:
+def _local(
+    name, label, output, languages, hint=None, prompt=False, translates=False
+) -> Capability:
     return Capability(
         name,
         label,
@@ -144,6 +149,7 @@ def _local(name, label, output, languages, hint=None, prompt=False) -> Capabilit
         0.0,
         vocabulary_hint=hint,
         takes_prompt=prompt,
+        translates=translates,
     )
 
 
@@ -191,7 +197,9 @@ ENTRIES: dict[str, Capability] = {
     c.name: c
     for c in (
         # Whisper takes any of its ~100 codes and detects without one.
-        _local("whisper", "Whisper", "correcting", None, "hotwords", prompt=True),
+        _local(
+            "whisper", "Whisper", "correcting", None, "hotwords", prompt=True, translates=True
+        ),
         # parakeet.py takes no language: the model detects it.
         _local("parakeet", "Parakeet", "correcting", ()),
         # The codes with a prompt slot; a regional one (en-GB) takes its
@@ -397,6 +405,7 @@ ENTRIES: dict[str, Capability] = {
             model_key="api_model",
             vocabulary_hint="prompt",
             takes_prompt=True,
+            translates=True,
             price_url=OPENAI_PRICES,
             api_docs_url=OPENAI_CHANGES,
         ),
@@ -526,6 +535,7 @@ ENTRIES: dict[str, Capability] = {
             None,
             None,
             takes_prompt=True,
+            translates=True,
         ),
     )
 }
