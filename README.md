@@ -736,10 +736,12 @@ talktype-usage               # the last 7 days and every month, then the balance
 talktype-usage --days 30     # the last 30 days
 talktype-usage --no-balance  # no network: the counts alone
 talktype-usage --refresh     # ask the providers even where a cached balance is young
-talktype-usage --json        # the same as JSON
+talktype-usage --json        # the same as JSON (indented on a terminal, one line when piped)
 talktype-usage --by-profile  # minutes and cost per profile instead of per provider
 talktype-usage --profile PATH  # the balance keys of that profile, as talktype --profile
 ```
+
+As YAML: `talktype-usage --json | yq -P`.
 
 ```
 TalkType usage, estimated at list prices of 2026-12-14
@@ -1068,6 +1070,11 @@ talktype-profile use local/nemotron   # switch to profiles/local/nemotron.yaml (
 talktype-profile none                 # back to config.yaml alone (also: off, use none)
 talktype-profile --json               # the list as JSON: {"active": ..., "state": ..., "profiles": [...], "groups": {...}, "language": {...}}
 ```
+
+`--json` is indented when stdout is a terminal; piped or redirected it stays
+one compact line, which `talktype-switch-profile` and Emacs read.
+`--json --pretty` or `--json --compact` force either; `talktype-usage`
+takes them too. As YAML: `talktype-profile --json | yq -P`.
 
 With many profiles, group them in folders below `profiles/`. A profile's
 name is then its path there without `.yaml`; profiles directly in
