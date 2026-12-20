@@ -175,7 +175,7 @@ loads neither pynput, sounddevice nor X11
 `uv run python -m talktype` run the app like the `talktype` command.
 
 - **`talktype/app.py`** — the client and the `talktype` entry point
-  (`talktype.app:main`): argument and config parsing, hotkey listeners
+  (`talktype.app:main`, started through `talktype.cli:main`, which answers `--version`, `--man` and `--install-man` first, without a display, config or profile): argument and config parsing, hotkey listeners
   (pynput, X keysyms on Linux), recording (sounddevice), transcription
   (local faster-whisper, Parakeet, Nemotron or an HTTP API), speech and
   hallucination checks, window focus, paste and the stream routes,
@@ -599,7 +599,9 @@ loads neither pynput, sounddevice nor X11
   (`${XDG_DATA_HOME:-~/.local/share}/man/man1`). `main()` in the app
   answers `--help`, `--version`, `--which-key`, `--man [PAGE]` and
   `--install-man [DIR]` (`asks_for_information`) **before** the instance
-  lock, so they work beside a running TalkType; `install.sh` runs
+  lock; `cli.main` (the console script) takes the last three first, before
+  importing the app, so a missing display or a broken profile can't stop
+  them (`cli.run_man`). All work beside a running TalkType; `install.sh` runs
   `talktype --install-man` last. `tests/test_manpage.py`.
 - **`talktype/keynames.py`** — key names as `get_hotkey` accepts them
   (`hotkey_name`, X keysym names such as `XF86Tools`) and their labels;

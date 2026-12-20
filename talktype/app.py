@@ -5760,28 +5760,6 @@ def asks_for_information(argv) -> bool:
     )
 
 
-def run_man(args) -> int:
-    """talktype --man [PAGE] / --install-man [DIR]: man pages, no lock (#266)."""
-    from talktype import manpage
-    if args.man is not None:
-        if args.man not in manpage.PAGES:
-            print(f"Unknown page {args.man!r}; one of: {', '.join(manpage.PAGES)}", file=sys.stderr)
-            return 2
-        sys.stdout.write(manpage.render(args.man))
-        return 0
-    try:
-        written = manpage.install(args.install_man or None)
-    except OSError as error:
-        print(f"Could not write the man pages: {error}", file=sys.stderr)
-        return 1
-    print(f"Wrote {len(written)} man pages to {written[0].parent}")
-    if args.install_man:
-        print(f"Read one with: man -l {written[0]}")
-    else:
-        print("Read them with: man talktype")
-    return 0
-
-
 def run_which_key() -> int:
     """talktype --which-key: print the name of the next key pressed."""
     print("Press the key you want to use...", file=sys.stderr)
@@ -6599,7 +6577,7 @@ def main():
         if info.which_key:
             sys.exit(run_which_key())
         if info.man is not None or info.install_man is not None:
-            sys.exit(run_man(info))
+            sys.exit(cli.run_man(info))
 
     # Ensure single instance
     lock_fd = acquire_instance_lock()

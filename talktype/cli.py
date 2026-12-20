@@ -572,3 +572,53 @@ Examples:
              "run it again after an update"
     )
     return parser
+
+
+MAN_FLAGS = ("--man", "--install-man")
+
+
+def run_man(args) -> int:
+    """talktype --man [PAGE] / --install-man [DIR]: man pages, no lock (#266)."""
+    import sys
+    from talktype import manpage
+    if args.man is not None:
+        if args.man not in manpage.PAGES:
+            print(f"Unknown page {args.man!r}; one of: {', '.join(manpage.PAGES)}", file=sys.stderr)
+            return 2
+        sys.stdout.write(manpage.render(args.man))
+        return 0
+    try:
+        written = manpage.install(args.install_man or None)
+    except OSError as error:
+        print(f"Could not write the man pages: {error}", file=sys.stderr)
+        return 1
+    print(f"Wrote {len(written)} man pages to {written[0].parent}")
+    if args.install_man:
+        print(f"Read one with: man -l {written[0]}")
+    else:
+        print("Read them with: man talktype")
+    return 0
+
+
+def asks_for_manual(argv) -> bool:
+    """Whether the command line is --version, --man or --install-man."""
+    return any(
+        arg == "--version" or arg in MAN_FLAGS or arg.startswith(("--man=", "--install-man="))
+        for arg in argv
+    )
+
+
+def main(argv=None):
+    """The `talktype` command. Version and man pages need no display, no
+    config and no profile, so a broken one can't hide the manual, and
+    `talktype --install-man` works from an SSH shell (#266); anything else
+    loads the desktop app."""
+    import sys
+    argv = sys.argv[1:] if argv is None else argv
+    if asks_for_manual(argv):
+        # --version exits inside argparse.
+        args = build_parser({}).parse_args(argv)
+        if args.man is not None or args.install_man is not None:
+            sys.exit(run_man(args))
+    from talktype import app
+    app.main()

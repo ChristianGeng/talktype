@@ -168,3 +168,46 @@ def test_help_and_version_work_while_the_lock_is_held(tmp_path):
     finally:
         proc.kill()
         proc.communicate(timeout=30)
+
+
+LAUNCH = "from talktype.cli import main; main()"
+
+
+def run_launcher(args, home, profile="gone"):
+    """The `talktype` console script's function, as a user without X or a good profile."""
+    env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+    env.update(HOME=str(home), TALKTYPE_PROFILE=profile)
+    env.pop("XDG_DATA_HOME", None)
+    env.pop("XDG_CONFIG_HOME", None)
+    return subprocess.run(
+        [sys.executable, "-c", LAUNCH, *args], cwd=ROOT, env=env,
+        capture_output=True, text=True, timeout=60,
+    )
+
+
+def test_install_man_needs_neither_a_display_nor_a_good_profile(tmp_path):
+    target = tmp_path / "out"
+    done = run_launcher(["--install-man", str(target)], tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert sorted(p.name for p in target.iterdir()) == sorted(f"{n}.1" for n in manpage.PAGES)
+    done = run_launcher(["--install-man=" + str(tmp_path / "two")], tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "two" / "talktype.1").is_file()
+
+
+def test_man_and_version_ignore_a_missing_profile(tmp_path):
+    done = run_launcher(["--man", "talktype-profile"], tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == manpage.render("talktype-profile")
+    assert "Config error" not in done.stdout + done.stderr
+    assert run_launcher(["--man=talktype"], tmp_path).stdout == manpage.render("talktype")
+    done = run_launcher(["--version"], tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.startswith("talktype ")
+    assert run_launcher(["--man", "nope"], tmp_path).returncode == 2
+
+
+def test_the_command_starts_at_the_launcher():
+    import tomllib
+    scripts = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["scripts"]
+    assert scripts["talktype"] == "talktype.cli:main"
