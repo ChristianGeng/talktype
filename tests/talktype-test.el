@@ -1127,8 +1127,42 @@ Return the messages it showed, once the process has ended."
       (talktype--usage-evil-setup))
     (should (equal initial '((talktype-usage-mode motion))))
     (should (member (list 'motion talktype-usage-mode-map
-                          "gr" #'revert-buffer "q" #'quit-window)
+                          "gr" #'revert-buffer
+                          "P" #'talktype-usage-toggle-by-profile
+                          "q" #'quit-window)
                     bindings))))
+
+(ert-deftest talktype-test-usage-p-toggles-the-sums-per-profile ()
+  (should (eq (lookup-key talktype-usage-mode-map "P")
+              'talktype-usage-toggle-by-profile))
+  (let ((talktype-usage-command "my-usage")
+        (runs nil))
+    (with-current-buffer (talktype-test--usage-buffer "old\n" t)
+      (cl-letf (((symbol-function 'make-process)
+                 (lambda (&rest plist) (push plist runs) nil))
+                ((symbol-function 'message) #'ignore))
+        (talktype-usage-toggle-by-profile)
+        (should (equal (plist-get (car runs) :command)
+                       '("my-usage" "--no-balance" "--by-profile")))
+        (kill-buffer (plist-get (car runs) :buffer))
+        ;; g keeps the view the buffer shows, so a shown profile view stays.
+        (setq talktype--usage-refreshing nil
+              talktype--usage-by-profile t)
+        (revert-buffer)
+        (should (member "--by-profile" (plist-get (car runs) :command)))
+        (kill-buffer (plist-get (car runs) :buffer))
+        ;; P in the profile view goes back to providers.
+        (setq talktype--usage-refreshing nil)
+        (talktype-usage-toggle-by-profile)
+        (should-not (member "--by-profile" (plist-get (car runs) :command)))
+        (kill-buffer (plist-get (car runs) :buffer))))
+    (kill-buffer "*TalkType usage*")))
+
+(ert-deftest talktype-test-usage-the-view-is-kept-in-the-buffer ()
+  (talktype-test--usage-with-script "#!/bin/sh\necho \"args: $*\"\n")
+  (with-current-buffer "*TalkType usage*"
+    (should-not talktype--usage-by-profile))
+  (kill-buffer "*TalkType usage*"))
 
 (ert-deftest talktype-test-usage-evil-is-not-touched-without-evil ()
   (should-not (featurep 'evil))

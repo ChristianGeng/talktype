@@ -341,6 +341,10 @@ CONFIG_PATH = Path.home() / ".config" / "talktype" / "config.yaml"
 # Merged on top of the config: usually a symlink to one of several profiles.
 PROFILE_PATH = CONFIG_PATH.with_name("profile.yaml")
 active_profile: str | None = None  # the profile's name, for the start-up lines
+# What usage records name: the profile's path below profiles/, or
+# usage.EXTERNAL_PROFILE for a file elsewhere (its bare name could be another
+# profile's, #255).
+usage_profile: str | None = None
 # language.yaml's language (a code or auto), set by `talktype-profile
 # language` on top of the profile (#139); None without one.
 language_override: str | None = None
@@ -400,7 +404,7 @@ def with_providers(config: dict, profile_data: dict | None, wants_help: bool) ->
 def load_config_file() -> dict:
     """Load config from YAML file if it exists, with the profile on top."""
     global active_profile, language_override, profile_keys, profile_linked
-    global base_keys, profile_link
+    global base_keys, profile_link, usage_profile
     profile_keys, profile_linked = set(), False
     base_keys, profile_link = set(), None
     config = {}
@@ -419,6 +423,7 @@ def load_config_file() -> dict:
         if isinstance(section, dict) else set()
     )
     active_profile = None
+    usage_profile = None
     language_override = None
     path, named = profile_path()
     # --help still shows the help with a broken profile, after the error.
@@ -437,6 +442,7 @@ def load_config_file() -> dict:
         sys.exit(1)
     if profile is not None:
         active_profile = profile.name
+        usage_profile = profile.name if profile.below_root else usage.EXTERNAL_PROFILE
         section = profile.data.get("transcription")
         profile_keys = set(section) if isinstance(section, dict) else set()
         profile_linked = not named
@@ -2978,6 +2984,7 @@ def record_usage(kind: str, entry: capabilities.Capability, seconds: float):
         line = usage.record(
             kind, entry, seconds, model_of(entry), getattr(config, "language", None),
             getattr(config, "cost_per_min", None) or {},
+            profile=usage_profile,
         )
         usage.append(line)
     except Exception as e:
