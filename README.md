@@ -312,8 +312,13 @@ key (final pass, text written, history entry):
 - after 60 s without speech (`recording.silence_stop_s`, or
   `--silence-stop-s`). Speech is any 50 ms with a level above the one the
   "no speech" check uses; background noise or music can count as speech.
-  A warning beep plays 10 s before this stop (at 50 s), and speaking again
-  restarts the count. While the record key is held (`hold`, or `auto`
+  A warning beep plays 10 s before this stop (at 50 s; not at all for a
+  stop of 10 s or less), and speaking again restarts the count.
+  `recording.silence_warn_before_s` (`--silence-warn-before-s`) sets how
+  many seconds before the stop the warning plays: `5` with a 15 s stop
+  warns at 10 s, `0` turns it off. It must be less than `silence_stop_s`
+  (else a config error) and is ignored when that is `0`; unset, the 10 s
+  rule above applies. While the record key is held (`hold`, or `auto`
   held down), there is no silence stop.
 - after 10 min in any case (`recording.max_s`, or `--max-recording-s`),
   also while the key is held.
@@ -326,6 +331,7 @@ longer than the stop beep, and the log says why:
 ```yaml
 recording:
   silence_stop_s: 60   # 0: never stop on silence
+  silence_warn_before_s: 10  # warning this long before the stop; 0: none
   max_s: 600           # 0: no maximum length
 ```
 
@@ -618,6 +624,7 @@ hotkeys:
 
 recording:
   silence_stop_s: 60       # stop after this long without speech; 0: never
+  silence_warn_before_s: 10  # beep this long before that stop; 0: no warning
   max_s: 600               # stop after this long in any case; 0: no limit
 
 sounds:                    # true: all six beeps; false: none

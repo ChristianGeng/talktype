@@ -615,6 +615,14 @@ Examples:
              "beep 10 s before; 0: never (default: 60)"
     )
     parser.add_argument(
+        "--silence-warn-before-s",
+        type=lambda text: autostop.number_or_text(text),
+        default=rec.get("silence_warn_before_s"),
+        help="Seconds before the silence stop that the warning beep plays; 0: no "
+             "warning; must be less than --silence-stop-s (default: 10, none for a "
+             "stop of 10 s or less)"
+    )
+    parser.add_argument(
         "--max-recording-s",
         dest="max_s",
         type=int,
@@ -1189,6 +1197,11 @@ Examples:
     for key, value in (("silence_stop_s", args.silence_stop_s), ("max_s", args.max_s)):
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             parser.error(f"recording.{key} must be a whole number of seconds >= 0 (0: off), got {value!r}")
+    try:
+        args.silence_warn_s = autostop.resolve_warning(
+            args.silence_stop_s, args.silence_warn_before_s)
+    except ValueError as error:
+        parser.error(str(error))
     try:
         args.sounds = parse_sounds(file_config.get("sounds"))
         args.replacements = replacements.parse(file_config.get("replacements"))
@@ -1988,7 +2001,9 @@ def start_recording():
     audio_chunks = []
     recording_guard = recording_meter = None
     if config.silence_stop_s or config.max_s:
-        recording_guard = autostop.AutoStop(config.silence_stop_s, config.max_s, now=autostop_clock())
+        recording_guard = autostop.AutoStop(
+            config.silence_stop_s, config.max_s,
+            warn_s=getattr(config, "silence_warn_s", None), now=autostop_clock())
     if config.silence_stop_s:
         recording_meter = autostop.LoudnessMeter(SAMPLE_RATE)
     stream = sd.InputStream(
@@ -6301,8 +6316,21 @@ def watch_recording(guard: autostop.AutoStop, ended: threading.Event, stop, held
     check doesn't end the watchdog; the next check tries again.
     """
     if wait is None:
+        next_poll = None
+
         def wait():
-            return ended.wait(AUTOSTOP_CHECK_S)
+            # Also wake for a warning due before the next regular poll (#260).
+            # The poll deadline stays put when only the warning woke us.
+            nonlocal next_poll
+            now = autostop_clock()
+            if next_poll is None or now >= next_poll - 1e-9:
+                next_poll = now + AUTOSTOP_CHECK_S
+            timeout = next_poll - now
+            try:
+                due = guard.next_warning_in(now, held())
+            except Exception:
+                due = None
+            return ended.wait(timeout if due is None else min(timeout, due))
     while not wait():
         try:
             verdict = guard.check(autostop_clock(), held())

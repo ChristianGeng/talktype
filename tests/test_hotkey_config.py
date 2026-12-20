@@ -199,3 +199,41 @@ def test_an_undo_key_equal_to_the_record_key_stops(monkeypatch, capsys, file_con
     with pytest.raises(SystemExit):
         parse(monkeypatch, file_config, argv)
     assert "hotkeys.undo must differ from hotkeys.record" in capsys.readouterr().err
+
+
+def test_silence_warning_defaults_to_todays_rule(monkeypatch):
+    assert parse(monkeypatch, {}).silence_warn_s is None
+    assert parse(monkeypatch, {"recording": {"silence_stop_s": 10}}).silence_warn_s is None
+
+
+def test_silence_warning_key_and_flag_agree(monkeypatch):
+    file_config = {"recording": {"silence_stop_s": 15, "silence_warn_before_s": 5}}
+    assert parse(monkeypatch, file_config).silence_warn_s == 10
+    flag = parse(monkeypatch, {"recording": {"silence_stop_s": 15}},
+                 ("--silence-warn-before-s", "5"))
+    assert flag.silence_warn_s == 10
+    over = parse(monkeypatch, file_config, ("--silence-warn-before-s", "3"))
+    assert over.silence_warn_s == 12
+
+
+def test_silence_warning_zero_is_off(monkeypatch):
+    config = parse(monkeypatch, {"recording": {"silence_warn_before_s": 0}})
+    assert config.silence_warn_s == float("inf")
+
+
+def test_silence_warning_is_ignored_without_a_silence_stop(monkeypatch):
+    config = parse(monkeypatch, {"recording": {"silence_stop_s": 0, "silence_warn_before_s": 99}})
+    assert config.silence_stop_s == 0
+
+
+@pytest.mark.parametrize("file_config, argv", [
+    ({"recording": {"silence_stop_s": 10, "silence_warn_before_s": 10}}, ()),
+    ({"recording": {"silence_stop_s": 10}}, ("--silence-warn-before-s", "10")),
+    ({"recording": {"silence_warn_before_s": -1}}, ()),
+    ({"recording": {"silence_warn_before_s": "soon"}}, ()),
+    ({"recording": {"silence_warn_before_s": True}}, ()),
+])
+def test_bad_silence_warning_is_a_config_error(monkeypatch, capsys, file_config, argv):
+    with pytest.raises(SystemExit):
+        parse(monkeypatch, file_config, argv)
+    assert "silence_warn_before_s" in capsys.readouterr().err
