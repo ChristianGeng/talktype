@@ -232,13 +232,19 @@ loads neither pynput, sounddevice nor X11
   `talktype/app.py` so the options can be read without pynput, sounddevice
   or an X display. `completion` has the candidates (`complete`; `candidates`
   never raises and prints nothing but candidates; profile names come from
-  `profile_cli.available`, one path step at a time, a folder as `api/`),
-  the bash scripts (`script`, one function per command calling
-  `talktype-profile --complete --command NAME -- WORDS…`, which
-  `completion.hidden` answers before argparse in `profile_cli.main`; no
-  names in the script) and `install` (`--install-completions [DIR]`,
-  `--completion bash`, in `talktype-profile` and `talktype`; `install.sh`
-  calls the first, which needs no display). `tests/test_completion.py`;
+  `profile_cli.available`, one path step at a time, a folder as `api/`;
+  `--profile` of `talktype` / `talktype-usage`, which open a file, gets
+  `profile_paths`, full `.yaml` paths), the bash scripts (`script`, bash
+  3.2 compatible, no zsh; one function per command calling
+  `talktype-profile --complete --command NAME --line COMP_LINE-to-cursor`,
+  which `completion.hidden` answers before argparse in `profile_cli.main`;
+  `split_line` undoes the shell's quoting and keeps `--opt= --x` apart
+  from `--opt=--x`; `--opt=va` gives the values without `--opt=`; no names
+  in the script; the words form `-- WORDS…` stays for tests) and `install`
+  (`--install-completions [DIR]`, `--completion bash`, in `talktype-profile`
+  and `talktype`, abbreviations too through `expand`; a `tempfile.mkstemp`
+  file replaced into place, never a predictable name; `install.sh` calls
+  the first, which needs no display). `tests/test_completion.py`;
   both modules are in `tests/test_package_imports.py`.
 - **`talktype/providers.py`** — [providers defined once](README.md#providers-defined-once)
   (#130): `check` validates the `providers:` section (name without padding →

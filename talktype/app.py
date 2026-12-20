@@ -6566,7 +6566,7 @@ def main():
     global config, history, replacer, numbers, api_key
 
     # Before the instance lock, so they work while TalkType is running.
-    wanted = completion.requested(sys.argv[1:])
+    wanted = completion.requested(sys.argv[1:], "talktype")
     if wanted is not None:
         sys.exit(completion.run(wanted))
     if "--which-key" in sys.argv[1:] and parse_args().which_key:

@@ -621,9 +621,9 @@ prints the scripts instead.
 
 The scripts hold no names: each Tab asks `talktype-profile --complete`, so
 new profiles and updates show at once and nothing needs installing again.
-Without bash-completion, `source` the script. In zsh, load it through
-bashcompinit: `autoload -U +X bashcompinit && bashcompinit`, then `source`
-the script.
+Without bash-completion, `source` the script. The scripts run on bash 3.2
+and later; a folder's missing trailing space needs bash 4. zsh is not
+supported.
 
 ### Configuration file
 

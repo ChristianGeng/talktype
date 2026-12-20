@@ -1,6 +1,7 @@
 """Shell completion (#267): the candidates, the scripts, bash itself."""
 
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -167,13 +168,29 @@ def test_choices_after_equals_as_bash_splits_it(config):
     assert got("talktype", ["--record-mode=h"], config) == ["--record-mode=hold"]
 
 
-def test_profile_flag_completes_profile_names(config):
+def test_profile_flag_completes_usable_paths(config):
+    """--profile opens its argument as a file, so it gets file paths."""
+    base = config / "profiles"
     for command in ("talktype", "talktype-usage"):
-        assert got(command, ["--profile", "api/s"], config) == [
-            "api/soniox-live",
-            "api/sub/",
+        out = got(command, ["--profile", ""], config)
+        assert "none" in out
+        assert str(base / "api/openai-live.yaml") in out
+        assert all(Path(c).is_file() for c in out if c not in profile_cli.NONE)
+        assert got(command, ["--profile", str(base / "api/s")], config) == [
+            str(base / "api/soniox-live.yaml"),
+            str(base / "api/sub/deep.yaml"),
         ]
-        assert "none" in got(command, ["--profile", ""], config)
+        assert got(command, ["--profile", "no"], config) == ["none"]
+
+
+def test_profile_flag_keeps_a_tilde(config, monkeypatch):
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: config.parent))
+    out = got("talktype", ["--profile", "~/config/profiles/wo"], config)
+    assert out == ["~/config/profiles/work/office.yaml"]
+
+
+def test_use_still_offers_bare_names(config):
+    assert profile(["use", "api/s"], config) == ["api/soniox-live", "api/sub/"]
 
 
 def test_free_value_offers_nothing(config):
@@ -266,6 +283,105 @@ def test_requested():
     assert completion.requested(["--completion", "tcsh"]) is None
 
 
+def test_abbreviated_options_are_found():
+    """The parsers accept `--comp`; so must the check before them."""
+    found = completion.requested(["--comp", "bash"], "talktype-profile")
+    assert found.completion == "bash"
+    found = completion.requested(["--inst", "/tmp/x"], "talktype")
+    assert found.install_completions == "/tmp/x"
+    assert completion.requested(["--inst=/tmp/y"], "talktype").install_completions == "/tmp/y"
+    assert completion.requested(["--api", "x"], "talktype") is None
+
+
+def test_abbreviation_runs_the_command(capsys):
+    assert profile_cli.main(["--comp", "bash"]) == 0
+    assert "complete -F" in capsys.readouterr().out
+
+
+def test_install_does_not_follow_a_planted_link(tmp_path):
+    """The temporary file's name can't be guessed: a link planted at the
+    old, predictable one leaves its target alone."""
+    victim = tmp_path / "victim"
+    victim.write_text("mine")
+    target = tmp_path / "dir"
+    target.mkdir()
+    for command in completion.COMMANDS:
+        (target / f".{command}.{os.getpid()}").symlink_to(victim)
+    completion.install(target)
+    assert victim.read_text() == "mine"
+    assert (target / "talktype").read_text() == completion.script("talktype")
+    assert (target / "talktype").stat().st_mode & 0o777 == 0o644
+
+
+def test_install_replaces_a_link_at_the_target(tmp_path):
+    victim = tmp_path / "victim"
+    victim.write_text("mine")
+    (tmp_path / "talktype").symlink_to(victim)
+    completion.install(tmp_path)
+    assert victim.read_text() == "mine"
+    assert not (tmp_path / "talktype").is_symlink()
+
+
+@pytest.mark.parametrize(
+    "line, words",
+    [
+        ("use ", ["use", ""]),
+        ("use api/s", ["use", "api/s"]),
+        ("  use   x", ["use", "x"]),
+        (r"use Team\ Prof", ["use", "Team Prof"]),
+        ("use 'Team Prof", ["use", "Team Prof"]),
+        ('use "Team Prof', ["use", "Team Prof"]),
+        (r'use "a\"b', ["use", 'a"b']),
+        ("--prompt= --rec", ["--prompt=", "--rec"]),
+        ("--prompt=", ["--prompt="]),
+        ("", [""]),
+        ("a '' ", ["a", "", ""]),
+    ],
+)
+def test_split_line(line, words):
+    assert completion.split_line(line) == words
+
+
+def test_line_with_an_empty_assignment_before_a_flag(config):
+    """`--prompt= --rec`: bash's word array can't tell this from
+    `--prompt=--rec`; the line can."""
+    out = completion.candidates_for_line("talktype", "talktype --prompt= --rec", config)
+    assert "--record-mode" in out.splitlines()
+    assert "--record-mode=hold" not in out.splitlines()
+
+
+def test_line_after_equals_gives_the_value_alone(config):
+    """Readline replaces only what follows the `=`."""
+    out = completion.candidates_for_line("talktype", "talktype --record-mode=ho", config)
+    assert out.splitlines() == ["hold"]
+
+
+def test_line_names_with_a_space(tmp_path):
+    base = tmp_path / "c"
+    path = base / "profiles/Team Profiles/daily.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text("a: 1\n")
+    line = r"talktype-profile use Team\ Profiles/"
+    out = completion.candidates_for_line("talktype-profile", line, base)
+    assert out.splitlines() == ["Team Profiles/daily"]
+    quoted = completion.candidates_for_line("talktype-profile", "talktype-profile use 'Tea", base)
+    assert quoted.splitlines() == ["Team Profiles/"]
+
+
+def test_hidden_line(config, monkeypatch, capsys):
+    monkeypatch.setattr(profile_cli, "config_dir", lambda: config)
+    argv = ["--complete", "--command", "talktype-profile", "--line", "talktype-profile use api/so"]
+    assert profile_cli.main(argv) == 0
+    assert capsys.readouterr().out == "api/soniox-live\n"
+
+
+def test_script_is_portable_bash():
+    """No bash 4 builtins (macOS ships bash 3.2), and no zsh promise."""
+    text = completion.scripts("bash")
+    assert "mapfile" not in text and "readarray" not in text
+    assert "zsh" not in text and "bashcompinit" not in text
+
+
 def test_the_talktype_parser_offers_them():
     args = cli.build_parser({}).parse_args(["--completion", "bash"])
     assert args.completion == "bash"
@@ -289,12 +405,12 @@ def shell(config, tmp_path):
     scripts = tmp_path / "completions"
     completion.install(scripts)
 
-    def complete(command, *words):
-        quoted = " ".join(repr(w) for w in words)
+    def complete(command, *words, line=None):
+        text = line if line is not None else command + " " + " ".join(words)
         body = (
             f'source "{scripts / command}"\n'
-            f"COMP_WORDS=({command} {quoted})\n"
-            f"COMP_CWORD={len(words)}\n"
+            f"COMP_LINE={shlex.quote(text)}\n"
+            "COMP_POINT=${#COMP_LINE}\n"
             f"{completion.function(command)}\n"
             'printf "%s\\n" "${COMPREPLY[@]}"\n'
         )
@@ -309,7 +425,7 @@ def shell(config, tmp_path):
             text=True,
             check=True,
         )
-        return done.stdout.split()
+        return done.stdout.splitlines()
 
     return complete
 
@@ -326,7 +442,22 @@ def test_bash_completes_profile_names(shell):
 def test_bash_completes_options_and_values(shell):
     assert "--record-mode" in shell("talktype", "--rec")
     assert shell("talktype", "--record-mode", "h") == ["hold"]
-    assert shell("talktype-usage", "--profile", "wo") == ["work/"]
+    assert shell("talktype-usage", "--profile", "no") == ["none"]
+
+
+def test_bash_after_an_empty_assignment(shell):
+    assert "--record-mode" in shell("talktype", line="talktype --prompt= --rec")
+    assert shell("talktype", line="talktype --record-mode=ho") == ["hold"]
+
+
+def test_bash_quotes_a_name_with_a_space(shell, config):
+    path = config / "profiles/Team Profiles/daily.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text("a: 1\n")
+    assert shell("talktype-profile", "use", "Tea") == [r"Team\ Profiles/"]
+    assert shell("talktype-profile", line=r"talktype-profile use Team\ Profiles/") == [
+        r"Team\ Profiles/daily"
+    ]
 
 
 def test_bash_without_the_program_completes_nothing(tmp_path):
@@ -334,7 +465,7 @@ def test_bash_without_the_program_completes_nothing(tmp_path):
     completion.install(scripts)
     body = (
         f'source "{scripts / "talktype-profile"}"\n'
-        "COMP_WORDS=(talktype-profile u)\nCOMP_CWORD=1\n"
+        "COMP_LINE='talktype-profile u'\nCOMP_POINT=${#COMP_LINE}\n"
         f"{completion.function('talktype-profile')}\n"
         'echo "n=${#COMPREPLY[@]}"\n'
     )

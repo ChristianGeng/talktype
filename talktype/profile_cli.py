@@ -420,7 +420,7 @@ def main(argv=None, run=subprocess.run) -> int:
     answered = completion.hidden(argv)
     if answered is not None:
         return answered
-    wanted = completion.requested(argv)
+    wanted = completion.requested(argv, "talktype-profile")
     if wanted is not None:
         return completion.run(wanted)
     p = parser()
