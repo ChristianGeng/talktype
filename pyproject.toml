@@ -45,6 +45,7 @@ all = ["talktype[local,server,parakeet,nemotron,realtime]"]
 talktype = "talktype.cli:console"
 talktype-profile = "talktype.profile_cli:main"
 talktype-usage = "talktype.usage:main"
+talktype-ctl = "talktype.control:main"
 
 [tool.setuptools]
 packages = ["talktype"]
@@ -69,6 +70,7 @@ only_mutate = [
     "talktype/credit.py",
     "talktype/autostop.py",
     "talktype/balance.py",
+    "talktype/control.py",
     "talktype/deepgram.py",
     "talktype/elevenlabs.py",
     "talktype/emacssocket.py",
@@ -107,6 +109,7 @@ pytest_add_cli_args_test_selection = [
     "tests/test_decode_watch.py",
     "tests/test_balance.py",
     "tests/test_balance_speed.py",
+    "tests/test_control.py",
     "tests/test_deepgram.py",
     "tests/test_elevenlabs.py",
     "tests/test_emacssocket.py",
