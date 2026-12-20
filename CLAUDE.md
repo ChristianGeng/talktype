@@ -209,6 +209,31 @@ loads neither pynput, sounddevice nor X11
   `ProfileError` into a config error; `tests/conftest.py` sets
   `TALKTYPE_PROFILE=none` so a developer's own profile never reaches the
   tests.
+- **`talktype/cli.py`, `talktype/transcribe_file.py`** — `talktype --file PATH
+  [--output FILE]` (#263, README's [Transcribing a file](README.md#transcribing-a-file)).
+  The `talktype` command is `talktype.cli:console`, which looks for `--file`
+  (`wants_file`) before importing `talktype.app` (pynput, sounddevice), which
+  it imports only for the other modes (`--fil`, argparse's abbreviation,
+  counts); `app.parse_args` lists `--file` / `--output` for `--help` only and
+  refuses them, so a stray one never starts a dictation. `--output` may not
+  be the input (`same_file`, hard links too); `--api` keeps only the key
+  flags given with it (as `provider_after_args`); a WAV is read in chunks
+  (`CHUNK_FRAMES`) through `scipy.signal.resample_poly`, and an API size
+  limit is checked from its header; a Speechmatics job is deleted.
+  `transcribe_file` never imports the app (`tests/test_package_imports.py`,
+  and a subprocess test with a real HTTP server): config through
+  `usage.load_config`, `settings_from` (engine: `--api` / `mode: api` →
+  api, else `final_engine`, else whisper; never a stream engine), `decode`
+  (PCM WAV with the standard library, else PyAV, 16 kHz mono float32;
+  `FileError` for a file it can't read), local engines through
+  `load_whisper` (tests replace it) / parakeet / nemotron, and `transcribe_api`,
+  a copy of the app's batch requests (Deepgram, ElevenLabs, Speechmatics,
+  OpenAI form, custom server) taking explicit `Settings`; a change to
+  `app.transcribe_*` must be made here too. `API_MAX_BYTES` refuses a file
+  over a provider's size limit (OpenAI 25 MB). Usage kind `file`
+  (`usage.KINDS`). Text on stdout alone, everything else on stderr.
+  `talktype-transcribe-file` in `talktype.el` runs `talktype-command --file`
+  asynchronously (ERT tests with script commands).
 - **`talktype/profile_cli.py`** — the `talktype-profile` command
   (`talktype.profile_cli:main`, behaviour in the README's
   [Profiles](README.md#profiles)): `selectable` names (`/` for folders
@@ -493,6 +518,17 @@ loads neither pynput, sounddevice nor X11
   `transcribe_api` counts each answered request (`kind` final or
   retry), `record_dictation` (in `transcribe_and_paste`'s `finally`) a
   cloud stream's `seconds_sent`, a local stream, or a local final engine.
+  Local usage is one line per engine (`line_name`: `local nemotron`; plain
+  `local` for a record without an engine, #255). Each new record holds
+  `profile` (`profile_name`: `usage_profile`, else `none`; a non-name,
+  absolute or `..` path or control character is `none`; no length cap or
+  stripping, a selectable name is kept whole); `usage_profile` is the
+  name below profiles/ (`Profile.below_root`), `.external` for a file
+  elsewhere; `summary(..., by="profile")` /
+  `--by-profile` add a profile's engines up, old records are `.unknown`
+  (dot names can't be selected, so no profile clashes);
+  balances and `unused_providers` stay by provider (`name.split()[0]`).
+  `talktype.el`'s usage buffer toggles the view with `P`.
   `tests/conftest.py` points `usage.usage_file` at a temporary file, so
   no test writes the real one.
 - **`talktype/streaming.py`** — which words of a growing transcript are safe to

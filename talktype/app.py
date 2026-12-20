@@ -342,6 +342,10 @@ CONFIG_PATH = Path.home() / ".config" / "talktype" / "config.yaml"
 # Merged on top of the config: usually a symlink to one of several profiles.
 PROFILE_PATH = CONFIG_PATH.with_name("profile.yaml")
 active_profile: str | None = None  # the profile's name, for the start-up lines
+# What usage records name: the profile's path below profiles/, or
+# usage.EXTERNAL_PROFILE for a file elsewhere (its bare name could be another
+# profile's, #255).
+usage_profile: str | None = None
 # language.yaml's language (a code or auto), set by `talktype-profile
 # language` on top of the profile (#139); None without one.
 language_override: str | None = None
@@ -401,7 +405,7 @@ def with_providers(config: dict, profile_data: dict | None, wants_help: bool) ->
 def load_config_file() -> dict:
     """Load config from YAML file if it exists, with the profile on top."""
     global active_profile, language_override, profile_keys, profile_linked
-    global base_keys, profile_link
+    global base_keys, profile_link, usage_profile
     profile_keys, profile_linked = set(), False
     base_keys, profile_link = set(), None
     config = {}
@@ -420,6 +424,7 @@ def load_config_file() -> dict:
         if isinstance(section, dict) else set()
     )
     active_profile = None
+    usage_profile = None
     language_override = None
     path, named = profile_path()
     # --help still shows the help with a broken profile, after the error.
@@ -438,6 +443,7 @@ def load_config_file() -> dict:
         sys.exit(1)
     if profile is not None:
         active_profile = profile.name
+        usage_profile = profile.name if profile.below_root else usage.EXTERNAL_PROFILE
         section = profile.data.get("transcription")
         profile_keys = set(section) if isinstance(section, dict) else set()
         profile_linked = not named
@@ -610,6 +616,14 @@ Examples:
         default=rec.get("silence_stop_s", 60),
         help="Stop recording after this many seconds without speech, with a warning "
              "beep 10 s before; 0: never (default: 60)"
+    )
+    parser.add_argument(
+        "--silence-warn-before-s",
+        type=lambda text: autostop.number_or_text(text),
+        default=rec.get("silence_warn_before_s"),
+        help="Seconds before the silence stop that the warning beep plays; 0: no "
+             "warning; must be less than --silence-stop-s (default: 10, none for a "
+             "stop of 10 s or less)"
     )
     parser.add_argument(
         "--max-recording-s",
@@ -1059,7 +1073,24 @@ Examples:
         action="store_true",
         help="Print the name of the next key pressed, for hotkeys.record, and exit"
     )
+    # Run by talktype.cli without this module (no pynput, no sounddevice): they
+    # are here for --help and for a command line that reaches the app anyway (#263).
+    parser.add_argument(
+        "--file", metavar="PATH",
+        help="Transcribe this audio or video file with the final engine, print the text "
+             "and exit; needs no display or microphone and runs beside the service"
+    )
+    parser.add_argument(
+        "--output", "-o", metavar="FILE",
+        help="With --file: write the text to FILE instead of stdout"
+    )
     args = parser.parse_args()
+    # talktype.cli runs --file before this module loads; one that gets here
+    # (an option it did not recognise) must not start a dictation (#263).
+    if args.output and not args.file:
+        parser.error("--output needs --file")
+    if args.file:
+        parser.error("--file was not recognised by the command's entry point; write it as --file PATH")
     if args.which_key:
         return args
     # YAML values bypass argparse's choices; `stream_engine:` left empty is the default.
@@ -1196,6 +1227,11 @@ Examples:
     for key, value in (("silence_stop_s", args.silence_stop_s), ("max_s", args.max_s)):
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             parser.error(f"recording.{key} must be a whole number of seconds >= 0 (0: off), got {value!r}")
+    try:
+        args.silence_warn_s = autostop.resolve_warning(
+            args.silence_stop_s, args.silence_warn_before_s)
+    except ValueError as error:
+        parser.error(str(error))
     try:
         args.sounds = parse_sounds(file_config.get("sounds"))
         args.replacements = replacements.parse(file_config.get("replacements"))
@@ -1997,7 +2033,9 @@ def start_recording():
     audio_chunks = []
     recording_guard = recording_meter = None
     if config.silence_stop_s or config.max_s:
-        recording_guard = autostop.AutoStop(config.silence_stop_s, config.max_s, now=autostop_clock())
+        recording_guard = autostop.AutoStop(
+            config.silence_stop_s, config.max_s,
+            warn_s=getattr(config, "silence_warn_s", None), now=autostop_clock())
     if config.silence_stop_s:
         recording_meter = autostop.LoudnessMeter(SAMPLE_RATE)
     stream = sd.InputStream(
@@ -2991,6 +3029,7 @@ def record_usage(kind: str, entry: capabilities.Capability, seconds: float):
         line = usage.record(
             kind, entry, seconds, model_of(entry), getattr(config, "language", None),
             getattr(config, "cost_per_min", None) or {},
+            profile=usage_profile,
         )
         usage.append(line)
     except Exception as e:
@@ -6395,8 +6434,21 @@ def watch_recording(guard: autostop.AutoStop, ended: threading.Event, stop, held
     check doesn't end the watchdog; the next check tries again.
     """
     if wait is None:
+        next_poll = None
+
         def wait():
-            return ended.wait(AUTOSTOP_CHECK_S)
+            # Also wake for a warning due before the next regular poll (#260).
+            # The poll deadline stays put when only the warning woke us.
+            nonlocal next_poll
+            now = autostop_clock()
+            if next_poll is None or now >= next_poll - 1e-9:
+                next_poll = now + AUTOSTOP_CHECK_S
+            timeout = next_poll - now
+            try:
+                due = guard.next_warning_in(now, held())
+            except Exception:
+                due = None
+            return ended.wait(timeout if due is None else min(timeout, due))
     while not wait():
         try:
             verdict = guard.check(autostop_clock(), held())
@@ -7164,6 +7216,12 @@ def warn_engines(warning: str | None):
 
 def main():
     global config, history, replacer, numbers, api_key
+
+    # Also before the lock: talktype.cli runs it without this module, this is
+    # for `python -m talktype.app` and an old entry point (#263).
+    from talktype import cli
+    if cli.wants_file(sys.argv[1:]):
+        sys.exit(cli.main())
 
     # Before the instance lock, so it also works while TalkType is running.
     if "--which-key" in sys.argv[1:] and parse_args().which_key:

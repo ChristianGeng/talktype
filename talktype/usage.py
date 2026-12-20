@@ -17,7 +17,8 @@ an estimate, and asks the providers that tell it for the balance:
     talktype-usage --days 30     the last 30 days
     talktype-usage --no-balance  no network
     talktype-usage --refresh     ask even where a cached balance is young
-    talktype-usage --json        the same as JSON
+    talktype-usage --json        the same as JSON (indented on a terminal)
+    talktype-usage --by-profile  minutes and cost per profile, not per provider
 
 Balances (balance.py) need keys of their own, in the config's `usage:`
 section, which `settings()` checks; `low_balance` warns at start.
@@ -45,7 +46,7 @@ from talktype import language as languages
 from talktype import providers as provider_settings
 
 FILE_NAME = "usage.jsonl"
-KINDS = ("stream", "final", "retry")
+KINDS = ("stream", "final", "retry", "file")
 SECTION = "usage"
 DAYS = 7
 # Balance queries at start: a short wait, in a thread of its own.
@@ -106,6 +107,28 @@ def price(
     return usd, capabilities.PRICE_DATE
 
 
+NO_PROFILE = "none"  # recorded when no profile was active
+# The two names below start with a dot, which `profile_cli.part` refuses, so
+# no profile can be called either.
+UNKNOWN_PROFILE = ".unknown"  # records made before profiles were recorded
+EXTERNAL_PROFILE = ".external"  # a profile file outside profiles/ (--profile)
+
+
+def profile_name(name) -> str:
+    """`name` as a record keeps it: a profile name as `profiles.read` gives
+    it (`local/nemotron`), else `none`. Never a path outside the profiles
+    directory (absolute, or with `..`), never text with control
+    characters."""
+    if not isinstance(name, str) or not name:
+        return NO_PROFILE
+    parts = name.replace("\\", "/").split("/")
+    if name.startswith(("/", "\\")) or ".." in parts:
+        return NO_PROFILE
+    if not name.isprintable():
+        return NO_PROFILE
+    return name
+
+
 def record(
     kind: str,
     entry: capabilities.Capability,
@@ -114,8 +137,10 @@ def record(
     language: str | None,
     overrides: Mapping[str, float],
     now: dt.datetime | None = None,
+    profile: str | None = None,
 ) -> dict:
-    """One usage record; the model only for a cloud engine."""
+    """One usage record; the model only for a cloud engine. `profile` is
+    the active profile's name (#255), `none` without one."""
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {', '.join(KINDS)}, got {kind!r}")
     if entry.location == "local":
@@ -136,6 +161,7 @@ def record(
         "seconds": round(float(seconds), 2),
         "usd_per_min": usd,
         "price": source,
+        "profile": profile_name(profile),
     }
 
 
@@ -237,9 +263,27 @@ def read(path: Path | None = None) -> list[dict]:
 # === Summary ===
 
 
-def _add(totals: dict, entry: dict) -> None:
+def line_name(entry: dict) -> str:
+    """What a record is counted under: its provider, `local ENGINE` for an
+    engine on this machine (#255), plain `local` if the record has none."""
+    if entry["provider"] == "local":
+        engine = entry.get("engine")
+        if isinstance(engine, str) and engine.strip():
+            return f"local {engine.strip()}"
+    return entry["provider"]
+
+
+def profile_of(entry: dict) -> str:
+    """The profile a record was made under; `.unknown` for an old record or
+    one whose profile is no text."""
+    name = entry.get("profile")
+    return name if isinstance(name, str) and name else UNKNOWN_PROFILE
+
+
+def _add(totals: dict, entry: dict, by: str = "provider") -> None:
     row = totals.setdefault(
-        entry["provider"], {"minutes": 0.0, "usd": 0.0, "unpriced_minutes": 0.0}
+        profile_of(entry) if by == "profile" else line_name(entry),
+        {"minutes": 0.0, "usd": 0.0, "unpriced_minutes": 0.0},
     )
     minutes = entry["seconds"] / 60
     row["minutes"] += minutes
@@ -249,9 +293,13 @@ def _add(totals: dict, entry: dict) -> None:
         row["usd"] += minutes * entry["usd_per_min"]
 
 
-def summary(records: Iterable[dict], today: dt.date, days: int = DAYS) -> dict:
-    """Minutes and estimated USD per provider: for each of the last `days`
-    days with records (today included), for each month, and in all."""
+def summary(
+    records: Iterable[dict], today: dt.date, days: int = DAYS, by: str = "provider"
+) -> dict:
+    """Minutes and estimated USD per provider (local engines one each), or
+    with `by="profile"` per profile (a profile's engines added up): for each
+    of the last `days` days with records (today included), for each month,
+    and in all."""
     first = today - dt.timedelta(days=max(days, 1) - 1)
     by_day: dict[str, dict] = {}
     by_month: dict[str, dict] = {}
@@ -262,11 +310,12 @@ def summary(records: Iterable[dict], today: dt.date, days: int = DAYS) -> dict:
         day = entry["time"][:10]
         since = min(since, day) if since else day
         prices.add(entry.get("price"))
-        _add(total, entry)
-        _add(by_month.setdefault(day[:7], {}), entry)
+        _add(total, entry, by)
+        _add(by_month.setdefault(day[:7], {}), entry, by)
         if first.isoformat() <= day <= today.isoformat():
-            _add(by_day.setdefault(day, {}), entry)
+            _add(by_day.setdefault(day, {}), entry, by)
     return {
+        "by": by,
         "since": since,
         "price_dates": sorted(
             p for p in prices if isinstance(p, str) and p not in ("config", "local")
@@ -287,13 +336,19 @@ def _cost(row: dict) -> str:
     return shown
 
 
-def _rows(label: str, totals: dict) -> list[str]:
+def _rows(label: str, totals: dict, width: int = 12) -> list[str]:
     lines = []
     for i, (name, row) in enumerate(sorted(totals.items())):
         lines.append(
-            f"  {label if i == 0 else '':<10} {name:<12} {row['minutes']:>8.1f} min  {_cost(row)}"
+            f"  {label if i == 0 else '':<10} {name:<{width}} {row['minutes']:>8.1f} min  {_cost(row)}"
         )
     return lines
+
+
+def _width(data: dict) -> int:
+    """The name column: wide enough for the longest name shown."""
+    shown = (*data["days"].values(), *data["months"].values())
+    return max([12, *(len(name) for totals in shown for name in totals)])
 
 
 def render(data: dict, balances: list[tuple[str, str]] | None, days: int = DAYS) -> str:
@@ -315,15 +370,18 @@ def render(data: dict, balances: list[tuple[str, str]] | None, days: int = DAYS)
             f"Counted since {data['since']}; dictations before usage tracking are not counted."
         )
         lines.append("")
+        width = _width(data)
+        if data.get("by") == "profile":
+            lines.append("By profile: a profile's engines added up")
         lines.append(f"Last {days} days")
         if data["days"]:
             for day, totals in data["days"].items():
-                lines.extend(_rows(day, totals))
+                lines.extend(_rows(day, totals, width))
         else:
             lines.append("  none")
         lines.append("By month")
         for month, totals in data["months"].items():
-            lines.extend(_rows(month, totals))
+            lines.extend(_rows(month, totals, width))
     if balances is not None:
         lines.append("")
         lines.append("Balances")
@@ -819,7 +877,9 @@ def unused_providers(
         return {}
     # local is free and always at hand: naming it would only be noise.
     skip = {"local"}
-    skip |= {provider for totals in data["days"].values() for provider in totals}
+    skip |= {
+        provider.split()[0] for totals in data["days"].values() for provider in totals
+    }
     labels = {label for label, _ in shown or ()}
     # Any balance line counts, "console only" (OpenAI, Mistral) included.
     skip |= {name for name, label in balance.LABELS.items() if label in labels}
@@ -839,6 +899,44 @@ def unused_providers(
     return {p: sorted(found[p]) for p in sorted(found)}
 
 
+def stdout_is_terminal() -> bool:
+    return sys.stdout.isatty()
+
+
+def add_format_options(
+    p: argparse.ArgumentParser, json_help: str = "print JSON"
+) -> None:
+    """`--json` (`--pretty` / `--compact`), shared by the commands."""
+    p.add_argument("--json", action="store_true", help=json_help)
+    layout = p.add_mutually_exclusive_group()
+    layout.add_argument(
+        "--pretty",
+        action="store_true",
+        help="with --json: indent it (the default on a terminal)",
+    )
+    layout.add_argument(
+        "--compact",
+        action="store_true",
+        help="with --json: one line (the default when piped or redirected)",
+    )
+
+
+def formatter(p: argparse.ArgumentParser, args) -> Callable[[object], str] | None:
+    """The function turning the data into text for `--json`, else None.
+
+    JSON is indented on a terminal and one compact line otherwise, unless
+    `--pretty` / `--compact` say which; so what Emacs and scripts read through
+    a pipe never changes."""
+    if (args.pretty or args.compact) and not args.json:
+        p.error("--pretty and --compact go with --json")
+    if not args.json:
+        return None
+    pretty = args.pretty or (not args.compact and stdout_is_terminal())
+    if pretty:
+        return lambda data: json.dumps(data, indent=2, ensure_ascii=False)
+    return json.dumps
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="talktype-usage",
@@ -855,7 +953,16 @@ def parser() -> argparse.ArgumentParser:
         help="ask the providers even for balances cached less than "
         f"usage.balance_cache_s ({DEFAULT_CACHE_S}) seconds ago",
     )
-    p.add_argument("--json", action="store_true", help="print JSON")
+    add_format_options(
+        p,
+        "print JSON (indented on a terminal, one line when piped; "
+        "--pretty, --compact)",
+    )
+    p.add_argument(
+        "--by-profile",
+        action="store_true",
+        help="add the minutes and cost up per profile instead of per provider",
+    )
     p.add_argument(
         "--profile",
         metavar="PATH",
@@ -865,7 +972,9 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None, today: dt.date | None = None, queries=balance.QUERIES) -> int:
-    args = parser().parse_args(argv)
+    p = parser()
+    args = p.parse_args(argv)
+    dump = formatter(p, args)
     if args.days < 1:
         parser().error("--days must be 1 or more")
     try:
@@ -876,7 +985,14 @@ def main(argv=None, today: dt.date | None = None, queries=balance.QUERIES) -> in
             file=sys.stderr,
         )
         return 1
-    data = summary(records, today or dt.date.today(), args.days)
+    today = today or dt.date.today()
+    by_provider = summary(records, today, args.days)
+    # The providers still decide the balances and the unused line.
+    data = (
+        summary(records, today, args.days, by="profile")
+        if args.by_profile
+        else by_provider
+    )
     shown = None
     problem = None
     if not args.no_balance:
@@ -886,15 +1002,16 @@ def main(argv=None, today: dt.date | None = None, queries=balance.QUERIES) -> in
         except ValueError as e:
             problem = f"config: {e}"
         else:
-            used = set(data["total"]) | providers_in_use(config)
+            used = {name.split()[0] for name in by_provider["total"]}
+            used |= providers_in_use(config)
             shown = balances(checked, used, queries, refresh=args.refresh)
-    unused = unused_providers(data, shown)
-    if args.json:
+    unused = unused_providers(by_provider, shown)
+    if dump:
         data["balances"] = None if shown is None else dict(shown)
         data["unused"] = unused
         if problem:
             data["error"] = problem
-        print(json.dumps(data))
+        print(dump(data))
     else:
         print(render(data, shown, args.days))
         if unused:

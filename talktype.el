@@ -793,6 +793,8 @@ it to a key to switch with one press."
 ;; Buffer-local state of the usage buffer, kept across refreshes.
 (defvar-local talktype--usage-no-balance nil
   "Whether the summary in this buffer was made with `--no-balance'.")
+(defvar-local talktype--usage-by-profile nil
+  "Whether the summary in this buffer was made with `--by-profile'.")
 (defvar-local talktype--usage-refreshing nil
   "The process `g' started for this buffer and waits for, else nil.
 It is t when the process is not known.")
@@ -811,7 +813,7 @@ nil: never."
 (defconst talktype--usage-header
   '(:eval (if talktype--usage-refreshing
               "TalkType usage: refreshing..."
-            "TalkType usage: g refreshes (gr in evil), q closes"))
+            "TalkType usage: g refreshes (gr in evil), P per profile/provider, q closes"))
   "The header line of `talktype--usage-buffer'.")
 
 (define-derived-mode talktype-usage-mode special-mode "TalkType-usage"
@@ -821,6 +823,7 @@ nil: never."
 
 (define-key talktype-usage-mode-map "g" #'revert-buffer)
 (define-key talktype-usage-mode-map "q" #'quit-window)
+(define-key talktype-usage-mode-map "P" #'talktype-usage-toggle-by-profile)
 
 (declare-function evil-set-initial-state "evil-core")
 (declare-function evil-define-key* "evil-core")
@@ -832,6 +835,7 @@ for refreshing) reverts the buffer and `q' closes it."
   (evil-set-initial-state 'talktype-usage-mode 'motion)
   (evil-define-key* 'motion talktype-usage-mode-map
                     "gr" #'revert-buffer
+                    "P" #'talktype-usage-toggle-by-profile
                     "q" #'quit-window))
 
 ;; `eval-after-load', not the macro: package-lint warns about the latter in
@@ -879,6 +883,8 @@ for refreshing) reverts the buffer and `q' closes it."
         (talktype-usage-mode))
       (setq talktype--usage-no-balance
             (process-get process 'talktype-no-balance)
+            talktype--usage-by-profile
+            (process-get process 'talktype-by-profile)
             talktype--usage-applied (process-get process 'talktype-serial)
             header-line-format talktype--usage-header
             revert-buffer-function #'talktype--usage-revert)
@@ -926,9 +932,10 @@ what the buffer shows is dropped."
                        "")))))
       (talktype--usage-done process))))
 
-(defun talktype--usage-start (no-balance &optional refresh)
+(defun talktype--usage-start (no-balance &optional refresh by-profile)
   "Start `talktype-usage-command' in the background; NO-BALANCE as a prefix.
-REFRESH marks a request of `g'.  Return the process (t if none)."
+REFRESH marks a request of `g'; BY-PROFILE adds `--by-profile'.
+Return the process (t if none)."
   (let ((buffer (generate-new-buffer " *talktype-usage*")))
     (condition-case err
         (let ((process
@@ -936,12 +943,15 @@ REFRESH marks a request of `g'.  Return the process (t if none)."
                              :buffer buffer
                              :command (append (list talktype-usage-command)
                                               (and no-balance
-                                                   '("--no-balance")))
+                                                   '("--no-balance"))
+                                              (and by-profile
+                                                   '("--by-profile")))
                              :connection-type 'pipe
                              :noquery t
                              :sentinel #'talktype--usage-sentinel)))
           (when process
             (process-put process 'talktype-no-balance (and no-balance t))
+            (process-put process 'talktype-by-profile (and by-profile t))
             (process-put process 'talktype-refresh refresh)
             (process-put process 'talktype-serial
                          (setq talktype--usage-serial
@@ -961,14 +971,24 @@ REFRESH marks a request of `g'.  Return the process (t if none)."
 (defun talktype--usage-revert (&rest _)
   "Read the usage again, as `g' does: same arguments, in the background.
 The old text stays meanwhile; a second call while one runs does nothing."
+  (talktype--usage-reread talktype--usage-by-profile))
+
+(defun talktype--usage-reread (by-profile)
+  "Read the usage again in the background, per profile if BY-PROFILE."
   (if (and talktype--usage-refreshing
            (or (eq talktype--usage-refreshing t)
                (process-live-p talktype--usage-refreshing)))
       (message "TalkType: usage is already being refreshed")
     (setq talktype--usage-refreshing
-          (talktype--usage-start talktype--usage-no-balance t))
+          (talktype--usage-start talktype--usage-no-balance t by-profile))
     (force-mode-line-update)
     (message "TalkType: refreshing usage...")))
+
+(defun talktype-usage-toggle-by-profile ()
+  "In the usage buffer, switch between the sums per provider and per profile.
+The profile view adds a profile's engines up (`talktype-usage --by-profile')."
+  (interactive)
+  (talktype--usage-reread (not talktype--usage-by-profile)))
 
 ;;;###autoload
 (defun talktype-usage (&optional no-balance)
@@ -980,6 +1000,92 @@ arguments.  With a prefix argument NO-BALANCE, no provider is asked."
   (interactive "P")
   (talktype--usage-start no-balance)
   (message "TalkType: reading usage..."))
+
+;;; Transcribing a file (#263)
+
+(defcustom talktype-command "talktype"
+  "The command `talktype-transcribe-file' runs as `COMMAND --file FILE'."
+  :type 'string
+  :group 'talktype)
+
+(defun talktype--file-message (text)
+  "The first line of TEXT, at most 200 characters, for the echo area."
+  (let ((line (car (split-string (string-trim (or text "")) "\n" t))))
+    (if (and line (> (length line) 200)) (substring line 0 200) line)))
+
+(defun talktype--file-sentinel (process _event)
+  "Insert PROCESS's text at the point it was started from, or say why not."
+  (when (memq (process-status process) '(exit signal))
+    (let* ((out (process-buffer process))
+           (err (process-get process 'talktype-stderr))
+           (origin (process-get process 'talktype-buffer))
+           (marker (process-get process 'talktype-marker))
+           (file (process-get process 'talktype-file))
+           (status (process-exit-status process)))
+      (let ((pipe (and (buffer-live-p err) (get-buffer-process err))))
+        (when pipe (while (accept-process-output pipe 0 50))))
+      (let ((text (and (buffer-live-p out)
+                       (with-current-buffer out
+                         (string-trim-right (buffer-string) "\n+"))))
+            (problem (and (buffer-live-p err)
+                          (with-current-buffer err (buffer-string)))))
+        (when (buffer-live-p out) (kill-buffer out))
+        (when (buffer-live-p err) (kill-buffer err))
+        (cond
+         ((not (and (eq (process-status process) 'exit) (eql status 0)))
+          (message "TalkType: transcribing %s failed: %s" file
+                   (or (talktype--file-message problem)
+                       (format "%s exited with %s" talktype-command status))))
+         ((string-empty-p (or text ""))
+          (message "TalkType: no speech heard in %s" file))
+         ((not (buffer-live-p origin))
+          (message "TalkType: %s was transcribed, but its buffer is gone" file))
+         (t
+          (condition-case e
+              (with-current-buffer origin
+                (undo-boundary)
+                (if (= (point) marker)
+                    (insert text)
+                  (save-excursion (goto-char marker) (insert text)))
+                (message "TalkType: inserted the text of %s" file))
+            (error (message "TalkType: can't insert the text of %s: %s"
+                            file (error-message-string e))))))
+        (set-marker marker nil)))))
+
+;;;###autoload
+(defun talktype-transcribe-file (file)
+  "Transcribe the audio or video FILE and insert the text at point.
+Runs `talktype-command' with `--file FILE' in the background (with
+the engines, profile, language, vocabulary and replacements of a
+dictation), so Emacs stays usable; the text is inserted as one undo
+step where point was when you started.  Errors are shown in the echo
+area."
+  (interactive "fTranscribe file: ")
+  (let* ((file (expand-file-name file))
+         (out (generate-new-buffer " *talktype-file*"))
+         (err (generate-new-buffer " *talktype-file-errors*")))
+    (condition-case e
+        (let ((process
+               (make-process :name "talktype-file"
+                             :buffer out
+                             :stderr err
+                             :command (list talktype-command "--file" file)
+                             :connection-type 'pipe
+                             :coding 'utf-8
+                             :noquery t
+                             :sentinel #'talktype--file-sentinel)))
+          (when process
+            (process-put process 'talktype-stderr err)
+            (process-put process 'talktype-buffer (current-buffer))
+            (process-put process 'talktype-marker (copy-marker (point)))
+            (process-put process 'talktype-file file))
+          (message "TalkType: transcribing %s..." (file-name-nondirectory file))
+          process)
+      (error
+       (kill-buffer out)
+       (kill-buffer err)
+       (user-error "TalkType: can't run %s: %s"
+                   talktype-command (error-message-string e))))))
 
 ;;; Status in the mode line (#183)
 

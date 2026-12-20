@@ -42,6 +42,9 @@ ENGINE = (
     "talktype.language",
     # usage.load_config resolves providers for them too (#130).
     "talktype.providers",
+    # talktype --file runs without the app (#263).
+    "talktype.cli",
+    "talktype.transcribe_file",
 )
 
 

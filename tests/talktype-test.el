@@ -1127,8 +1127,42 @@ Return the messages it showed, once the process has ended."
       (talktype--usage-evil-setup))
     (should (equal initial '((talktype-usage-mode motion))))
     (should (member (list 'motion talktype-usage-mode-map
-                          "gr" #'revert-buffer "q" #'quit-window)
+                          "gr" #'revert-buffer
+                          "P" #'talktype-usage-toggle-by-profile
+                          "q" #'quit-window)
                     bindings))))
+
+(ert-deftest talktype-test-usage-p-toggles-the-sums-per-profile ()
+  (should (eq (lookup-key talktype-usage-mode-map "P")
+              'talktype-usage-toggle-by-profile))
+  (let ((talktype-usage-command "my-usage")
+        (runs nil))
+    (with-current-buffer (talktype-test--usage-buffer "old\n" t)
+      (cl-letf (((symbol-function 'make-process)
+                 (lambda (&rest plist) (push plist runs) nil))
+                ((symbol-function 'message) #'ignore))
+        (talktype-usage-toggle-by-profile)
+        (should (equal (plist-get (car runs) :command)
+                       '("my-usage" "--no-balance" "--by-profile")))
+        (kill-buffer (plist-get (car runs) :buffer))
+        ;; g keeps the view the buffer shows, so a shown profile view stays.
+        (setq talktype--usage-refreshing nil
+              talktype--usage-by-profile t)
+        (revert-buffer)
+        (should (member "--by-profile" (plist-get (car runs) :command)))
+        (kill-buffer (plist-get (car runs) :buffer))
+        ;; P in the profile view goes back to providers.
+        (setq talktype--usage-refreshing nil)
+        (talktype-usage-toggle-by-profile)
+        (should-not (member "--by-profile" (plist-get (car runs) :command)))
+        (kill-buffer (plist-get (car runs) :buffer))))
+    (kill-buffer "*TalkType usage*")))
+
+(ert-deftest talktype-test-usage-the-view-is-kept-in-the-buffer ()
+  (talktype-test--usage-with-script "#!/bin/sh\necho \"args: $*\"\n")
+  (with-current-buffer "*TalkType usage*"
+    (should-not talktype--usage-by-profile))
+  (kill-buffer "*TalkType usage*"))
 
 (ert-deftest talktype-test-usage-evil-is-not-touched-without-evil ()
   (should-not (featurep 'evil))
@@ -3026,3 +3060,117 @@ under a mode line of BACKGROUND and FOREGROUND."
       (should-not (memq #'talktype--tail-theme-changed enable-theme-functions))
       (should-not (memq #'talktype--tail-theme-changed
                         disable-theme-functions)))))
+
+;; Transcribing a file (#263)
+
+(defun talktype-test--file-with-script (script &optional setup)
+  "Run `talktype-transcribe-file' on a file with SCRIPT as the command.
+SETUP runs in the buffer after the command started and before it ends.
+Return (BUFFER-TEXT MESSAGES ARGS), once the process has ended."
+  (let* ((command (make-temp-file "talktype-file-" nil ".sh" script))
+         (audio (make-temp-file "talktype-audio-" nil ".wav"))
+         (talktype-command command)
+         (messages nil)
+         process)
+    (unwind-protect
+        (progn
+          (set-file-modes command #o700)
+          (with-temp-buffer
+            (buffer-enable-undo)
+            (insert "before  after")
+            (goto-char 8)
+            (cl-letf* ((make (symbol-function 'make-process))
+                       ((symbol-function 'make-process)
+                        (lambda (&rest args) (setq process (apply make args))))
+                       ((symbol-function 'message)
+                        (lambda (format-string &rest args)
+                          (push (apply #'format format-string args) messages))))
+              (talktype-transcribe-file audio)
+              (when setup (funcall setup))
+              (while (process-live-p process)
+                (accept-process-output process 0.1))
+              (accept-process-output nil 0.1))
+            (list (buffer-string) (nreverse messages) audio (point))))
+      (delete-file command)
+      (delete-file audio))))
+
+(ert-deftest talktype-test-transcribe-file-runs-the-command-with-the-file ()
+  (let ((talktype-command "my-talktype") args)
+    (cl-letf (((symbol-function 'make-process)
+               (lambda (&rest plist) (setq args plist) nil))
+              ((symbol-function 'message) #'ignore))
+      (talktype-transcribe-file "/tmp/a b.mp3"))
+    (should (equal (plist-get args :command)
+                   '("my-talktype" "--file" "/tmp/a b.mp3")))
+    (should (plist-get args :noquery))
+    (should (eq (plist-get args :sentinel) #'talktype--file-sentinel))
+    (kill-buffer (plist-get args :buffer))
+    (kill-buffer (plist-get args :stderr))))
+
+(ert-deftest talktype-test-transcribe-file-inserts-the-text-at-point ()
+  (let ((result (talktype-test--file-with-script
+                 "#!/bin/sh\necho \"progress\" >&2\nprintf 'hello world\\n'\n")))
+    (should (equal (nth 0 result) "before hello world after"))
+    (should (member (format "TalkType: inserted the text of %s" (nth 2 result))
+                    (nth 1 result)))
+    (should (= (nth 3 result) 19))
+    (should (string-match-p "transcribing" (car (nth 1 result))))))
+
+(ert-deftest talktype-test-transcribe-file-inserts-where-point-was-started ()
+  (let ((result (talktype-test--file-with-script
+                 "#!/bin/sh\nsleep 0.2\nprintf 'X'\n"
+                 (lambda () (goto-char (point-min))))))
+    ;; Point moved to the start meanwhile; the text goes where it was asked.
+    (should (equal (nth 0 result) "before X after"))
+    (should (= (nth 3 result) 1))))
+
+(ert-deftest talktype-test-transcribe-file-is-one-undo-step ()
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "ab")
+    (undo-boundary)
+    (goto-char 2)
+    (let* ((command (make-temp-file "talktype-file-" nil ".sh"
+                                    "#!/bin/sh\nprintf 'one two three'\n"))
+           (talktype-command command)
+           process)
+      (unwind-protect
+          (progn
+            (set-file-modes command #o700)
+            (cl-letf* ((make (symbol-function 'make-process))
+                       ((symbol-function 'make-process)
+                        (lambda (&rest args) (setq process (apply make args))))
+                       ((symbol-function 'message) #'ignore))
+              (talktype-transcribe-file command)
+              (while (process-live-p process)
+                (accept-process-output process 0.1))
+              (accept-process-output nil 0.1))
+            (should (equal (buffer-string) "aone two threeb"))
+            (undo-boundary)
+            (primitive-undo 1 (cdr buffer-undo-list))
+            (should (equal (buffer-string) "ab")))
+        (delete-file command)))))
+
+(ert-deftest talktype-test-transcribe-file-shows-the-error-and-inserts-nothing ()
+  (let ((result (talktype-test--file-with-script
+                 "#!/bin/sh\necho 'Error: a.mp3 can not be read' >&2\nexit 1\n")))
+    (should (equal (nth 0 result) "before  after"))
+    (should (string-match-p "failed: Error: a.mp3 can not be read"
+                            (car (last (nth 1 result)))))))
+
+(ert-deftest talktype-test-transcribe-file-without-text-says-so ()
+  (let ((result (talktype-test--file-with-script "#!/bin/sh\nexit 0\n")))
+    (should (equal (nth 0 result) "before  after"))
+    (should (string-match-p "no speech heard" (car (last (nth 1 result)))))))
+
+(ert-deftest talktype-test-transcribe-file-cant-start-is-a-user-error ()
+  (let ((talktype-command "talktype-does-not-exist-263"))
+    (cl-letf (((symbol-function 'message) #'ignore))
+      (should-error (talktype-transcribe-file "/tmp/a.wav") :type 'user-error))))
+
+(ert-deftest talktype-test-transcribe-file-into-a-read-only-buffer-says-so ()
+  (let ((result (talktype-test--file-with-script
+                 "#!/bin/sh\nprintf 'text'\n"
+                 (lambda () (setq buffer-read-only t)))))
+    (should (equal (nth 0 result) "before  after"))
+    (should (string-match-p "can't insert" (car (last (nth 1 result)))))))

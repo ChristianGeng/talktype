@@ -312,8 +312,13 @@ key (final pass, text written, history entry):
 - after 60 s without speech (`recording.silence_stop_s`, or
   `--silence-stop-s`). Speech is any 50 ms with a level above the one the
   "no speech" check uses; background noise or music can count as speech.
-  A warning beep plays 10 s before this stop (at 50 s), and speaking again
-  restarts the count. While the record key is held (`hold`, or `auto`
+  A warning beep plays 10 s before this stop (at 50 s; not at all for a
+  stop of 10 s or less), and speaking again restarts the count.
+  `recording.silence_warn_before_s` (`--silence-warn-before-s`) sets how
+  many seconds before the stop the warning plays: `5` with a 15 s stop
+  warns at 10 s, `0` turns it off. It must be less than `silence_stop_s`
+  (else a config error) and is ignored when that is `0`; unset, the 10 s
+  rule above applies. While the record key is held (`hold`, or `auto`
   held down), there is no silence stop.
 - after 10 min in any case (`recording.max_s`, or `--max-recording-s`),
   also while the key is held.
@@ -326,6 +331,7 @@ longer than the stop beep, and the log says why:
 ```yaml
 recording:
   silence_stop_s: 60   # 0: never stop on silence
+  silence_warn_before_s: 10  # warning this long before the stop; 0: none
   max_s: 600           # 0: no maximum length
 ```
 
@@ -642,6 +648,44 @@ talktype --stream
 Every option can also be set in the config file; command-line flags win.
 `talktype --help` lists them all.
 
+### Transcribing a file
+
+`talktype --file PATH` transcribes an audio or video file and exits:
+
+```bash
+talktype --file meeting.m4a                    # the text on stdout
+talktype --file meeting.m4a --output notes.txt # or into a file
+talktype --file talk.mp4 --language de --final-engine api
+```
+
+- **Engine.** The one a dictation's final pass uses (`transcription.final_engine`,
+  else local Whisper): Whisper, Parakeet, Nemotron, or the batch API of
+  `transcription.api_url` as the retry key sends a recording (`--api URL`,
+  `mode: api`, or `final_engine: api`). Never a stream engine. Config, profile,
+  `language.yaml`, vocabulary, `text.prompt`, `text.numbers` and `replacements`
+  apply as for a dictation; `--profile`, `--language`, `--api`,
+  `--final-engine` and `--model` override them.
+- **Beside the service.** No hotkeys, no display, no microphone (PortAudio),
+  no instance lock: it runs while TalkType does, and imports neither pynput
+  nor sounddevice. The text goes to stdout alone; progress, warnings and
+  errors go to stderr, with exit status 1 for an error (an unreadable file,
+  a refused API request, a bad config).
+- **Formats.** A PCM WAV is read directly; mp3, m4a, ogg, flac, video and the
+  rest through PyAV (FFmpeg), which the `local` extra installs. Every file is
+  converted to 16 kHz mono first. A file that can't be read is an error naming
+  it, never an empty text.
+- **Long files.** Local engines take any length. An API with a request size
+  limit (OpenAI: 25 MB, about 13 minutes as 16 kHz WAV) refuses a longer file
+  with an error saying so, before a WAV is read; nothing is cut. A WAV is
+  read in chunks and band-limited, so any length fits in memory. `--output`
+  may not be the input file. Split the file, or use a local
+  engine or another provider.
+- **Usage.** The file is counted in [the usage file](#usage-and-cost) as
+  kind `file`, at the engine's price. The API key never appears in any output.
+- **Emacs.** `M-x talktype-transcribe-file` asks for a file, runs
+  `talktype --file` in the background (`talktype-command`) and inserts the text
+  where point was, as one undo step; errors show in the echo area.
+
 ### Configuration file
 
 `~/.config/talktype/config.yaml`, with every key and its default. Keys whose
@@ -659,6 +703,7 @@ hotkeys:
 
 recording:
   silence_stop_s: 60       # stop after this long without speech; 0: never
+  silence_warn_before_s: 10  # beep this long before that stop; 0: no warning
   max_s: 600               # stop after this long in any case; 0: no limit
 
 sounds:                    # true: all six beeps; false: none
@@ -771,9 +816,12 @@ talktype-usage               # the last 7 days and every month, then the balance
 talktype-usage --days 30     # the last 30 days
 talktype-usage --no-balance  # no network: the counts alone
 talktype-usage --refresh     # ask the providers even where a cached balance is young
-talktype-usage --json        # the same as JSON
+talktype-usage --json        # the same as JSON (indented on a terminal, one line when piped)
+talktype-usage --by-profile  # minutes and cost per profile instead of per provider
 talktype-usage --profile PATH  # the balance keys of that profile, as talktype --profile
 ```
+
+As YAML: `talktype-usage --json | yq -P`.
 
 ```
 TalkType usage, estimated at list prices of 2026-12-14
@@ -781,10 +829,10 @@ Counted since 2026-12-09; dictations before usage tracking are not counted.
 
 Last 7 days
   2026-12-09 deepgram         12.4 min  $0.07
-             local             3.0 min  free
+             local nemotron    3.0 min  free
 By month
   2026-12    deepgram         12.4 min  $0.07
-             local             3.0 min  free
+             local nemotron    3.0 min  free
 
 Balances
   Deepgram     $172.53
@@ -801,7 +849,7 @@ Balances
 - **What is counted.** Each use of an engine appends one line to
   `~/.cache/talktype/usage.jsonl` (readable by you only, like the
   history): the time, the kind (`stream` while you speak, `final` after
-  you stop, `retry` from the retry key), the engine, the provider, the
+  you stop, `retry` from the retry key, `file` from `talktype --file`), the engine, the provider, the
   model, the language, the seconds of audio and the price per minute
   then. A cloud stream counts the audio it sent; an API request the
   recording it sent, once the API answered. Streaming and an API final
@@ -809,6 +857,22 @@ Balances
   Parakeet, Nemotron, a server on this machine) count as free, one line
   per dictation (a local stream and its local final pass are one), and a
   local retry is a line of its own. The file holds no key and no text.
+- **Local engines, one line each** (#255). The report lists local usage per
+  engine, `local nemotron`, `local parakeet`, `local whisper` (a retry or a
+  final pass), not as one `local` line; cloud providers stay one line each.
+  `--json` has the same keys. A record without an engine stays `local`.
+- **Per profile** (#255). Each new record also holds the name of the profile
+  TalkType ran with, as `talktype-profile` lists it (`local/nemotron`;
+  `none` without a profile), never a path or a key.
+  `talktype-usage --by-profile` adds the minutes and cost up per profile
+  instead of per provider, day and month (`--json`: `"by": "profile"`): a
+  profile's engines count together, so `mixed/nemotron-openai` shows
+  Nemotron's free minutes and OpenAI's cost on one line (a stream and its
+  final pass are two uses of the audio, as in the provider view). Records
+  from before this was recorded show as `.unknown`, and a profile file
+  outside `profiles/` (`--profile PATH`) as `.external`: no profile name
+  starts with a dot, so neither can clash with a profile of yours. The balances and the
+  unused-providers line stay by provider.
 - **Not counted:** dictations from before this feature (the file starts
   with the first dictation after the update), and API requests that
   failed (a cloud stream that fails counts the audio it sent).
@@ -1086,6 +1150,11 @@ talktype-profile use local/nemotron   # switch to profiles/local/nemotron.yaml (
 talktype-profile none                 # back to config.yaml alone (also: off, use none)
 talktype-profile --json               # the list as JSON: {"active": ..., "state": ..., "profiles": [...], "groups": {...}, "language": {...}}
 ```
+
+`--json` is indented when stdout is a terminal; piped or redirected it stays
+one compact line, which `talktype-switch-profile` and Emacs read.
+`--json --pretty` or `--json --compact` force either; `talktype-usage`
+takes them too. As YAML: `talktype-profile --json | yq -P`.
 
 With many profiles, group them in folders below `profiles/`. A profile's
 name is then its path there without `.yaml`; profiles directly in
@@ -2833,7 +2902,9 @@ runs `talktype-usage` in the background and shows its summary in the
 buffer `*TalkType usage*` (`q` closes it, `g` reads the usage again in the
 background with the same arguments, the old text staying meanwhile); with a
 prefix argument (`C-u M-x talktype-usage`) it asks no provider for its
-balance, and `g` keeps that.
+balance, and `g` keeps that. `P` switches the buffer between the sums per
+provider and per profile (`talktype-usage-toggle-by-profile`, `--by-profile`;
+`g` keeps the view).
 `talktype-usage-command` names the command, as for profiles;
 `talktype-usage-timeout` (120 s) kills one that hangs, so `g` works again.
 The buffer is in `talktype-usage-mode`, derived from `special-mode`, so
