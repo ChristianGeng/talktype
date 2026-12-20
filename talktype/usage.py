@@ -17,7 +17,7 @@ an estimate, and asks the providers that tell it for the balance:
     talktype-usage --days 30     the last 30 days
     talktype-usage --no-balance  no network
     talktype-usage --refresh     ask even where a cached balance is young
-    talktype-usage --json        the same as JSON
+    talktype-usage --json        the same as JSON (indented on a terminal)
     talktype-usage --by-profile  minutes and cost per profile, not per provider
 
 Balances (balance.py) need keys of their own, in the config's `usage:`
@@ -47,7 +47,7 @@ from talktype import providers as provider_settings
 from talktype import usage_compare
 
 FILE_NAME = "usage.jsonl"
-KINDS = ("stream", "final", "retry")
+KINDS = ("stream", "final", "retry", "file")
 SECTION = "usage"
 DAYS = 7
 # Balance queries at start: a short wait, in a thread of its own.
@@ -987,6 +987,44 @@ def unused_providers(
     return {p: sorted(found[p]) for p in sorted(found)}
 
 
+def stdout_is_terminal() -> bool:
+    return sys.stdout.isatty()
+
+
+def add_format_options(
+    p: argparse.ArgumentParser, json_help: str = "print JSON"
+) -> None:
+    """`--json` (`--pretty` / `--compact`), shared by the commands."""
+    p.add_argument("--json", action="store_true", help=json_help)
+    layout = p.add_mutually_exclusive_group()
+    layout.add_argument(
+        "--pretty",
+        action="store_true",
+        help="with --json: indent it (the default on a terminal)",
+    )
+    layout.add_argument(
+        "--compact",
+        action="store_true",
+        help="with --json: one line (the default when piped or redirected)",
+    )
+
+
+def formatter(p: argparse.ArgumentParser, args) -> Callable[[object], str] | None:
+    """The function turning the data into text for `--json`, else None.
+
+    JSON is indented on a terminal and one compact line otherwise, unless
+    `--pretty` / `--compact` say which; so what Emacs and scripts read through
+    a pipe never changes."""
+    if (args.pretty or args.compact) and not args.json:
+        p.error("--pretty and --compact go with --json")
+    if not args.json:
+        return None
+    pretty = args.pretty or (not args.compact and stdout_is_terminal())
+    if pretty:
+        return lambda data: json.dumps(data, indent=2, ensure_ascii=False)
+    return json.dumps
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="talktype-usage",
@@ -1009,7 +1047,11 @@ def parser() -> argparse.ArgumentParser:
         help="also ask the providers that report usage (Soniox, Deepgram) for "
         "theirs per day and show it beside TalkType's records",
     )
-    p.add_argument("--json", action="store_true", help="print JSON")
+    add_format_options(
+        p,
+        "print JSON (indented on a terminal, one line when piped; "
+        "--pretty, --compact)",
+    )
     p.add_argument(
         "--by-profile",
         action="store_true",
@@ -1024,7 +1066,9 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None, today: dt.date | None = None, queries=balance.QUERIES) -> int:
-    args = parser().parse_args(argv)
+    p = parser()
+    args = p.parse_args(argv)
+    dump = formatter(p, args)
     if args.days < 1:
         parser().error("--days must be 1 or more")
     try:
@@ -1064,14 +1108,14 @@ def main(argv=None, today: dt.date | None = None, queries=balance.QUERIES) -> in
                 first = today_ - dt.timedelta(days=args.days - 1)
                 compared = compare(checked, used, records, first, today_)
     unused = unused_providers(by_provider, shown)
-    if args.json:
+    if dump:
         if compared is not None:
             data["compare"] = compared
         data["balances"] = None if shown is None else dict(shown)
         data["unused"] = unused
         if problem:
             data["error"] = problem
-        print(json.dumps(data))
+        print(dump(data))
     else:
         print(render(data, shown, args.days))
         if compared is not None:

@@ -502,3 +502,33 @@ def test_main_compare_prints_the_lines_and_json(monkeypatch, tmp_path, capsys):
     assert usage.main(["--compare", "--no-balance", "--json"], today=DAY) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["compare"][0].startswith("Soniox 2026-12-14")
+
+
+def test_main_compare_json_is_pretty_on_a_terminal_and_compact_piped(
+    monkeypatch, tmp_path, capsys
+):
+    """#270's layout applies to --compare's `compare` too."""
+    import json
+
+    monkeypatch.setattr(usage, "usage_file", lambda: tmp_path / "usage.jsonl")
+    monkeypatch.setattr(usage, "config_dir", lambda: tmp_path)
+    (tmp_path / "config.yaml").write_text("usage:\n  soniox_usage_key_env: SONIOX_KEY\n")
+    monkeypatch.setenv("SONIOX_KEY", KEY)
+    monkeypatch.setenv("TALKTYPE_PROFILE", "none")
+    monkeypatch.setattr(
+        usage_compare,
+        "QUERIES",
+        {"soniox": lambda key, first, last, timeout: {"2026-12-14": Billed(0.12, "USD")}},
+    )
+    for tty, flag, multiline in (
+        (True, [], True),
+        (False, [], False),
+        (False, ["--pretty"], True),
+        (True, ["--compact"], False),
+    ):
+        monkeypatch.setattr(usage, "stdout_is_terminal", lambda tty=tty: tty)
+        argv = ["--compare", "--no-balance", "--json", *flag]
+        assert usage.main(argv, today=DAY) == 0
+        out = capsys.readouterr().out
+        assert json.loads(out)["compare"][0].startswith("Soniox 2026-12-14")
+        assert (out.count("\n") > 1) is multiline

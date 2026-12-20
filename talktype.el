@@ -1011,6 +1011,92 @@ arguments.  With a prefix argument NO-BALANCE, no provider is asked."
   (talktype--usage-start no-balance)
   (message "TalkType: reading usage..."))
 
+;;; Transcribing a file (#263)
+
+(defcustom talktype-command "talktype"
+  "The command `talktype-transcribe-file' runs as `COMMAND --file FILE'."
+  :type 'string
+  :group 'talktype)
+
+(defun talktype--file-message (text)
+  "The first line of TEXT, at most 200 characters, for the echo area."
+  (let ((line (car (split-string (string-trim (or text "")) "\n" t))))
+    (if (and line (> (length line) 200)) (substring line 0 200) line)))
+
+(defun talktype--file-sentinel (process _event)
+  "Insert PROCESS's text at the point it was started from, or say why not."
+  (when (memq (process-status process) '(exit signal))
+    (let* ((out (process-buffer process))
+           (err (process-get process 'talktype-stderr))
+           (origin (process-get process 'talktype-buffer))
+           (marker (process-get process 'talktype-marker))
+           (file (process-get process 'talktype-file))
+           (status (process-exit-status process)))
+      (let ((pipe (and (buffer-live-p err) (get-buffer-process err))))
+        (when pipe (while (accept-process-output pipe 0 50))))
+      (let ((text (and (buffer-live-p out)
+                       (with-current-buffer out
+                         (string-trim-right (buffer-string) "\n+"))))
+            (problem (and (buffer-live-p err)
+                          (with-current-buffer err (buffer-string)))))
+        (when (buffer-live-p out) (kill-buffer out))
+        (when (buffer-live-p err) (kill-buffer err))
+        (cond
+         ((not (and (eq (process-status process) 'exit) (eql status 0)))
+          (message "TalkType: transcribing %s failed: %s" file
+                   (or (talktype--file-message problem)
+                       (format "%s exited with %s" talktype-command status))))
+         ((string-empty-p (or text ""))
+          (message "TalkType: no speech heard in %s" file))
+         ((not (buffer-live-p origin))
+          (message "TalkType: %s was transcribed, but its buffer is gone" file))
+         (t
+          (condition-case e
+              (with-current-buffer origin
+                (undo-boundary)
+                (if (= (point) marker)
+                    (insert text)
+                  (save-excursion (goto-char marker) (insert text)))
+                (message "TalkType: inserted the text of %s" file))
+            (error (message "TalkType: can't insert the text of %s: %s"
+                            file (error-message-string e))))))
+        (set-marker marker nil)))))
+
+;;;###autoload
+(defun talktype-transcribe-file (file)
+  "Transcribe the audio or video FILE and insert the text at point.
+Runs `talktype-command' with `--file FILE' in the background (with
+the engines, profile, language, vocabulary and replacements of a
+dictation), so Emacs stays usable; the text is inserted as one undo
+step where point was when you started.  Errors are shown in the echo
+area."
+  (interactive "fTranscribe file: ")
+  (let* ((file (expand-file-name file))
+         (out (generate-new-buffer " *talktype-file*"))
+         (err (generate-new-buffer " *talktype-file-errors*")))
+    (condition-case e
+        (let ((process
+               (make-process :name "talktype-file"
+                             :buffer out
+                             :stderr err
+                             :command (list talktype-command "--file" file)
+                             :connection-type 'pipe
+                             :coding 'utf-8
+                             :noquery t
+                             :sentinel #'talktype--file-sentinel)))
+          (when process
+            (process-put process 'talktype-stderr err)
+            (process-put process 'talktype-buffer (current-buffer))
+            (process-put process 'talktype-marker (copy-marker (point)))
+            (process-put process 'talktype-file file))
+          (message "TalkType: transcribing %s..." (file-name-nondirectory file))
+          process)
+      (error
+       (kill-buffer out)
+       (kill-buffer err)
+       (user-error "TalkType: can't run %s: %s"
+                   talktype-command (error-message-string e))))))
+
 ;;; Status in the mode line (#183)
 
 (defvar talktype-mode)                  ; the minor mode below
