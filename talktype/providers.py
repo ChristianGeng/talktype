@@ -41,7 +41,7 @@ import urllib.parse
 from collections.abc import Mapping
 from typing import NamedTuple
 
-from talktype import capabilities, profiles
+from talktype import capabilities, engines, profiles
 
 # What a provider may set: the `transcription` key of the same name, except
 # `realtime_url`, the WebSocket URL of the stream engine in use.
@@ -117,9 +117,13 @@ def _chosen(layer: Mapping) -> str | None:
     return chosen
 
 
-def resolve(base: Mapping, profile: Mapping | None = None) -> Resolved:
+def resolve(
+    base: Mapping, profile: Mapping | None = None, final_engine: str | None = None
+) -> Resolved:
     """config.yaml (`base`) with the `profile` on top, and the endpoint
     decided once (the rule above); neither argument is changed.
+    `final_engine` is the command line's `--final-engine`: it, not the
+    files' value, decides whether an `api_url` is called (#273).
     ProviderError for an unknown provider or invalid settings."""
     profile = profile or {}
     # A profile's definition of a name replaces config.yaml's whole.
@@ -138,6 +142,13 @@ def resolve(base: Mapping, profile: Mapping | None = None) -> Resolved:
         return Resolved(merged, None, None, None, None)
     b_trans, p_trans = _transcription(base), _transcription(profile)
     trans = dict(merged["transcription"])
+    # With a cloud stream engine, an api_url no request goes to (neither the
+    # API mode nor final_engine api, #273) decides no key: the merged ones,
+    # the stream's, stay.
+    final = final_engine or trans.get("final_engine")
+    batch = trans.get("mode") == "api" or final == "api"
+    batch = batch or trans.get("stream_engine") not in engines.CLOUD
+    kept = {key: trans[key] for key in KEY_SOURCES if key in trans}
     for key in KEY_SOURCES:
         trans.pop(key, None)
     used = None
@@ -145,9 +156,12 @@ def resolve(base: Mapping, profile: Mapping | None = None) -> Resolved:
     url_layer = next((t for t in (p_trans, b_trans) if _is_set(t.get("api_url"))), None)
     if url_layer is not None:  # 1: the key only from the layer with the URL
         trans["api_url"] = url_layer["api_url"]
-        for key in KEY_SOURCES:
-            if _is_set(url_layer.get(key)):
-                trans[key] = url_layer[key]
+        if batch:
+            for key in KEY_SOURCES:
+                if _is_set(url_layer.get(key)):
+                    trans[key] = url_layer[key]
+        else:
+            trans.update(kept)
     else:  # 2: everything from the provider
         used = selected
         provider = defined[used]

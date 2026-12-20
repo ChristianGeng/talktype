@@ -881,6 +881,7 @@ def load_config(
     environ: Mapping[str, str] = os.environ,
     profile: str | None = None,
     with_language: bool = True,
+    final_engine: str | None = None,
 ) -> dict:
     """config.yaml with the profile merged, as the app reads them:
     `profile` (--profile: a path, or `none`), else $TALKTYPE_PROFILE, else
@@ -891,7 +892,7 @@ def load_config(
     config = read_config(directory)
     chosen = profile if profile is not None else environ.get("TALKTYPE_PROFILE")
     if chosen is not None and chosen.strip().lower() in ("", "none"):
-        return with_providers(config, None)
+        return with_providers(config, None, final_engine)
     profile_path = Path(chosen).expanduser() if chosen else directory / "profile.yaml"
     try:
         profile = profiles.read(profile_path, directory / "profiles")
@@ -900,7 +901,7 @@ def load_config(
     if profile is None and chosen:
         # Named, as for talktype: a missing one is an error, not no profile.
         raise ValueError(f"profile {profile_path} does not exist")
-    config = with_providers(config, profile.data if profile else None)
+    config = with_providers(config, profile.data if profile else None, final_engine)
     if not with_language:
         return config
     try:
@@ -924,11 +925,13 @@ def read_config(directory: Path) -> dict:
     return config
 
 
-def with_providers(config: dict, profile_data: dict | None) -> dict:
+def with_providers(
+    config: dict, profile_data: dict | None, final_engine: str | None = None
+) -> dict:
     """config.yaml and the profile merged, each with its provider's settings
     filled in (#130), as the app does; ValueError for an unknown provider."""
     try:
-        return provider_settings.apply(config, profile_data)
+        return provider_settings.resolve(config, profile_data, final_engine).config
     except provider_settings.ProviderError as e:
         raise ValueError(str(e)) from None
 

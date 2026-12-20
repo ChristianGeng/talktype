@@ -1053,3 +1053,51 @@ def test_soniox_low_balance_warns_and_never_shows_the_key(monkeypatch):
     (warning,) = usage.low_balances(checked, queries)
     assert warning.startswith("Soniox balance not read: down")
     assert SECRET not in warning
+
+
+# #273: an api_url in config.yaml that no request goes to must not hide the
+# Soniox stream's key from the balance.
+BASE_URL = "transcription:\n  api_url: http://localhost:8002/transcribe\n"
+PROVIDERS = (
+    "providers:\n"
+    "  openai:\n"
+    "    api_url: https://api.openai.com/v1/audio/transcriptions\n"
+    "    api_key_env: OPENAI_API_KEY\n"
+)
+SONIOX_PROFILE = (
+    "transcription:\n"
+    "  stream_engine: soniox-realtime\n"
+    "  api_key_env: SONIOX_API_KEY\n"
+)
+
+
+def test_an_unused_api_url_keeps_the_soniox_stream_key(home):
+    write_config(home, BASE_URL)
+    (home / "profile.yaml").write_text(SONIOX_PROFILE + "  final_engine: whisper\n")
+    config = usage.load_config(environ={})
+    assert usage.settings(config) == {"soniox_key_env": "SONIOX_API_KEY"}
+
+
+def test_an_unused_api_url_beside_a_provider_keeps_the_soniox_stream_key(home):
+    write_config(home, BASE_URL + PROVIDERS)
+    (home / "profile.yaml").write_text(
+        SONIOX_PROFILE + "  provider: openai\n  final_engine: whisper\n"
+    )
+    config = usage.load_config(environ={})
+    assert usage.settings(config) == {"soniox_key_env": "SONIOX_API_KEY"}
+
+
+def test_an_api_url_that_is_called_still_keeps_its_key_from_soniox(home):
+    write_config(home, BASE_URL + PROVIDERS)
+    (home / "profile.yaml").write_text(
+        SONIOX_PROFILE + "  provider: openai\n  final_engine: api\n"
+    )
+    config = usage.load_config(environ={})
+    assert usage.settings(config) == {}
+
+
+def test_final_engine_api_asked_for_gives_the_url_its_own_key(home):
+    write_config(home, BASE_URL + "  api_key_env: BATCH_KEY\n  provider: openai\n" + PROVIDERS)
+    (home / "profile.yaml").write_text(SONIOX_PROFILE + "  final_engine: whisper\n")
+    config = usage.load_config(environ={}, final_engine="api")
+    assert config["transcription"]["api_key_env"] == "BATCH_KEY"
