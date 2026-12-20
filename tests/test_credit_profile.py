@@ -490,3 +490,28 @@ def test_a_provider_with_only_a_malformed_url_cannot_key_the_fallback_stream(lin
     )
     problem = t.fallback_start_problem("local/nemotron")
     assert problem and "cannot key" in problem  # the next start exits with this
+
+
+def test_a_stream_url_flag_of_this_run_decides_the_fallback_host(linked, monkeypatch):
+    monkeypatch.setenv("SET_FALLBACK_KEY", "k")
+    (linked.directory / "config.yaml").write_text(
+        "providers:\n  deep:\n    api_url: https://api.deepgram.com/v1/listen\n    api_key_env: SET_FALLBACK_KEY\n",
+        encoding="utf-8",
+    )
+    (linked.directory / "profiles" / "local" / "nemotron.yaml").write_text(
+        "transcription:\n  provider: deep\n  streaming: true\n  stream_engine: deepgram-realtime\n"
+        "  deepgram_realtime_url: wss://proxy.example/v1/listen\n",
+        encoding="utf-8",
+    )
+    assert t.fallback_start_problem("local/nemotron")  # the proxy host is not Deepgram's
+    monkeypatch.setattr(t, "cli_values", {"deepgram_realtime_url": "wss://api.deepgram.com/v1/listen"})
+    assert t.fallback_start_problem("local/nemotron") is None  # as provider_after_args: the flag wins
+
+
+def test_decide_profile_owns_keeps_a_given_stream_url_flag(monkeypatch):
+    class Args:
+        deepgram_realtime_url = "wss://api.deepgram.com/v1/listen"
+        mistral_realtime_url = "wss://elsewhere/"
+
+    t.decide_profile_owns({"deepgram_realtime_url"}, Args())
+    assert t.cli_values == {"deepgram_realtime_url": "wss://api.deepgram.com/v1/listen"}
