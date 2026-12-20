@@ -42,6 +42,9 @@ ENGINE = (
     "talktype.language",
     # usage.load_config resolves providers for them too (#130).
     "talktype.providers",
+    # The man pages and the parser they list, beside a running TalkType (#266).
+    "talktype.cli",
+    "talktype.manpage",
 )
 
 

@@ -90,6 +90,27 @@ uv tool install --force 'talktype[realtime] @ git+https://github.com/ChristianGe
 The `nemotron` extra needs Python 3.11 or newer (onnxruntime-genai has no
 3.10 wheels); on 3.10 it installs nothing.
 
+The installer also writes the man pages (next section).
+
+### Help and man pages
+
+`talktype --help` prints every option, and works while TalkType runs (it
+never needs the single-instance lock), as do `--version`, `--which-key`,
+`--man` and `--install-man`. The man pages `talktype(1)`,
+`talktype-profile(1)` and `talktype-usage(1)` are generated from the same
+command-line parsers, so they list every flag:
+
+```bash
+talktype --install-man          # into ${XDG_DATA_HOME:-~/.local/share}/man/man1
+talktype --install-man DIR      # or into DIR (then: man -l DIR/talktype.1)
+man talktype
+talktype --man talktype-usage   # print one page to stdout
+```
+
+`uv tool install` ships no man pages, so run `talktype --install-man` after
+each update to refresh them (`install.sh` does it). `~/.local/share/man` is
+on man's default search path when `~/.local/bin` is on your PATH.
+
 ### Windows
 
 ```powershell
@@ -599,7 +620,8 @@ talktype --stream
 ```
 
 Every option can also be set in the config file; command-line flags win.
-`talktype --help` lists them all.
+`talktype --help` lists them all (so does `man talktype`, see
+[Help and man pages](#help-and-man-pages)).
 
 ### Configuration file
 
