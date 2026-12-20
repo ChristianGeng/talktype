@@ -289,7 +289,9 @@ loads neither pynput, sounddevice nor X11
   field to a Whisper server (`whisper_server.py` passes it on), and numbers
   use `en` (`numbers_language`). `made_up(text, hosted, audio)` /
   `dropped(…, audio)` skip the phrase list when translating and
-  `has_clear_speech(audio)` (the English text doesn't tell what was said);
+  `has_clear_speech(audio)`: loud for `CLEAR_SPEECH_S` (0.3 s) in total, so
+  one bump is no evidence, steady loud noise still is (the English text
+  doesn't tell what was said);
   every caller passes its audio. `transcribe_api` requires the custom
   server's answer to carry `"task": "translate"` (else `RuntimeError`, the
   recording kept). `engines.choose(local_optional=…)` and

@@ -3101,14 +3101,24 @@ def made_up(text: str, hosted: bool, audio: np.ndarray | None = None) -> bool:
     return is_hallucination(text)
 
 
+CLEAR_SPEECH_S = 0.3  # loud time that counts as a spoken word, not a bump
+
+
 def has_clear_speech(audio: np.ndarray | None) -> bool:
-    """Whether `audio` is long and loud enough to hold speech
-    (transcribe()'s own tests)."""
-    return (
-        audio is not None
-        and len(audio) >= SAMPLE_RATE * autostop.MIN_SPEECH_S
-        and autostop.peak_level(audio, SAMPLE_RATE) > autostop.SPEECH_RMS
-    )
+    """Whether `audio` holds speech-like sound: long enough to transcribe
+    and loud for at least `CLEAR_SPEECH_S` in total. transcribe()'s peak
+    test lets one microphone bump through; a word stays loud for longer
+    (#262 review). Loud steady noise still counts: this is no voice
+    detector."""
+    if audio is None or len(audio) < SAMPLE_RATE * autostop.MIN_SPEECH_S:
+        return False
+    samples = np.asarray(audio, np.float32).reshape(-1)
+    seg = max(1, int(SAMPLE_RATE * autostop.SEGMENT_S))
+    full = len(samples) // seg * seg
+    if not full:
+        return False
+    rms = np.sqrt(np.mean(samples[:full].reshape(-1, seg) ** 2, axis=1))
+    return float(np.count_nonzero(rms > autostop.SPEECH_RMS)) * autostop.SEGMENT_S >= CLEAR_SPEECH_S
 
 
 def transcribe(audio: np.ndarray, tail_from: int = 0, language: str | None = None) -> Transcript:

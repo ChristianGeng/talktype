@@ -607,8 +607,9 @@ translate stops with an error naming the engines that can. With
 not needed, also with a cloud `stream_engine` the provider doesn't name
 (streaming is off, so it is never keyed). The English text can't be
 checked against Whisper's made-up "Thank you." phrases ("Vielen Dank" is
-"Thank you."), so with `translate` a recording with clear speech in it
-skips that phrase list (a recording of silence still gets it). Put it in a
+"Thank you."), so with `translate` a recording with at least 0.3 s of
+loud sound in it skips that phrase list (silence and a single bump still
+get it; steady loud noise does not). Put it in a
 [profile](#profiles) (e.g. `local/translate`) to switch with
 `talktype-profile`. Numbers and replacements apply to the English text, so
 numbers are written as digits as for `en`. The start-up line reads

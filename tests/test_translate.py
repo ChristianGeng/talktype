@@ -319,6 +319,19 @@ def test_a_thank_you_on_quiet_audio_is_dropped_with_translate(monkeypatch):
     assert t.made_up("Thank you.", False) is True  # no audio: the old rule
 
 
+def test_a_loud_bump_is_not_speech_evidence_with_translate(monkeypatch):
+    """One microphone bump passes transcribe()'s peak gate, but speech holds
+    loud audio for a while: the phrase list still applies to the bump."""
+    started(monkeypatch)
+    bump = np.zeros(t.SAMPLE_RATE * 2, np.float32)
+    bump[8000:8800] = 0.5  # 50 ms
+    assert t.has_speech(bump)
+    assert t.made_up("Thank you.", False, bump) is True
+    short_word = np.zeros(t.SAMPLE_RATE * 2, np.float32)
+    short_word[8000:8000 + int(t.SAMPLE_RATE * 0.4)] = 0.1  # "Danke", 400 ms
+    assert t.made_up("Thank you.", False, short_word) is False
+
+
 def test_the_prompt_echo_is_dropped_with_translate(monkeypatch):
     started(monkeypatch)
     monkeypatch.setattr(t, "api_prompt", lambda: "alpha beta gamma delta")
