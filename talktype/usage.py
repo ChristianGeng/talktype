@@ -44,6 +44,7 @@ import yaml
 from talktype import apikey, balance, capabilities, profiles
 from talktype import language as languages
 from talktype import providers as provider_settings
+from talktype import usage_compare
 
 FILE_NAME = "usage.jsonl"
 KINDS = ("stream", "final", "retry", "file")
@@ -60,8 +61,14 @@ KEY_SETTINGS = {
     "elevenlabs": ("elevenlabs_key_command", "elevenlabs_key_env"),
     "soniox": ("soniox_key_command", "soniox_key_env"),
 }
+# The keys the daily-usage comparison reads (#227). Soniox's usage summary
+# takes a project key and its balance an organization key, so they are
+# settings of their own; Deepgram's billing key serves both.
+COMPARE_KEY_SETTINGS = dict(KEY_SETTINGS)
+COMPARE_KEY_SETTINGS["soniox"] = ("soniox_usage_key_command", "soniox_usage_key_env")
 TEXT_SETTINGS = (
     *(key for pair in KEY_SETTINGS.values() for key in pair),
+    *COMPARE_KEY_SETTINGS["soniox"],
     "deepgram_project",
 )
 
@@ -432,18 +439,22 @@ def settings(config: Mapping, stream: Mapping | None = None) -> dict:
 
 
 def _soniox_stream_key(transcription, checked: dict) -> dict:
-    """Without a key of its own for Soniox's balance (#221), the Soniox
-    stream's key is tried; it reads the balance only with the organization
-    permission, else the balance line says so. Only for a stream on
-    Soniox's own hosts: the key of a local or other server never goes to
-    Soniox."""
-    command_key, env_key = KEY_SETTINGS["soniox"]
+    """The Soniox stream's key fills what `usage:` leaves open, for a stream
+    on Soniox's own hosts only (the key of a local or other server never
+    goes to Soniox): the balance's key (#221; it reads the balance only
+    with the organization permission, else the balance line says so) and the
+    comparison's (#227; the usage summary takes a project key, which is what
+    the stream has). Each is filled only when neither of its two settings is
+    given, and one never stands in for the other: an organization key can't
+    read usage, a project key can't read the balance."""
     if (
-        command_key in checked
-        or env_key in checked
-        or not isinstance(transcription, Mapping)
+        not isinstance(transcription, Mapping)
         or transcription.get("stream_engine") != "soniox-realtime"
     ):
+        return checked
+    if transcription.get("mode") == "api" or transcription.get("api_url"):
+        # api_key_* then belongs to the API (maybe another vendor's key,
+        # #227 review); only the explicit usage: settings may name Soniox's.
         return checked
     url = transcription.get("soniox_realtime_url")
     if url is not None and not (
@@ -451,13 +462,21 @@ def _soniox_stream_key(transcription, checked: dict) -> dict:
         and capabilities._host(url) in capabilities.vendor_hosts("soniox-realtime")
     ):
         return checked
-    for source, setting in (
-        ("api_key_command", command_key),
-        ("api_key_env", env_key),
+    for command_key, env_key in (
+        KEY_SETTINGS["soniox"],
+        COMPARE_KEY_SETTINGS["soniox"],
     ):
-        value = transcription.get(source)
-        if isinstance(value, str) and value.strip():
-            checked[setting] = value if source.endswith("command") else value.strip()
+        if command_key in checked or env_key in checked:
+            continue
+        for source, setting in (
+            ("api_key_command", command_key),
+            ("api_key_env", env_key),
+        ):
+            value = transcription.get(source)
+            if isinstance(value, str) and value.strip():
+                checked[setting] = (
+                    value if source.endswith("command") else value.strip()
+                )
     return checked
 
 
@@ -483,9 +502,12 @@ def _thresholds(value) -> dict[str, float]:
     return thresholds
 
 
-def key_for(name: str, checked: Mapping) -> apikey.ApiKey | None:
-    """The key that reads `name`'s balance, None if none is configured."""
-    command_key, env_key = KEY_SETTINGS[name]
+def key_for(
+    name: str, checked: Mapping, compare: bool = False
+) -> apikey.ApiKey | None:
+    """The key that reads `name`'s balance (`compare`: its daily usage), None
+    if none is configured."""
+    command_key, env_key = (COMPARE_KEY_SETTINGS if compare else KEY_SETTINGS)[name]
     key = apikey.ApiKey(checked.get(env_key), checked.get(command_key))
     return key if key else None
 
@@ -500,9 +522,25 @@ def query(
     """`name`'s balance; BalanceError if it can't be read (no key in the message).
     `refresh` makes Deepgram list its projects again instead of trusting
     the cached list."""
-    key = key_for(name, checked)
+    return _ask(name, checked, queries[name], timeout, refresh=refresh)
+
+
+def _ask(
+    name: str,
+    checked: Mapping,
+    call: Callable,
+    timeout: float,
+    *args,
+    refresh: bool = False,
+    compare: bool = False,
+):
+    """Read `name`'s key and call `call(secret, *args, **options)`; a
+    BalanceError without the key in it. `compare`: the usage comparison's key."""
+    key = key_for(name, checked, compare)
     if key is None:
-        command_key, env_key = KEY_SETTINGS[name]
+        command_key, env_key = (COMPARE_KEY_SETTINGS if compare else KEY_SETTINGS)[
+            name
+        ]
         raise balance.BalanceError(f"no key: set {SECTION}.{command_key} or {env_key}")
     try:
         secret = key.get()
@@ -519,7 +557,7 @@ def query(
     if name == "deepgram" and refresh:
         kwargs["refresh"] = True
     try:
-        return queries[name](secret, **kwargs)
+        return call(secret, *args, **kwargs)
     except balance.BalanceError as e:
         message = str(e)
         if len(secret) >= 8:  # a short one would garble the words, not hide a key
@@ -719,6 +757,56 @@ def balances(
         if name in used:
             shown.append((balance.LABELS[name], f"console only: {url}"))
     return shown
+
+
+def compare(
+    checked: Mapping,
+    used: Iterable[str],
+    records: Iterable[dict],
+    first: dt.date,
+    last: dt.date,
+    queries: Mapping[str, Callable] | None = None,
+    timeout: float = balance.TIMEOUT_S,
+) -> list[str]:
+    """The providers' own usage per day beside TalkType's records (#227),
+    as lines: for each provider with a key, asked in parallel; for a used
+    provider without one, where to set it; for a used one without a usage
+    API, that. Sorted by provider; no key in any line."""
+    queries = usage_compare.QUERIES if queries is None else queries
+    used = set(used) - {"local"}
+    records = list(records)
+    asked = [name for name in queries if key_for(name, checked, True) is not None]
+
+    def one(name: str) -> list[str]:
+        label = usage_compare.LABELS[name]
+        try:
+            billed = _ask(
+                name, checked, queries[name], timeout, first, last, compare=True
+            )
+        except balance.BalanceError as e:
+            return [f"{label}: not read: {e}"]
+        except Exception as e:  # a bug: one line, not a traceback mid-report
+            return [f"{label}: not read: {type(e).__name__}"]
+        mine = usage_compare.own(records, name, first, last)
+        # Records name no project, and a Soniox key covers one project: no
+        # match can be claimed. Deepgram only with a project chosen.
+        scoped = name == "soniox" or (
+            name == "deepgram" and bool(checked.get("deepgram_project"))
+        )
+        return usage_compare.lines(label, billed, mine, first, last, scoped)
+
+    found: dict[str, list[str]] = {}
+    if asked:
+        for name, lines in _in_parallel(asked, one).items():
+            found[usage_compare.LABELS[name]] = lines
+    for name in sorted(used):
+        label = usage_compare.LABELS.get(name, name.capitalize())
+        if name in queries and name not in asked:
+            command_key = COMPARE_KEY_SETTINGS[name][0]
+            found[label] = [f"{label}: set {SECTION}.{command_key} to compare"]
+        elif name in usage_compare.NO_API:
+            found[label] = [f"{label}: {usage_compare.NO_API[name]}"]
+    return [line for label in sorted(found) for line in found[label]]
 
 
 def low_balances(
@@ -953,6 +1041,12 @@ def parser() -> argparse.ArgumentParser:
         help="ask the providers even for balances cached less than "
         f"usage.balance_cache_s ({DEFAULT_CACHE_S}) seconds ago",
     )
+    p.add_argument(
+        "--compare",
+        action="store_true",
+        help="also ask the providers that report usage (Soniox, Deepgram) for "
+        "theirs per day and show it beside TalkType's records",
+    )
     add_format_options(
         p,
         "print JSON (indented on a terminal, one line when piped; "
@@ -985,6 +1079,7 @@ def main(argv=None, today: dt.date | None = None, queries=balance.QUERIES) -> in
             file=sys.stderr,
         )
         return 1
+    utc_today = today  # a test's date; None means ask the clock
     today = today or dt.date.today()
     by_provider = summary(records, today, args.days)
     # The providers still decide the balances and the unused line.
@@ -994,8 +1089,9 @@ def main(argv=None, today: dt.date | None = None, queries=balance.QUERIES) -> in
         else by_provider
     )
     shown = None
+    compared = None
     problem = None
-    if not args.no_balance:
+    if not args.no_balance or args.compare:
         try:
             config = load_config(profile=args.profile)
             checked = settings(config)
@@ -1004,9 +1100,17 @@ def main(argv=None, today: dt.date | None = None, queries=balance.QUERIES) -> in
         else:
             used = {name.split()[0] for name in by_provider["total"]}
             used |= providers_in_use(config)
-            shown = balances(checked, used, queries, refresh=args.refresh)
+            if not args.no_balance:
+                shown = balances(checked, used, queries, refresh=args.refresh)
+            if args.compare:
+                # The providers' days are UTC, so the window ends on UTC's today.
+                today_ = utc_today or dt.datetime.now(dt.timezone.utc).date()
+                first = today_ - dt.timedelta(days=args.days - 1)
+                compared = compare(checked, used, records, first, today_)
     unused = unused_providers(by_provider, shown)
     if dump:
+        if compared is not None:
+            data["compare"] = compared
         data["balances"] = None if shown is None else dict(shown)
         data["unused"] = unused
         if problem:
@@ -1014,6 +1118,10 @@ def main(argv=None, today: dt.date | None = None, queries=balance.QUERIES) -> in
         print(dump(data))
     else:
         print(render(data, shown, args.days))
+        if compared is not None:
+            print("\nCompared with the providers' own figures (UTC days)")
+            for line in compared or ["  none: no provider used here reports usage"]:
+                print(f"  {line}")
         if unused:
             named = "; ".join(f"{p} ({', '.join(n)})" for p, n in unused.items())
             print(f"\nNot used in this period: {named}")

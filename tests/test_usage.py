@@ -976,14 +976,20 @@ def test_soniox_falls_back_to_the_stream_key():
     config = {
         "transcription": {"stream_engine": "soniox-realtime", "api_key_env": "SX_STREAM"}
     }
-    assert usage.settings(config) == {"soniox_key_env": "SX_STREAM"}
+    assert usage.settings(config) == {
+        "soniox_key_env": "SX_STREAM",
+        "soniox_usage_key_env": "SX_STREAM",
+    }
     command = {
         "transcription": {
             "stream_engine": "soniox-realtime",
             "api_key_command": "gopass show -o api/soniox",
         }
     }
-    assert usage.settings(command) == {"soniox_key_command": "gopass show -o api/soniox"}
+    assert usage.settings(command) == {
+        "soniox_key_command": "gopass show -o api/soniox",
+        "soniox_usage_key_command": "gopass show -o api/soniox",
+    }
 
 
 def test_the_org_key_wins_over_the_stream_key():
@@ -991,7 +997,10 @@ def test_the_org_key_wins_over_the_stream_key():
         "transcription": {"stream_engine": "soniox-realtime", "api_key_env": "SX_STREAM"},
         "usage": {"soniox_key_env": "SX_ORG"},
     }
-    assert usage.settings(config) == {"soniox_key_env": "SX_ORG"}
+    assert usage.settings(config) == {
+        "soniox_key_env": "SX_ORG",
+        "soniox_usage_key_env": "SX_STREAM",
+    }
 
 
 def test_another_engines_key_is_not_a_soniox_key():
@@ -1014,7 +1023,10 @@ def test_a_local_servers_stream_key_never_goes_to_soniox():
             "soniox_realtime_url": "wss://stt-rt.soniox.com/transcribe-websocket",
         }
     }
-    assert usage.settings(soniox_host) == {"soniox_key_env": "LOCAL_KEY"}
+    assert usage.settings(soniox_host) == {
+        "soniox_key_env": "LOCAL_KEY",
+        "soniox_usage_key_env": "LOCAL_KEY",
+    }
 
 
 def test_the_stream_in_effect_decides_not_the_file():
@@ -1022,7 +1034,10 @@ def test_the_stream_in_effect_decides_not_the_file():
         "transcription": {"stream_engine": "soniox-realtime", "api_key_command": "pass soniox"}
     }
     flags = {"stream_engine": "soniox-realtime", "api_key_env": "SX_FLAG"}
-    assert usage.settings(file_config, flags) == {"soniox_key_env": "SX_FLAG"}
+    assert usage.settings(file_config, flags) == {
+        "soniox_key_env": "SX_FLAG",
+        "soniox_usage_key_env": "SX_FLAG",
+    }
     other = {"stream_engine": "deepgram-realtime", "api_key_command": "pass soniox"}
     assert usage.settings(file_config, other) == {}
 
