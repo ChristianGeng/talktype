@@ -510,6 +510,9 @@ def provider_after_args(parser, args, trans: dict) -> None:
         setattr(args, url_key, url)
 
 
+STREAM_URL_FLAGS = tuple(url_key for url_key, _ in capabilities.STREAM_URLS.values())
+
+
 def decide_profile_owns(given: set, args=None) -> None:
     """What the linked profile selected, given the command line (#246), and
     the values the command line gave that a fallback profile won't replace."""
@@ -520,7 +523,7 @@ def decide_profile_owns(given: set, args=None) -> None:
     }
     cli_values = {
         key: getattr(args, key, None)
-        for key in ("stream", "stream_engine", "final_engine", "api")
+        for key in ("stream", "stream_engine", "final_engine", "api", *STREAM_URL_FLAGS)
         if args is not None and key in given
     }
 
@@ -2240,9 +2243,7 @@ def _start_problem(name: str) -> str | None:
             return f"transcription.{key} must be one of {', '.join(allowed)}"
     command = trans.get("api_key_command")
     env = trans.get("api_key_env")
-    if command is None and env is None:
-        command = getattr(config, "api_key_command", None)
-        env = getattr(config, "api_key_env", None)
+    # Only the merged config counts: a key flag of this run is not there at the next start (#251).
     for key, value in (("api_key_env", env), ("api_key_command", command)):
         if value is not None and not (isinstance(value, str) and value.strip()):
             return f"transcription.{key} must be text"
@@ -2250,6 +2251,22 @@ def _start_problem(name: str) -> str | None:
     url = trans.get("api_url")
     if cli_values.get("api"):  # as parse_args: --api, or mode: api's api_url
         return None
+    if stream_engine in capabilities.STREAM_URLS:  # as provider_after_args, which checks the host
+        url_key = capabilities.STREAM_URLS[stream_engine][0]
+        flag_given = url_key in cli_values  # the flag is on the next start's command line too
+        own_url = cli_values[url_key] if flag_given else trans.get(url_key)
+        if isinstance(own_url, str) and not own_url.strip():
+            own_url = None
+        if not (flag_given and own_url is None):  # a blank flag is refused by parse_args
+            try:
+                provider_settings.stream_url(resolved, stream_engine, own_url)
+            except provider_settings.ProviderError as e:
+                return str(e)
+    if (trans.get("mode") == "api" or final_engine == "api") and isinstance(url, str) and url.strip():
+        try:
+            urllib.parse.urlsplit(url)  # as start-up, which parses only a used endpoint (#251)
+        except ValueError:
+            return "transcription.api_url is not a valid URL"
     if trans.get("mode") == "api" and isinstance(url, str) and url.strip():
         return None  # API only: resolve_engines checks no local engine
     choice = engines.choose(
