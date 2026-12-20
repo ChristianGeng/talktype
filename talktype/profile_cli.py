@@ -28,7 +28,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from talktype import profiles, usage
+from talktype import completion, profiles, usage
 from talktype import language as languages
 
 SERVICE = "talktype"
@@ -410,10 +410,19 @@ def parser() -> argparse.ArgumentParser:
         action="store_true",
         help="switch without restarting the service",
     )
+    completion.add_arguments(p)
     return p
 
 
 def main(argv=None, run=subprocess.run) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    # The shells' Tab (#267): candidates only, before anything can complain.
+    answered = completion.hidden(argv)
+    if answered is not None:
+        return answered
+    wanted = completion.requested(argv)
+    if wanted is not None:
+        return completion.run(wanted)
     p = parser()
     args = p.parse_args(argv)
     words = args.words

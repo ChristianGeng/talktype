@@ -27,7 +27,12 @@ def dry_run(tmp_path, path, *args, **env):
 
 
 def commands(result):
-    return [line[2:] for line in result.stdout.splitlines() if line.startswith("+ ")]
+    """The dry run's commands, but the completion step (#267), tested alone."""
+    return [
+        line[2:]
+        for line in result.stdout.splitlines()
+        if line.startswith("+ ") and "--install-completions" not in line
+    ]
 
 
 UV_STUB = """#!/bin/sh
@@ -61,6 +66,14 @@ def fake_uv(tmp_path):
 def old_uv(tmp_path):
     """A uv before 0.6.17, without --managed-python."""
     return uv_stub(tmp_path, "--python-preference <PYTHON_PREFERENCE>")
+
+
+def test_installs_the_bash_completion_after_talktype(tmp_path, fake_uv):
+    result = dry_run(tmp_path, fake_uv, TALKTYPE_DISTRO="ubuntu")
+    assert result.returncode == 0, result.stderr
+    lines = [x for x in result.stdout.splitlines() if x.startswith("+ ")]
+    assert lines[-1] == "+ talktype-profile --install-completions"
+    assert "uv tool install" in lines[-2]
 
 
 def test_syntax():

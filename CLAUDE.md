@@ -226,6 +226,20 @@ loads neither pynput, sounddevice nor X11
   `usage` (with `balance` and `apikey`) and `language`, but no app,
   pynput or sounddevice (`tests/test_package_imports.py`),
   so it runs beside a running TalkType; the instance lock is the app's.
+- **`talktype/cli.py`** and **`talktype/completion.py`** — [shell
+  completion](README.md#shell-completion) (#267). `cli.build_parser(file_config,
+  api_default)` is the `talktype` parser, moved out of `parse_args()` in
+  `talktype/app.py` so the options can be read without pynput, sounddevice
+  or an X display. `completion` has the candidates (`complete`; `candidates`
+  never raises and prints nothing but candidates; profile names come from
+  `profile_cli.available`, one path step at a time, a folder as `api/`),
+  the bash scripts (`script`, one function per command calling
+  `talktype-profile --complete --command NAME -- WORDS…`, which
+  `completion.hidden` answers before argparse in `profile_cli.main`; no
+  names in the script) and `install` (`--install-completions [DIR]`,
+  `--completion bash`, in `talktype-profile` and `talktype`; `install.sh`
+  calls the first, which needs no display). `tests/test_completion.py`;
+  both modules are in `tests/test_package_imports.py`.
 - **`talktype/providers.py`** — [providers defined once](README.md#providers-defined-once)
   (#130): `check` validates the `providers:` section (name without padding →
   `KEYS`, text values, an `api_url` and exactly one key source) and

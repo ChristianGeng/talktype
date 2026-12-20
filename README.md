@@ -601,6 +601,30 @@ talktype --stream
 Every option can also be set in the config file; command-line flags win.
 `talktype --help` lists them all.
 
+### Shell completion
+
+Bash completes `talktype`, `talktype-profile` and `talktype-usage`: the
+options (with their choices, such as `--record-mode` or `--stream-engine`),
+`--profile` with the profile names, and for `talktype-profile` its commands,
+the profile names (`talktype-profile use api/<Tab>`; a folder is offered
+as `api/`, without a trailing space) and the codes after `language`.
+
+```bash
+talktype-profile --install-completions     # or: talktype --install-completions
+```
+
+writes one script per command into
+`${XDG_DATA_HOME:-~/.local/share}/bash-completion/completions/` (or the
+directory you give), where bash-completion loads it on the first Tab after
+the next shell starts. `install.sh` does this too. `--completion bash`
+prints the scripts instead.
+
+The scripts hold no names: each Tab asks `talktype-profile --complete`, so
+new profiles and updates show at once and nothing needs installing again.
+Without bash-completion, `source` the script. In zsh, load it through
+bashcompinit: `autoload -U +X bashcompinit && bashcompinit`, then `source`
+the script.
+
 ### Configuration file
 
 `~/.config/talktype/config.yaml`, with every key and its default. Keys whose

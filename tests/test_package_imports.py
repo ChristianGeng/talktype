@@ -42,6 +42,9 @@ ENGINE = (
     "talktype.language",
     # usage.load_config resolves providers for them too (#130).
     "talktype.providers",
+    # Shell completion reads the `talktype` options without the app (#267).
+    "talktype.cli",
+    "talktype.completion",
 )
 
 
