@@ -18,7 +18,6 @@ an estimate, and asks the providers that tell it for the balance:
     talktype-usage --no-balance  no network
     talktype-usage --refresh     ask even where a cached balance is young
     talktype-usage --json        the same as JSON (indented on a terminal)
-    talktype-usage --yaml        the same as YAML
     talktype-usage --by-profile  minutes and cost per profile, not per provider
 
 Balances (balance.py) need keys of their own, in the config's `usage:`
@@ -907,14 +906,8 @@ def stdout_is_terminal() -> bool:
 def add_format_options(
     p: argparse.ArgumentParser, json_help: str = "print JSON"
 ) -> None:
-    """`--json` (`--pretty` / `--compact`) and `--yaml`, shared by the commands."""
-    kind = p.add_mutually_exclusive_group()
-    kind.add_argument("--json", action="store_true", help=json_help)
-    kind.add_argument(
-        "--yaml",
-        action="store_true",
-        help="the same data as YAML (for reading in a terminal)",
-    )
+    """`--json` (`--pretty` / `--compact`), shared by the commands."""
+    p.add_argument("--json", action="store_true", help=json_help)
     layout = p.add_mutually_exclusive_group()
     layout.add_argument(
         "--pretty",
@@ -929,17 +922,13 @@ def add_format_options(
 
 
 def formatter(p: argparse.ArgumentParser, args) -> Callable[[object], str] | None:
-    """The function turning the data into text for `--json` / `--yaml`, else None.
+    """The function turning the data into text for `--json`, else None.
 
     JSON is indented on a terminal and one compact line otherwise, unless
     `--pretty` / `--compact` say which; so what Emacs and scripts read through
     a pipe never changes."""
     if (args.pretty or args.compact) and not args.json:
         p.error("--pretty and --compact go with --json")
-    if args.yaml:
-        return lambda data: yaml.safe_dump(
-            data, sort_keys=False, allow_unicode=True
-        ).rstrip("\n")
     if not args.json:
         return None
     pretty = args.pretty or (not args.compact and stdout_is_terminal())

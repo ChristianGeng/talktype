@@ -8,7 +8,6 @@ user service if it is running, so the new profile applies.
 
     talktype-profile                 list the profiles, mark the active one
     talktype-profile --json          the same as JSON (for Emacs, scripts)
-    talktype-profile --yaml          the same as YAML
     talktype-profile use NAME        switch to profiles/NAME.yaml
     talktype-profile NAME            the same
     talktype-profile none            remove the link: config.yaml alone
@@ -234,7 +233,7 @@ def language_command(
 ) -> int:
     """`language` (show it) or `language CODE` (set it, then restart).
 
-    `as_json`: print the data through `dump` (JSON unless given, or YAML)."""
+    `as_json`: print the data through `dump` (JSON unless given)."""
     dump = dump or json.dumps
     if len(words) == 1:
         info = language_info(directory)
