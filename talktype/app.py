@@ -42,7 +42,11 @@ import numpy as np
 import pyperclip
 import requests
 import sounddevice as sd
-from pynput import keyboard
+try:
+    from pynput import keyboard
+except ImportError as _keyboard_error:  # no X display: Wayland without XWayland (#274)
+    keyboard = None
+    KEYBOARD_ERROR = str(_keyboard_error).splitlines()[0] if str(_keyboard_error) else "no keyboard"
 from scipy.io import wavfile
 import yaml
 
@@ -50,6 +54,7 @@ from talktype import apikey
 from talktype import apiprompt
 from talktype import autostop
 from talktype import capabilities
+from talktype import control
 from talktype import credit
 from talktype import deepgram
 from talktype import elevenlabs
@@ -114,6 +119,13 @@ state_lock = threading.Lock()
 audio_chunks: list[np.ndarray] = []
 stream: sd.InputStream | None = None
 target_window = None
+# A recording the control socket started for Emacs (#274): the route is
+# "emacs" with the server in emacs_socket_used, and no window is looked at
+# (no xdotool, no xprop: that is what Wayland lacks). Cleared when the
+# dictation ends, so the other keys go by the window again.
+control_emacs = False
+# (start, stop) of the record key's handlers, which the control socket drives.
+recording_actions = None
 # xdotool getactivewindow got no answer when target_window was taken: the
 # window is unknown, not merely unnamed (no EWMH), so nothing goes there
 # by keys or Ctrl+V (#117). Set with target_window by take_target().
@@ -2015,8 +2027,11 @@ def audio_callback(indata, frames, time_info, status):
 
 def start_recording():
     """Start recording from microphone."""
-    global stream, audio_chunks, target_window, session, recording_guard, recording_meter
-    take_target()
+    global stream, audio_chunks, target_window, target_lost, session, recording_guard, recording_meter
+    if control_emacs:
+        target_window, target_lost = None, False
+    else:
+        take_target()
     last_dictation.begin()
     audio_chunks = []
     recording_guard = recording_meter = None
@@ -3222,6 +3237,10 @@ def write_text(text: str) -> str:
     Any other window gets paste_text(): "paste". The log names the
     window's WM_CLASS. XTimeout raises, as in paste_text().
     """
+    if control_emacs:
+        # Started from Emacs through the control socket (#274): no window.
+        print(f"[paste] {len(text)} chars by {route_label('emacs')} into the control socket's Emacs", flush=True)
+        return write_into_emacs(text, "emacs")
     check_target()
     if window_is_kitty(target_window) and focus_left(target_window):
         # emacs_route() reads the focused kitty pane: the recording's
@@ -3233,6 +3252,12 @@ def write_text(text: str) -> str:
     if route == "paste":
         paste_text(text)
         return route
+    return write_into_emacs(text, route)
+
+
+def write_into_emacs(text: str, route: str) -> str:
+    """text into the Emacs server found (emacs_socket_used) as one dictation;
+    EmacsNotWritten if Emacs refuses it."""
     if not emacs_begin():
         raise EmacsNotWritten(
             "Emacs refused talktype-begin (read-only buffer, minibuffer, or talktype.el "
@@ -4071,6 +4096,9 @@ def route_for(mode: str) -> str:
     """choose_route() for a stream_output mode. XTimeout raises, and
     EmacsNotWritten where only keys or Ctrl+V into an Emacs were left."""
     global emacs_socket_used, emacs_frame
+    if control_emacs:
+        # The control socket's start chose the server (#274); no window to ask.
+        return "emacs"
     if mode in ("type", "paste"):
         check_target()
         return mode
@@ -6047,7 +6075,7 @@ def transcribe_and_paste(
     With a streaming session, part of the text is already on screen; only the
     words after it are pasted.
     """
-    global state
+    global state, control_emacs
     try:
         if isinstance(live, (NemotronSession, RealtimeSession)):
             # Kept for the retry key until Nemotron has transcribed it, as
@@ -6258,6 +6286,7 @@ def transcribe_and_paste(
                 live.restore_clipboard()
         with state_lock:
             state = State.IDLE
+            control_emacs = False
         # Reset to ready after a moment
         time.sleep(READY_PAUSE_S)
         set_terminal_title("TalkType - Ready")
@@ -6397,11 +6426,13 @@ def create_hotkey_handler(hotkey, record_key: RecordKey):
     """
     ended = None  # set once the current recording has stopped
 
-    def start():
-        """Start recording and its watchdog; state_lock held."""
-        global state
+    def start(emacs=False):
+        """Start recording and its watchdog; state_lock held. emacs: the
+        control socket's start for Emacs (#274), which looks at no window."""
+        global state, control_emacs
         nonlocal ended
         state = State.RECORDING
+        control_emacs = emacs
         start_recording()
         ended = this = threading.Event()
         guard = recording_guard
@@ -6472,6 +6503,8 @@ def create_hotkey_handler(hotkey, record_key: RecordKey):
             if record_key.release(hotkey_clock(), state == State.RECORDING) == "stop":
                 stop()
 
+    global recording_actions
+    recording_actions = (start, stop)
     return on_press, on_release
 
 
@@ -6910,6 +6943,123 @@ def create_listener_handlers(hotkey, recovery_key, retry_key, undo_key):
     return on_press, on_release
 
 
+# === The control socket (#274) ===
+RECORD_KEY_UNAVAILABLE = (
+    "record key unavailable; use talktype-dictate in Emacs or talktype-ctl"
+)
+STATE_NAMES = {State.IDLE: "idle", State.RECORDING: "recording", State.TRANSCRIBING: "transcribing"}
+
+
+def control_emacs_server(name: str | None) -> str | None:
+    """The Emacs server a control start asks for, as emacsclient's -s takes
+    it. name is compared with the servers TalkType finds itself
+    (emacs_candidates(), the config's emacs_socket alone if set), never run
+    or opened; None takes the first that answers. ValueError, with a reason
+    for the echo area, if there is none."""
+    if name is None:
+        found, socket, tried = emacs_server(lambda pid, socket: True)
+        if not found:
+            raise ValueError("no Emacs server found (tried " + ", ".join(tried) + ")")
+        return socket
+    dirs = emacs_socket_dirs()
+    wanted = emacssocket.resolve(name, dirs)
+    for candidate in emacs_candidates():
+        if emacssocket.resolve(candidate, dirs) == wanted:
+            if emacs_server_pid(candidate) is None:
+                raise ValueError(f"the Emacs server {emacssocket.name(candidate)} does not answer")
+            return candidate
+    raise ValueError(
+        "not an Emacs server TalkType knows; set emacs_socket in config.yaml"
+    )
+
+
+def control_command(request: dict) -> dict:
+    """Answer one control request (control.Server's handler, on its own
+    thread): start, stop, toggle or status, with the record key's rules.
+
+    A start with emacs fixes the route to that Emacs server; nothing asks
+    X for a window. Refused while a recording or its transcription runs.
+    """
+    global state, emacs_socket_used, emacs_frame, control_emacs
+    cmd = request["cmd"]
+    if cmd == "status":
+        return {"ok": True, "state": STATE_NAMES.get(state, "idle")}
+    if recording_actions is None:
+        return {"ok": False, "error": "not ready yet"}
+    if cmd == "toggle":
+        cmd = "stop" if state == State.RECORDING else "start"
+    if cmd == "stop":
+        with state_lock:
+            if state != State.RECORDING:
+                return {"ok": False, "error": f"not recording ({STATE_NAMES.get(state)})"}
+            recording_actions[1]()
+        return {"ok": True, "state": "transcribing"}
+    # start. The server is looked up before the lock: emacsclient may take
+    # its time, and the key must not wait for it.
+    emacs = bool(request.get("emacs"))
+    server = None
+    if emacs:
+        try:
+            server = control_emacs_server(request.get("emacs_socket"))
+        except ValueError as error:
+            return {"ok": False, "error": str(error)}
+    with state_lock:
+        if state != State.IDLE:
+            return {"ok": False, "error": f"busy ({STATE_NAMES.get(state)})"}
+        refused = credit_refusal()
+        if refused:
+            beep_error()
+            show_status("❌ CREDIT", refused)
+            return {"ok": False, "error": f"credit: {refused}"}
+        if emacs:
+            emacs_socket_used, emacs_frame = server, None
+        try:
+            recording_actions[0](emacs)
+        except Exception as error:
+            # The microphone or the engine failed: the key would leave the
+            # same state; here the caller is told and the next start works.
+            state = State.IDLE
+            control_emacs = False
+            return {"ok": False, "error": f"cannot start recording: {type(error).__name__}"}
+    return {"ok": True, "state": "recording", "route": "emacs" if emacs else "auto"}
+
+
+def start_control_server():
+    """Listen on the control socket; None, with a line saying why, if it
+    can't (no runtime directory, another TalkType's socket)."""
+    path = control.socket_path()
+    if path is None:
+        print("Control socket: off (no $XDG_RUNTIME_DIR)")
+        return None
+    try:
+        server = control.Server(path, control_command)
+    except control.ControlError as error:
+        print(f"Control socket: off ({error})")
+        return None
+    atexit.register(server.close)
+    return server
+
+
+def run_key_listener(on_press, on_release) -> str | None:
+    """Listen for the keys until the listener ends. None when it did, else
+    why the record key can't be grabbed (no X, a listener that failed)."""
+    if keyboard is None:
+        return KEYBOARD_ERROR
+    try:
+        with keyboard.Listener(on_press=on_press, on_release=on_release) as listener:
+            listener.join()
+    except Exception as error:
+        return f"{type(error).__name__}: {error}"
+    return None
+
+
+def wait_for_control():
+    """Without a record key the control socket is all there is: wait for it
+    (Ctrl+C ends, as with the listener)."""
+    while True:
+        time.sleep(3600)
+
+
 def resolve_engines(failed: dict[str, str] | None = None) -> str | None:
     """Run on installed engines, falling back from ones whose extra is missing.
 
@@ -7180,21 +7330,33 @@ def main():
     check_dependencies()
     load_whisper_model()
 
-    hotkey = get_hotkey(config.hotkey)
-    recovery_key = get_hotkey(config.recovery_hotkey)
-    retry_key = get_hotkey(config.retry_hotkey)
-    undo_key = get_hotkey(config.undo_hotkey)
+    if keyboard is None:
+        # No X display to grab keys on (Wayland, #274): the record key is
+        # off, Emacs and talktype-ctl start dictations through the socket.
+        print(f"Warning: {RECORD_KEY_UNAVAILABLE} ({KEYBOARD_ERROR})")
+        combined_handler = combined_release = None
+        create_hotkey_handler(None, RecordKey(config.record_mode, config.hold_ms / 1000))
+    else:
+        hotkey = get_hotkey(config.hotkey)
+        recovery_key = get_hotkey(config.recovery_hotkey)
+        retry_key = get_hotkey(config.retry_hotkey)
+        undo_key = get_hotkey(config.undo_hotkey)
+        combined_handler, combined_release = create_listener_handlers(
+            hotkey, recovery_key, retry_key, undo_key
+        )
+    control_server = start_control_server()
+    if keyboard is None and control_server is None:
+        sys.exit("No record key and no control socket: nothing can start a dictation.")
     set_terminal_title("TalkType - Ready")
 
     if config.minimal:
         show_status("● READY", record_prompt(config))
     else:
-        print(f"\n{ready_message(config)}")
+        if keyboard is None:
+            print("\nReady: start a dictation with talktype-dictate in Emacs or talktype-ctl toggle.")
+        else:
+            print(f"\n{ready_message(config)}")
         print("Press Ctrl+C to exit.\n")
-
-    combined_handler, combined_release = create_listener_handlers(
-        hotkey, recovery_key, retry_key, undo_key
-    )
 
     # Use signal handler for clean Ctrl+C exit
     import signal
@@ -7203,8 +7365,13 @@ def main():
         sys.exit(0)
     signal.signal(signal.SIGINT, signal_handler)
 
-    with keyboard.Listener(on_press=combined_handler, on_release=combined_release) as listener:
-        listener.join()
+    problem = run_key_listener(combined_handler, combined_release)
+    if problem is not None:
+        if control_server is None:
+            sys.exit(f"Record key failed: {problem}")
+        if keyboard is not None:
+            print(f"Warning: {RECORD_KEY_UNAVAILABLE} ({problem})", flush=True)
+        wait_for_control()
 
 
 if __name__ == "__main__":

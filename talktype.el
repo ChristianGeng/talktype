@@ -1087,6 +1087,96 @@ area."
        (user-error "TalkType: can't run %s: %s"
                    talktype-command (error-message-string e))))))
 
+;;; Dictating from Emacs (#274)
+
+(defcustom talktype-ctl-command "talktype-ctl"
+  "The command `talktype-dictate' runs to reach the TalkType daemon.
+It is run as `COMMAND toggle --emacs SOCKET' and `COMMAND stop'."
+  :type 'string
+  :group 'talktype)
+
+(defun talktype--server-socket ()
+  "The socket file of this Emacs's server, or nil if it has none.
+A server on TCP has no socket file to give."
+  (require 'server)
+  (when (and (fboundp 'server-running-p) (server-running-p)
+             (boundp 'server-use-tcp) (not server-use-tcp)
+             (boundp 'server-name) (boundp 'server-socket-dir))
+    (expand-file-name server-name server-socket-dir)))
+
+(defun talktype--ctl-sentinel (process _event)
+  "Say in the echo area what `talktype-ctl' PROCESS answered."
+  (when (memq (process-status process) '(exit signal))
+    (let* ((out (process-buffer process))
+           (err (process-get process 'talktype-stderr))
+           (status (process-exit-status process))
+           (answer (and (buffer-live-p out)
+                        (with-current-buffer out (string-trim (buffer-string)))))
+           (problem (and (buffer-live-p err)
+                         (with-current-buffer err (string-trim (buffer-string)))))
+           (json (and answer (not (string-empty-p answer))
+                      (ignore-errors
+                        (json-parse-string answer :object-type 'alist)))))
+      (when (buffer-live-p out) (kill-buffer out))
+      (when (buffer-live-p err) (kill-buffer err))
+      (cond
+       ((and (eq (process-status process) 'exit) (eql status 0))
+        (let ((state (cdr (assq 'state json))))
+          (message "TalkType: %s"
+                   (if (equal state "recording") "recording..." (or state "ok")))))
+       (t
+        (message "TalkType: %s"
+                 (or (and json (cdr (assq 'error json)))
+                     (talktype--file-message problem)
+                     (format "%s exited with %s" talktype-ctl-command status))))))))
+
+(defun talktype--ctl (&rest args)
+  "Run `talktype-ctl-command' with ARGS in the background.
+Its answer or its error is shown in the echo area; a command that can't
+run is a `user-error'."
+  (let ((out (generate-new-buffer " *talktype-ctl*"))
+        (err (generate-new-buffer " *talktype-ctl-errors*")))
+    (condition-case e
+        (let ((process (make-process :name "talktype-ctl"
+                                     :buffer out
+                                     :stderr err
+                                     :command (cons talktype-ctl-command args)
+                                     :connection-type 'pipe
+                                     :coding 'utf-8
+                                     :noquery t
+                                     :sentinel #'talktype--ctl-sentinel)))
+          (when process (process-put process 'talktype-stderr err))
+          process)
+      (error
+       (kill-buffer out)
+       (kill-buffer err)
+       (user-error "TalkType: can't run %s: %s"
+                   talktype-ctl-command (error-message-string e))))))
+
+;;;###autoload
+(defun talktype-dictate ()
+  "Start dictating into Emacs, or stop the dictation that is running.
+Asks the TalkType daemon (`talktype-ctl-command'), which records and
+writes the words back through this Emacs's server: it needs no global
+key and no window lookup, so it works on Wayland.  The server must
+run (`server-start').  No key is bound; for example:
+
+  (global-set-key (kbd \"C-c d\") #\\='talktype-dictate)
+
+A daemon that is not running, or a busy one, is said in the echo area."
+  (interactive)
+  (let ((socket (talktype--server-socket)))
+    (unless socket
+      (user-error
+       "TalkType: Emacs has no socket server to write back to; run M-x server-start"))
+    (talktype--ctl "toggle" "--emacs" socket)))
+
+;;;###autoload
+(defun talktype-dictate-stop ()
+  "Stop the dictation `talktype-dictate' started."
+  (interactive)
+  (talktype--ctl "stop"))
+
 ;;; Status in the mode line (#183)
 
 (defvar talktype-mode)                  ; the minor mode below

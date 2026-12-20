@@ -158,7 +158,7 @@ emacs --batch -Q -L . -l tests/talktype-test.el -f ert-run-tests-batch-and-exit
   `talktype/`, as
   `apikey.py`, `engines.py`, `capabilities.py`, `credit.py`, `comparison.py`, `balance.py`, `usage.py`, `profiles.py`, `profile_cli.py`, `providers.py`, `language.py`, `streaming.py`, `numerals.py`,
   `replacements.py`, `interim.py`, `hotkey.py`, `autostop.py`, `undo.py`, `realtime.py`, `mistral_realtime.py`, `deepgram.py`, `elevenlabs.py`, `gemini.py`, `speechmatics.py`, `soniox.py`, `gladia.py`, `emacssocket.py`, `emacstext.py`,
-  `modifiers.py` and `wizard_config.py` do.
+  `modifiers.py`, `control.py` and `wizard_config.py` do.
 - `requirements.txt` is the older all-in-one list: the core dependencies
   from `[project] dependencies` (platform markers included) plus the
   `local`, `realtime` and `server` extras, unconditionally. When a dependency changes
@@ -234,6 +234,28 @@ loads neither pynput, sounddevice nor X11
   (`usage.KINDS`). Text on stdout alone, everything else on stderr.
   `talktype-transcribe-file` in `talktype.el` runs `talktype-command --file`
   asynchronously (ERT tests with script commands).
+- **`talktype/control.py`** — the control socket and `talktype-ctl`
+  (#274, README's [Wayland](README.md#wayland-dictating-into-emacs-from-emacs)):
+  `Server` (`talktype.sock` in `$XDG_RUNTIME_DIR`, 0600, one JSON line per
+  connection, `validate` accepts only `cmd` / `emacs` / `emacs_socket`, a
+  peer of another user refused through `peer_uid`, a live socket never
+  taken over), `check_socket` / `send` (the client refuses a socket not the
+  user's or open to others) and `main`. No app, pynput or sounddevice
+  imports (`tests/test_package_imports.py`). In `talktype/app.py`,
+  `control_command` answers: `start` with `emacs` sets the global
+  `control_emacs` (and `emacs_socket_used`, checked by
+  `control_emacs_server` against `emacs_candidates()`, never opened or
+  run), so `start_recording` takes no window (`take_target` is not called),
+  `route_for` returns "emacs" and `write_text` goes to
+  `write_into_emacs`, with no xdotool, xprop or xclip call
+  (`tests/test_control_session.py` makes them fail); `transcribe_and_paste`
+  clears it with the state. It drives `start` / `stop` of
+  `create_hotkey_handler` (`recording_actions`) under `state_lock`, so a
+  second start is refused. Without a grabbable key (`keyboard is None`
+  when pynput can't import, or `run_key_listener` returning a reason)
+  `main` prints `RECORD_KEY_UNAVAILABLE` and waits for the socket.
+  `talktype-dictate` / `talktype-dictate-stop` in `talktype.el` run
+  `talktype-ctl` asynchronously with the server's socket file.
 - **`talktype/profile_cli.py`** — the `talktype-profile` command
   (`talktype.profile_cli:main`, behaviour in the README's
   [Profiles](README.md#profiles)): `selectable` names (`/` for folders

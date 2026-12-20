@@ -44,6 +44,8 @@ ENGINE = (
     "talktype.providers",
     # talktype --file runs without the app (#263).
     "talktype.cli",
+    # talktype-ctl runs beside a running TalkType (#274).
+    "talktype.control",
     "talktype.transcribe_file",
 )
 

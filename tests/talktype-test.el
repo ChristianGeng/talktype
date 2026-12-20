@@ -3174,3 +3174,72 @@ Return (BUFFER-TEXT MESSAGES ARGS), once the process has ended."
                  (lambda () (setq buffer-read-only t)))))
     (should (equal (nth 0 result) "before  after"))
     (should (string-match-p "can't insert" (car (last (nth 1 result)))))))
+
+;; Dictating from Emacs (#274)
+
+(defun talktype-test--dictate-with-script (script fn)
+  "Call FN with a script SCRIPT as `talktype-ctl-command' and a fake server.
+Return (MESSAGES ARGS), ARGS being the script's command line."
+  (let* ((command (make-temp-file "talktype-ctl-" nil ".sh" script))
+         (log (make-temp-file "talktype-ctl-log-"))
+         (talktype-ctl-command command)
+         (process-environment (cons (concat "TT_LOG=" log) process-environment))
+         (messages nil)
+         process)
+    (unwind-protect
+        (progn
+          (set-file-modes command #o700)
+          (cl-letf* ((make (symbol-function 'make-process))
+                     ((symbol-function 'make-process)
+                      (lambda (&rest args) (setq process (apply make args))))
+                     ((symbol-function 'talktype--server-socket)
+                      (lambda () "/run/user/1000/emacs/server"))
+                     ((symbol-function 'message)
+                      (lambda (format-string &rest args)
+                        (push (apply #'format format-string args) messages))))
+            (funcall fn)
+            (while (process-live-p process)
+              (accept-process-output process 0.1))
+            (accept-process-output nil 0.1))
+          (list (nreverse messages)
+                (with-temp-buffer (insert-file-contents log)
+                                  (split-string (string-trim (buffer-string)) " "))))
+      (delete-file command)
+      (delete-file log))))
+
+(ert-deftest talktype-test-dictate-toggles-with-the-servers-socket ()
+  (let ((result (talktype-test--dictate-with-script
+                 "#!/bin/sh\necho \"$@\" > \"$TT_LOG\"\necho '{\"ok\": true, \"state\": \"recording\"}'\n"
+                 #'talktype-dictate)))
+    (should (equal (nth 1 result)
+                   '("toggle" "--emacs" "/run/user/1000/emacs/server")))
+    (should (equal (nth 0 result) '("TalkType: recording...")))))
+
+(ert-deftest talktype-test-dictate-stop-sends-stop ()
+  (let ((result (talktype-test--dictate-with-script
+                 "#!/bin/sh\necho \"$@\" > \"$TT_LOG\"\necho '{\"ok\": true, \"state\": \"transcribing\"}'\n"
+                 #'talktype-dictate-stop)))
+    (should (equal (nth 1 result) '("stop")))
+    (should (equal (nth 0 result) '("TalkType: transcribing")))))
+
+(ert-deftest talktype-test-dictate-shows-the-daemons-refusal ()
+  (let ((result (talktype-test--dictate-with-script
+                 "#!/bin/sh\necho \"$@\" > \"$TT_LOG\"\necho '{\"ok\": false, \"error\": \"busy (transcribing)\"}'\nexit 1\n"
+                 #'talktype-dictate)))
+    (should (equal (nth 0 result) '("TalkType: busy (transcribing)")))))
+
+(ert-deftest talktype-test-dictate-says-when-the-daemon-is-not-running ()
+  (let ((result (talktype-test--dictate-with-script
+                 "#!/bin/sh\necho \"$@\" > \"$TT_LOG\"\necho 'talktype-ctl: TalkType is not running (no control socket)' >&2\nexit 1\n"
+                 #'talktype-dictate)))
+    (should (string-match-p "not running" (car (nth 0 result))))))
+
+(ert-deftest talktype-test-dictate-needs-a-socket-server ()
+  (cl-letf (((symbol-function 'talktype--server-socket) (lambda () nil)))
+    (should-error (talktype-dictate) :type 'user-error)))
+
+(ert-deftest talktype-test-dictate-missing-command-is-a-user-error ()
+  (let ((talktype-ctl-command "/nonexistent/talktype-ctl"))
+    (cl-letf (((symbol-function 'talktype--server-socket)
+               (lambda () "/run/user/1000/emacs/server")))
+      (should-error (talktype-dictate) :type 'user-error))))

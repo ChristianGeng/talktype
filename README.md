@@ -3020,6 +3020,55 @@ included. TalkType returns to the window you recorded in, but not to a
 kitty tab or split within it: switch tabs or splits while it transcribes,
 and the text goes to the one that has focus, as before.
 
+### Wayland: dictating into Emacs from Emacs
+
+On Wayland TalkType can't grab a global record key, type into other
+windows or ask which window has focus (there is no `xprop`). Dictating
+**into Emacs** needs none of that if Emacs starts it: Emacs sees its own
+keys, the daemon records as usual, and the words come back through
+`emacsclient`.
+
+- **What works:** `M-x talktype-dictate` (toggle: starts, and stops the
+  dictation that runs) and `talktype-dictate-stop`, with the Emacs server
+  running (`M-x server-start`). No key is bound by default; for example
+  `(global-set-key (kbd "C-c d") #'talktype-dictate)`. Streaming, the live
+  tail, the final pass, the re-paste, retry and undo keys, the credit
+  fallback and the `● REC` indicator behave as with the record key. The
+  daemon writes into the Emacs that asked, found through its server
+  socket; no window is looked at, and no `xdotool`, `xprop` or `xclip`
+  call is made.
+- **What doesn't yet:** other windows. `talktype-ctl toggle` without
+  `--emacs` behaves like the record key (it looks at the focused window
+  with X tools), so it is no use on Wayland yet; writing into other
+  windows there is later work.
+- **No record key:** where pynput can't connect (no X display) or its
+  listener fails, TalkType doesn't exit: it says `record key unavailable;
+  use talktype-dictate in Emacs or talktype-ctl` and waits for the control
+  socket. The hotkey path on X11 is unchanged.
+
+The daemon listens on `talktype.sock` in `$XDG_RUNTIME_DIR` (mode 0600,
+next to the instance lock) for one JSON line per connection: `start`,
+`stop`, `toggle` or `status`, answered by one JSON line. Only these exist:
+no text and no paths are accepted, and the server socket named by `start`
+must be one TalkType finds itself (the rules of
+[Emacs](#emacs): `emacs_socket`, `EMACS_SOCKET_NAME`, the socket
+directories). A start while another dictation records or transcribes is
+refused. A peer of another user is refused by the daemon, and the client
+refuses a socket that isn't yours or is open to others.
+
+`talktype-ctl` is the command line to it, for scripts and GNOME custom
+shortcuts; it imports neither pynput nor sounddevice and runs without X:
+
+```bash
+talktype-ctl toggle --emacs        # into the Emacs server found
+talktype-ctl start --emacs /run/user/1000/emacs/server
+talktype-ctl stop
+talktype-ctl status                # {"ok": true, "state": "idle"}
+```
+
+It prints the answer as JSON and exits 1 if TalkType isn't running or
+refuses. `talktype-ctl-command` in Emacs names the command.
+
 ## OpenAI-Compatible APIs
 
 TalkType supports any OpenAI-compatible transcription API:
@@ -3436,6 +3485,10 @@ ends can still be replaced by the clipboard from before it.)
 
 ### Linux: Hotkey not working
 pynput requires X11. If using Wayland, either:
+- Dictate into Emacs from Emacs with `M-x talktype-dictate` (or
+  `talktype-ctl`), which needs no key grab: see
+  [Wayland](#wayland-dictating-into-emacs-from-emacs). Without an X
+  display TalkType starts anyway and says `record key unavailable`.
 - Switch to an X11 session
 - Run with `GDK_BACKEND=x11` environment variable
 
