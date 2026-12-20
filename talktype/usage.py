@@ -46,7 +46,7 @@ from talktype import language as languages
 from talktype import providers as provider_settings
 
 FILE_NAME = "usage.jsonl"
-KINDS = ("stream", "final", "retry")
+KINDS = ("stream", "final", "retry", "file")
 SECTION = "usage"
 DAYS = 7
 # Balance queries at start: a short wait, in a thread of its own.

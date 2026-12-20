@@ -63,7 +63,7 @@ def test_every_package_directory_is_listed():
 
 def test_the_commands_run_the_app_the_profile_switch_and_the_usage():
     assert config()["project"]["scripts"] == {
-        "talktype": "talktype.app:main",
+        "talktype": "talktype.cli:console",
         "talktype-profile": "talktype.profile_cli:main",
         "talktype-usage": "talktype.usage:main",
     }

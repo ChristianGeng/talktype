@@ -1062,7 +1062,24 @@ Examples:
         action="store_true",
         help="Print the name of the next key pressed, for hotkeys.record, and exit"
     )
+    # Run by talktype.cli without this module (no pynput, no sounddevice): they
+    # are here for --help and for a command line that reaches the app anyway (#263).
+    parser.add_argument(
+        "--file", metavar="PATH",
+        help="Transcribe this audio or video file with the final engine, print the text "
+             "and exit; needs no display or microphone and runs beside the service"
+    )
+    parser.add_argument(
+        "--output", "-o", metavar="FILE",
+        help="With --file: write the text to FILE instead of stdout"
+    )
     args = parser.parse_args()
+    # talktype.cli runs --file before this module loads; one that gets here
+    # (an option it did not recognise) must not start a dictation (#263).
+    if args.output and not args.file:
+        parser.error("--output needs --file")
+    if args.file:
+        parser.error("--file was not recognised by the command's entry point; write it as --file PATH")
     if args.which_key:
         return args
     # YAML values bypass argparse's choices; `stream_engine:` left empty is the default.
@@ -7096,6 +7113,12 @@ def warn_engines(warning: str | None):
 
 def main():
     global config, history, replacer, numbers, api_key
+
+    # Also before the lock: talktype.cli runs it without this module, this is
+    # for `python -m talktype.app` and an old entry point (#263).
+    from talktype import cli
+    if cli.wants_file(sys.argv[1:]):
+        sys.exit(cli.main())
 
     # Before the instance lock, so it also works while TalkType is running.
     if "--which-key" in sys.argv[1:] and parse_args().which_key:
