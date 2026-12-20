@@ -585,6 +585,22 @@ loads neither pynput, sounddevice nor X11
   `prompt_line()` is the `Prompt:` start-up line (lengths, never the
   text). `capabilities.Capability.takes_prompt` marks the engines that
   get it (the `text.prompt` column); `tests/test_prompt.py`.
+- **`talktype/cli.py`** and **`talktype/manpage.py`** — the man pages
+  (#266, README's [Help and man pages](README.md#help-and-man-pages)).
+  `cli.build_parser(file_config)` is `talktype`'s whole argparse parser
+  (moved out of `parse_args()` in `talktype/app.py`, which calls it), free
+  of pynput, sounddevice and X. `manpage.render(name)` writes roff for
+  `talktype`, `talktype-profile` and `talktype-usage` from the parsers
+  (`cli.build_parser({})`, `profile_cli.parser()`, `usage.parser()`): every
+  option comes from `parser._actions`, never a hand-written list; only
+  NAME, FILES, ENVIRONMENT and SEE ALSO prose is in the module. A new
+  console script gets an entry in `PAGES`, `SHORT`, `INTRO`, `FILES`,
+  `ENVIRONMENT`. `install` writes `NAME.1` into `default_dir()`
+  (`${XDG_DATA_HOME:-~/.local/share}/man/man1`). `main()` in the app
+  answers `--help`, `--version`, `--which-key`, `--man [PAGE]` and
+  `--install-man [DIR]` (`asks_for_information`) **before** the instance
+  lock, so they work beside a running TalkType; `install.sh` runs
+  `talktype --install-man` last. `tests/test_manpage.py`.
 - **`talktype/keynames.py`** — key names as `get_hotkey` accepts them
   (`hotkey_name`, X keysym names such as `XF86Tools`) and their labels;
   shared by `talktype/app.py` and `setup_wizard.py`, so the wizard can name a

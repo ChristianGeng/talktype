@@ -184,6 +184,11 @@ else
         uv tool install --force --python "$python" "$spec"
 fi
 
+# `man talktype`: uv tool install ships no man pages, so TalkType writes them
+# into ~/.local/share/man (#266). Not worth failing the install for.
+run talktype --install-man \
+    || echo "Could not write the man pages; run 'talktype --install-man' later."
+
 echo ""
 echo "Installation complete!"
 echo ""

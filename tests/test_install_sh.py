@@ -26,8 +26,24 @@ def dry_run(tmp_path, path, *args, **env):
     )
 
 
+MAN_COMMAND = "talktype --install-man"
+
+
 def commands(result):
-    return [line[2:] for line in result.stdout.splitlines() if line.startswith("+ ")]
+    """The commands of a dry run, but the man page one (it follows the install)."""
+    return [
+        line[2:]
+        for line in result.stdout.splitlines()
+        if line.startswith("+ ") and line[2:] != MAN_COMMAND
+    ]
+
+
+def test_man_pages_are_installed_after_talktype(tmp_path, fake_uv):
+    result = dry_run(tmp_path, fake_uv, TALKTYPE_DISTRO="ubuntu")
+    assert result.returncode == 0, result.stderr
+    lines = [l[2:] for l in result.stdout.splitlines() if l.startswith("+ ")]
+    assert lines[-1] == MAN_COMMAND
+    assert lines[-2].startswith("uv tool install")
 
 
 UV_STUB = """#!/bin/sh
