@@ -42,7 +42,7 @@ server = ["fastapi>=0.100.0", "uvicorn>=0.22.0", "python-multipart>=0.0.6"]
 all = ["talktype[local,server,parakeet,nemotron,realtime]"]
 
 [project.scripts]
-talktype = "talktype.app:main"
+talktype = "talktype.cli:console"
 talktype-profile = "talktype.profile_cli:main"
 talktype-usage = "talktype.usage:main"
 

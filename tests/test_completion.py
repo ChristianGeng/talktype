@@ -89,7 +89,7 @@ def test_nothing_after_a_name(config):
 def test_flags(config):
     assert profile(["--"], config) == sorted(
         ["--json", "--no-restart", "--completion", "--install-completions"]
-        + ["--help"]
+        + ["--help", "--pretty", "--compact"]
     )
     assert "--help" in profile(["--h"], config)
     assert "--complete" not in profile(["--c"], config)
@@ -285,7 +285,7 @@ def test_requested():
 
 def test_abbreviated_options_are_found():
     """The parsers accept `--comp`; so must the check before them."""
-    found = completion.requested(["--comp", "bash"], "talktype-profile")
+    found = completion.requested(["--compl", "bash"], "talktype-profile")
     assert found.completion == "bash"
     found = completion.requested(["--inst", "/tmp/x"], "talktype")
     assert found.install_completions == "/tmp/x"
@@ -294,7 +294,7 @@ def test_abbreviated_options_are_found():
 
 
 def test_abbreviation_runs_the_command(capsys):
-    assert profile_cli.main(["--comp", "bash"]) == 0
+    assert profile_cli.main(["--compl", "bash"]) == 0
     assert "complete -F" in capsys.readouterr().out
 
 

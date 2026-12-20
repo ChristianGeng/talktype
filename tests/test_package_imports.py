@@ -45,6 +45,8 @@ ENGINE = (
     # Shell completion reads the `talktype` options without the app (#267).
     "talktype.cli",
     "talktype.completion",
+    # talktype --file runs without the app (#263).
+    "talktype.transcribe_file",
 )
 
 

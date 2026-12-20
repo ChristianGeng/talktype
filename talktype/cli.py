@@ -1,16 +1,23 @@
-"""The `talktype` command line, built without the app (#267).
+"""The `talktype` command: its parser, and `--file` without the app.
 
-`build_parser` is the parser `talktype.app.parse_args` uses, with the
+`build_parser` (#267) is the parser `talktype.app.parse_args` uses, with the
 config's values as defaults. It lives here so shell completion (and man
 pages) can read the options without pynput, sounddevice or an X display.
+
+`talktype.app` imports pynput (an X display) and sounddevice (PortAudio) as
+it loads. Transcribing a file (#263) needs neither, and runs beside the
+service, so `main` decides first and imports the app only for the other
+modes.
 """
 
 import argparse
 import os
 import shutil
+import sys
 
 from talktype import (
     assemblyai,
+    autostop,
     deepgram,
     elevenlabs,
     engines,
@@ -103,6 +110,14 @@ Examples:
         default=rec.get("silence_stop_s", 60),
         help="Stop recording after this many seconds without speech, with a warning "
              "beep 10 s before; 0: never (default: 60)"
+    )
+    parser.add_argument(
+        "--silence-warn-before-s",
+        type=lambda text: autostop.number_or_text(text),
+        default=rec.get("silence_warn_before_s"),
+        help="Seconds before the silence stop that the warning beep plays; 0: no "
+             "warning; must be less than --silence-stop-s (default: 10, none for a "
+             "stop of 10 s or less)"
     )
     parser.add_argument(
         "--max-recording-s",
@@ -544,5 +559,49 @@ Examples:
         action="store_true",
         help="Print the name of the next key pressed, for hotkeys.record, and exit"
     )
+    # Run by main() below without talktype.app (no pynput, no sounddevice): they
+    # are here for --help and for a command line that reaches the app anyway (#263).
+    parser.add_argument(
+        "--file", metavar="PATH",
+        help="Transcribe this audio or video file with the final engine, print the text "
+             "and exit; needs no display or microphone and runs beside the service"
+    )
+    parser.add_argument(
+        "--output", "-o", metavar="FILE",
+        help="With --file: write the text to FILE instead of stdout"
+    )
     completion.add_arguments(parser)
     return parser
+
+
+def wants_file(argv: list[str]) -> bool:
+    """Whether the command line asks to transcribe a file (`--file PATH`)."""
+    for arg in argv:
+        if arg == "--":
+            return False
+        name = arg.split("=", 1)[0]
+        # argparse takes any unambiguous prefix: `--fil` (`--fi` is also
+        # `--final-engine`, which the parser refuses as ambiguous).
+        if len(name) >= len("--fil") and "--file".startswith(name):
+            return True
+    return False
+
+
+def main(argv: list[str] | None = None):
+    """Run `talktype`: the file mode returns its exit status; the app
+    runs until it is stopped."""
+    args = sys.argv[1:] if argv is None else argv
+    if wants_file(args):
+        from talktype import transcribe_file
+
+        return transcribe_file.main(args)
+    from talktype import app
+
+    return app.main()
+
+
+def console() -> None:
+    """The entry point of the `talktype` command."""
+    status = main()
+    if isinstance(status, int):
+        sys.exit(status)
