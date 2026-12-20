@@ -184,6 +184,12 @@ else
         uv tool install --force --python "$python" "$spec"
 fi
 
+# Bash completion (#267): scripts that ask the program, so they never go
+# stale. A failure here must not fail the install.
+echo "Installing the bash completion scripts"
+run talktype-profile --install-completions \
+    || echo "Could not install them; run 'talktype-profile --install-completions' later."
+
 echo ""
 echo "Installation complete!"
 echo ""
